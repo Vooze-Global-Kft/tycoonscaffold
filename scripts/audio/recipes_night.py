@@ -996,6 +996,77 @@ def ui_denied(c):
     return m.out()
 
 
+# --- the tactile kit (the redesign of December 2026: every button presses, streaks, Moonstones) -----
+
+@night_recipe('press', length=0.06, loud_db=QUIET)
+def press(c):
+    """A button going down: a felt pad pressed home. A short dull thud (the felt stamp at half
+    weight, 40 ms) with the faintest paper tick on top, so twenty presses a minute never tire.
+    Not the paper tap of `return` (which is the good going back) and no wood: felt and paper only."""
+    m = Mix()
+    m.add(0.9 * felt_stamp(c.sub('pad'), 1.0, 0.45))
+    m.add(0.22 * paper_tick(c.sub('t'), 1.0, 0.8), 0.004)
+    c.accent(0.0)
+    return m.out()
+
+
+def stone_click(rng, f0, vel=1.0):
+    """One small polished stone on another: harder and glassier than a clay coin (four damped modes,
+    2 to 6 ms, a wider spread) with a 0.6 ms grit click. Still a 'tik' with a colour, never a tone."""
+    n = ns(0.03)
+    r = rng.uniform
+    parts = [(f0, 1.0, 0.006 * r(0.8, 1.2), 0.2), (f0 * r(1.62, 1.74), 0.6, 0.004, 0.2),
+             (f0 * r(2.5, 2.8), 0.4, 0.003, 0.15), (f0 * r(3.6, 4.0), 0.22, 0.002, 0.15)]
+    y = modal([(f, a, t, at, r(0, TAU)) for f, a, t, at in parts], n)
+    grit = band(white(n, rng), 3600.0, 7000.0, 2) * decay(n, 0.08, 0.0008)
+    return vel * (y + 0.5 * grit)
+
+
+@night_recipe('stones', length=0.36, loud_db=FREQUENT)
+def stones(c):
+    """Moonstones poured into a clay dish: six small stone clicks in about 200 ms (each its own
+    colour, 2.6 to 4.4 kHz, thinning out), the last two settling against the dish with a low clay
+    'tok' under them. Brighter and harder than the coins' clay; no bell, no ring."""
+    m = Mix()
+    rng = c.rng
+    times = [0.0, 0.028, 0.06, 0.1, 0.15, 0.205]
+    vels = (1.0, 0.75, 0.9, 0.65, 0.55, 0.45)
+    for j, t in enumerate(times):
+        m.add(stone_click(rng, rng.uniform(2600.0, 4400.0), vels[j]), t + rng.uniform(0, 0.005))
+    m.add(0.55 * clay_click(c.sub('dish'), 620.0, 1.0), 0.155)
+    m.add(0.4 * clay_click(c.sub('dish2'), 540.0, 1.0), 0.21)
+    c.accent(0.0)
+    return m.out()
+
+
+@night_recipe('combo', length=0.2, loud_db=FREQUENT)
+def combo(c):
+    """A merge streak called out: a paper fan flicked open. One cloth snap (the awning's flap, small
+    and high) and a crinkle that starts dense and thins over 120 ms as the leaves spread, with a
+    paper tick where the fan stops. No pitch, so a long streak never climbs a scale (6.1)."""
+    m = Mix()
+    m.add(0.8 * cloth_flap(c.sub('snap'), 1.0, 1500.0))
+    m.add(0.9 * crinkle_burst(c.sub('fan'), 0.12, 1600.0, 5600.0, rate=2200.0), 0.012)
+    m.add(0.5 * paper_tick(c.sub('stop'), 1.0, 1.1), 0.13)
+    c.accent(0.0, 0.13)
+    return m.out()
+
+
+@night_recipe('bought', length=0.75, loud_db=LOUD)
+def bought(c):
+    """Something bought for good, or a parcel claimed: the felt stamp comes down, three stones
+    click into the dish, and a lantern's flame catches at 200 ms and burns for half a second.
+    The game's one 'thank you': warm, short, no bell (the bell is the Festival's)."""
+    m = Mix()
+    m.add(1.0 * felt_stamp(c.sub('stamp'), 1.0, 1.0))
+    rng = c.rng
+    for j, t in enumerate((0.07, 0.11, 0.16)):
+        m.add(stone_click(rng, rng.uniform(2600.0, 4200.0), (0.8, 0.6, 0.5)[j]), t)
+    m.add(0.9 * flame(c.sub('flame'), 0.5, 1.0), 0.2)
+    c.accent(0.0, 0.2)
+    return m.out()
+
+
 # ===========================================================================
 # the event table (spec 6.2, in the shape of src/services/fx/catalog.merge.ts)
 # key: (volume, minimum interval ms, haptic, brief, voices)
@@ -1028,6 +1099,10 @@ EVENTS = {
     'ui_open': (0.4, None, None, 'a sheet unfolded: a fold click and three crinkle bursts, the first the loudest', 1),
     'ui_close': (0.35, None, None, 'the sheet folded away: two soft crinkles and the fold pressed shut', 1),
     'ui_denied': (0.5, 300, ['light'], 'a soft crumple', 1),
+    'press': (0.34, 60, ['light'], 'a button going down: a felt pad pressed home, the faintest paper tick on top', 2),
+    'stones': (0.5, 150, None, 'Moonstones poured into a clay dish: six small stone clicks, the last two settling', 2),
+    'combo': (0.5, 150, ['light'], 'a merge streak called out: a paper fan flicked open (a cloth snap, a thinning crinkle, a tick)', 2),
+    'bought': (0.7, None, ['medium', 200, 'success'], 'bought for good, or a parcel claimed: the felt stamp, three stones into the dish, a lantern flame catching', 1),
     'music_main': (0.35, None, None, 'the spring loop "Lantern Dusk": 90 s at 72 bpm, D dorian; low reed drone, bowed pad, hand drum, a distant crowd', 1),
     'music_summer': (0.35, None, None, 'the summer loop "Firefly Lane": 90 s at 72 bpm, G lydian; reed drone and reed song, bowed pad, a triplet hand drum, a nearer crowd, fireflies', 1),
 }
@@ -1053,5 +1128,5 @@ def key_of(stem):
 ROW_KEYS = {
     'merge_1': 60, 'merge_2': 60, 'merge_3': 60, 'merge_4': 60, 'merge_5': 60, 'merge_6': 60, 'merge_7': 60,
     'merge_8': 60, 'lucky': 120, 'drop': 300, 'move': 80, 'swap': 80, 'return': 80, 'line_fill': 60, 'coins': 150,
-    'upgrade': 100, 'slot_reveal': 120,
+    'upgrade': 100, 'slot_reveal': 120, 'press': 60, 'combo': 150, 'stones': 150,
 }

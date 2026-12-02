@@ -113,7 +113,10 @@ describe('feats (5.3)', () => {
     const g = freshState(cfg);
     const events: MergeEvent[] = [];
     checkLanterns(cfg, { ...g, merge: { ...g.merge, feats: { ...g.merge.feats, tickets: 100 } } }, 0, events);
-    expect(events.map((e) => (e.type === 'lanternLit' ? e.n : 0))).toEqual([1, 2, 4]);
+    expect(events.filter((e) => e.type === 'lanternLit').map((e) => (e.type === 'lanternLit' ? e.n : 0))).toEqual([1, 2, 4]);
+    // Each lantern lit gives its Moonstones right after its own event (docs/design/market-monetization.md).
+    expect(events.map((e) => e.type)).toEqual(['lanternLit', 'stones', 'lanternLit', 'stones', 'lanternLit', 'stones']);
+    expect(events.filter((e) => e.type === 'stones')).toEqual(Array.from({ length: 3 }, () => ({ type: 'stones', amount: cfg.merge.shop.lanternStones, from: 'lantern' })));
   });
 
   it('every minder means every chain of the season (5 in season 1, 6 from season 2)', () => {

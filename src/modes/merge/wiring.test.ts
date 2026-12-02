@@ -8,6 +8,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import night from '../../../games/night-market/game.json';
+import { lintGameConfig } from '../../config/lint';
 import { GameConfigSchema } from '../../config/schema';
 import { dropRows, mergeFixtures, mergeState } from '../../engine/fixtures/merge';
 import { applyProduct } from '../../engine/meta';
@@ -173,5 +174,155 @@ describe('purchases, buttons and rewarded ads through the store (2.5, 5.7)', () 
     expect(await s2.mergeActions.watchAd('gearRush')).toBe(true);
     expect(adsStub.videos).toBe(1); // no second video
     expect((s2.useGame.getState().game as R.MergeGame).merge.ads.gearRush).toBe(100 + cfg.merge.ads.gearRushCooldown);
+  });
+});
+
+describe('Moonstones through the store (docs/design/market-monetization.md)', () => {
+  afterEach(() => {
+    adsStub.skipRewarded = false;
+    adsStub.videos = 0;
+  });
+  const base = (stones: number) => mergeState(cfg, { clock: 100, cash: 50, chains: [{ c: 0, gear: 3, best: 5 }], goods: [], counters: [[[0, 5], [0, 3]], [[0, 4]]], stones });
+  const product = (id: string) => cfg.monetization.iap.products.find((p) => p.id === id)!;
+
+  it('the shipped game sells the Moonstone packs, the starter pack, the Seal and the bundle beside the three of M13', () => {
+    const ids = cfg.monetization.iap.products.map((p) => p.id);
+    expect(ids.slice(0, 3)).toEqual([cfg.merge.products.awnings, cfg.merge.products.lateHours, cfg.merge.products.quietEvening]);
+    expect(ids).toEqual(expect.arrayContaining([cfg.merge.products.welcome, cfg.merge.products.seal, cfg.merge.products.bundle]));
+    expect(product(cfg.merge.products.welcome)).toMatchObject({ kind: 'starterPack', contents: [{ type: 'gems', amount: 250 }] });
+    expect(product(cfg.merge.products.seal).kind).toBe('unlock');
+    expect(product(cfg.merge.products.bundle).kind).toBe('unlock');
+    const packs = cfg.monetization.iap.products.filter((p) => p.kind === 'gems');
+    expect(packs.map((p) => p.value)).toEqual([80, 260, 480, 1050, 2300]);
+    // A larger pack is never fewer Moonstones a dollar.
+    const rate = packs.map((p) => p.value / Number(p.fallbackPrice.replace(/[^0-9.]/g, '')));
+    for (let i = 1; i < rate.length; i++) expect(rate[i]).toBeGreaterThan(rate[i - 1]);
+    for (const id of ids) expect(id.startsWith('night_'), id).toBe(true);
+    expect(cfg.strings.gemName).toBe('Moonstones');
+    // Nothing random is sold: no chest for sale, no deal, no interstitial, no banner.
+    expect(cfg.meta.chestsForSale).toBe(false);
+    expect(cfg.monetization.ads.interstitials).toBe(false);
+    expect(cfg.monetization.ads.showBanner).toBe(false);
+    // The game-data lint: every product on sale is one the merge rules read (src/config/schema.merge.ts lintMergeProducts).
+    expect(lintGameConfig(GameConfigSchema.parse(night))).toEqual([]);
+  });
+
+  it('a pouch: refused without the Moonstones (ui_denied, nothing stored); bought, its coins are the shown ones and the game is saved', async () => {
+    const R2 = await import('../../engine/merge');
+    const poor = base(10);
+    const s1 = await storeWith(poor);
+    played.length = 0;
+    expect(s1.mergeActions.buyPouch(0)).toBe(false);
+    expect(played).toEqual(['ui_denied']);
+    expect(s1.useGame.getState().game).toBe(poor);
+    const g = base(200);
+    const { useGame, mergeActions } = await storeWith(g);
+    const save = vi.spyOn(useGame.getState(), 'save');
+    const shown = R2.pouchCoins(cfg, g, 1);
+    played.length = 0;
+    expect(mergeActions.buyPouch(1)).toBe(true);
+    const after = useGame.getState().game as R.MergeGame;
+    expect(after.cash).toBe(g.cash + shown);
+    expect(after.gems).toBe(200 - cfg.merge.shop.pouches[1].stones);
+    expect(played).toEqual(['coins']);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(mergeActions.buyPouch(9)).toBe(false);
+  });
+
+  it('Lucky Sparks, and an ad\'s reward for Moonstones: no video, the cooldown untouched', async () => {
+    const g = base(100);
+    const { useGame, mergeActions } = await storeWith(g);
+    played.length = 0;
+    expect(mergeActions.buySparks(1)).toBe(true);
+    expect(played).toEqual(['upgrade']);
+    expect((useGame.getState().game as R.MergeGame).merge.luckySparks).toBe(5);
+    played.length = 0;
+    expect(mergeActions.takeAdWithStones('fillLine', 0)).toBe(true);
+    expect(adsStub.videos).toBe(0);
+    expect(played).toEqual(['line_fill']);
+    const after = useGame.getState().game as R.MergeGame;
+    expect(after.merge.counters[0].ticket!.lines.filter((l) => l.filled)).toHaveLength(1);
+    expect(after.merge.ads.fillLine).toBe(g.merge.ads.fillLine);
+    expect(after.gems).toBe(100 - 60 - cfg.merge.shop.adStones.fillLine);
+    // One open line left: never the last, and no Moonstones taken.
+    played.length = 0;
+    expect(mergeActions.takeAdWithStones('fillLine', 0)).toBe(false);
+    expect(played).toEqual(['ui_denied']);
+    expect((useGame.getState().game as R.MergeGame).gems).toBe(after.gems);
+    // Not sold for Moonstones at all.
+    expect(mergeActions.takeAdWithStones('stones')).toBe(false);
+  });
+
+  it('the daily gift: once a day; with the ad a video first, then twice the row', async () => {
+    const g = base(0);
+    const { useGame, mergeActions } = await storeWith(g);
+    played.length = 0;
+    expect(await mergeActions.claimDaily(false)).toBe(true);
+    expect((useGame.getState().game as R.MergeGame).gems).toBe(cfg.merge.shop.daily[0].stones);
+    expect(adsStub.videos).toBe(0);
+    expect(played).toEqual(['coins']);
+    played.length = 0;
+    expect(await mergeActions.claimDaily(true)).toBe(false);
+    expect(adsStub.videos).toBe(0); // not ready: no video is shown for nothing
+    expect(played).toEqual(['ui_denied']);
+    const s2 = await storeWith(base(0));
+    expect(await s2.mergeActions.claimDaily(true)).toBe(true);
+    expect(adsStub.videos).toBe(1);
+    expect((s2.useGame.getState().game as R.MergeGame).gems).toBe(2 * cfg.merge.shop.daily[0].stones);
+  });
+
+  it('the two new rewarded ads, and the starter offer shown once', async () => {
+    const g = base(0);
+    const { useGame, mergeActions } = await storeWith(g);
+    played.length = 0;
+    expect(await mergeActions.watchAd('stones')).toBe(true);
+    expect(adsStub.videos).toBe(1);
+    expect((useGame.getState().game as R.MergeGame).gems).toBe(cfg.merge.shop.freeStones);
+    expect(played).toEqual(['coins']);
+    expect(await mergeActions.watchAd('stones')).toBe(false); // its cooldown of play time
+    expect(await mergeActions.watchAd('giftDouble')).toBe(false); // no box was opened: nothing to double
+    expect(adsStub.videos).toBe(1);
+    const boxed: R.MergeGame = { ...g, merge: { ...g.merge, gift: { ...g.merge.gift, boxes: [{ coins: 40, slots: [{ kind: 'coins' }, { kind: 'coins' }, { kind: 'spark' }] }] } } };
+    const s2 = await storeWith(boxed);
+    expect(s2.mergeActions.openGiftBox()).toBe(true);
+    expect((s2.useGame.getState().game as R.MergeGame).cash).toBe(boxed.cash + 80);
+    expect(await s2.mergeActions.watchAd('giftDouble')).toBe(true);
+    expect((s2.useGame.getState().game as R.MergeGame).cash).toBe(boxed.cash + 160);
+    expect(await s2.mergeActions.watchAd('giftDouble')).toBe(false);
+    expect(s2.mergeActions.markWelcomeShown()).toBe(true);
+    expect((s2.useGame.getState().game as R.MergeGame).merge.welcomeShown).toBe(true);
+    expect(s2.mergeActions.markWelcomeShown()).toBe(false);
+  });
+
+  it('bought through the shared store: a pack adds its Moonstones; the starter pack its Moonstones and Sparks, once; the bundle the Seal\'s pay and the ad skip', async () => {
+    const R2 = await import('../../engine/merge');
+    const g = base(0);
+    const { useGame, mergeActions } = await storeWith(g);
+    const buy = (id: string) => useGame.getState().purchase(product(id));
+    expect(await buy('night_stones_80')).toBe(true);
+    expect((useGame.getState().game as R.MergeGame).gems).toBe(80);
+    expect(await buy('night_stones_80')).toBe(true); // a pack can be bought again
+    expect((useGame.getState().game as R.MergeGame).gems).toBe(160);
+    expect(await buy(cfg.merge.products.welcome)).toBe(true);
+    let now = useGame.getState().game as R.MergeGame;
+    expect(now.gems).toBe(160 + 250);
+    expect(now.merge.luckySparks).toBe(cfg.merge.shop.welcomeSparks);
+    expect(R2.welcomeOffer(cfg, now)).toBe('owned');
+    expect(await buy(cfg.merge.products.welcome)).toBe(false); // sold once
+    expect((useGame.getState().game as R.MergeGame).gems).toBe(410);
+    // The bundle: one product, four things owned.
+    const price = R2.ticketPrice(cfg, now, now.merge.counters[1].ticket!);
+    expect(adsStub.skipRewarded).toBe(false);
+    expect(await buy(cfg.merge.products.bundle)).toBe(true);
+    now = useGame.getState().game as R.MergeGame;
+    expect((['awnings', 'lateHours', 'quietEvening', 'seal'] as const).map((w) => R2.owns(cfg, now, w))).toEqual([true, true, true, true]);
+    expect(now.merge.perks).toEqual({ pay: cfg.merge.shop.sealPay });
+    expect(R2.ticketPrice(cfg, now, now.merge.counters[1].ticket!)).toBeGreaterThan(price);
+    expect(now.entitlements.skipRewarded).toBe(true);
+    expect(adsStub.skipRewarded).toBe(true); // the store handed the entitlement to the ads service
+    expect(R2.mergeParams(cfg, now).awayCap).toBe((cfg.merge.away.capHours + cfg.merge.away.lateHoursHours) * 3600);
+    // With the ad skip, an ad's reward comes with no video.
+    expect(await mergeActions.watchAd('stones')).toBe(true);
+    expect(adsStub.videos).toBe(0);
   });
 });

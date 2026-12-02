@@ -48,7 +48,7 @@ function StallBody({ c }: { c: number }) {
   const cost = (x: number) => coins(cfg, x);
   if (!v.open) {
     return (
-      <Card icon={icon}>
+      <Card icon={icon} iconSize={52}>
         <Txt size={ty.big} bold>
           {S.sheets.openStall(ch.name)}
         </Txt>
@@ -56,7 +56,7 @@ function StallBody({ c }: { c: number }) {
           {S.sheets.openStallWhat(ch.gear)}
         </Txt>
         {v.openNote === '' ? (
-          <Btn label={S.sheets.open} price={cost(v.openCost)} enabled={v.cash >= v.openCost} target="sheet:open" onPress={() => {
+          <Btn label={S.sheets.open} price={cost(v.openCost)} enabled={v.cash >= v.openCost} short={v.cash < v.openCost && cost(v.openCost - v.cash)} target="sheet:open" pulse={v.cash >= v.openCost} onPress={() => {
               // The opening is the moment to see (the awning, the first drop, the new customers): the sheet steps aside.
               if (mergeActions.openStall(c)) useMergeUi.getState().closeSheet();
             }}
@@ -76,7 +76,7 @@ function StallBody({ c }: { c: number }) {
   const hired = v.minderLevel > 0;
   return (
     <>
-      <Card icon={icon}>
+      <Card icon={icon} iconSize={52}>
         <Txt size={ty.body} bold>
           {v.gearTop ? S.sheets.gearTop(ch.gear, v.gearLevel) : S.sheets.gearHead(ch.gear, v.gearLevel)}
         </Txt>
@@ -103,25 +103,26 @@ function StallBody({ c }: { c: number }) {
             {S.sheets.shelf(v.shelf)}
           </Txt>
         ) : null}
-        {!v.gearTop ? <Btn label={S.sheets.levelUp} price={cost(v.gearCost)} enabled={v.cash >= v.gearCost} target="sheet:gear" onPress={() => mergeActions.levelGear(c)} /> : null}
+        {!v.gearTop ? <Btn label={S.sheets.levelUp} price={cost(v.gearCost)} enabled={v.cash >= v.gearCost} short={v.cash < v.gearCost && cost(v.gearCost - v.cash)} target="sheet:gear" onPress={() => mergeActions.levelGear(c)} /> : null}
         <Btn
           kind="ad"
           label={free ? S.sheets.adGearRush : S.sheets.gearRush}
           sub={v.rushAfter > 0 ? S.sheets.adReadyAfter(rush.unit === 'min' ? S.sheets.minutes(rush.n) : S.sheets.seconds(rush.n)) : !adReady ? S.sheets.adNotLoaded : S.sheets.gearRushWhat(v.rushGoods)}
           enabled={v.rushReady && adReady}
+          noVideo={free}
           onPress={() => void mergeActions.watchAd('gearRush')}
         />
       </Card>
-      <Card icon={`art:stall-${CHAIN_IDS[c]}`}>
+      <Card icon={`art:stall-${CHAIN_IDS[c]}`} iconSize={52}>
         <Txt size={ty.body} bold>
           {S.sheets.stallHead(v.stallLevel)}
         </Txt>
         <Txt size={ty.small} color={INK.soft}>
           {v.stallNext ? S.sheets.stallPays(v.stallNow, v.stallNext) : S.sheets.stallPaysTop(v.stallNow)}
         </Txt>
-        {v.stallNext ? <Btn label={S.sheets.levelUp} price={cost(v.stallCost)} enabled={v.cash >= v.stallCost} target="sheet:stall" onPress={() => mergeActions.levelStall(c)} /> : null}
+        {v.stallNext ? <Btn label={S.sheets.levelUp} price={cost(v.stallCost)} enabled={v.cash >= v.stallCost} short={v.cash < v.stallCost && cost(v.stallCost - v.cash)} target="sheet:stall" onPress={() => mergeActions.levelStall(c)} /> : null}
       </Card>
-      <Card icon={minderIcon(c)} iconSize={40}>
+      <Card icon={minderIcon(c)} iconSize={52}>
         <Txt size={ty.body} bold>
           {hired ? S.sheets.minderHead(ch.minder.name, v.minderLevel) : S.sheets.minderNone(ch.minder.name)}
         </Txt>
@@ -146,7 +147,7 @@ function StallBody({ c }: { c: number }) {
         {hired && v.minderBlock === 'gear' ? (
           <Btn label={S.sheets.raiseGearFirst} kind="plain" enabled={false} onPress={() => undefined} />
         ) : v.minderCost > 0 && v.minderBlock !== 'top' ? (
-          <Btn label={hired ? S.sheets.levelUp : S.sheets.hire} price={cost(v.minderCost)} enabled={v.cash >= v.minderCost} target="sheet:minder" onPress={() => (hired ? mergeActions.levelMinder(c) : mergeActions.hireMinder(c))} />
+          <Btn label={hired ? S.sheets.levelUp : S.sheets.hire} price={cost(v.minderCost)} enabled={v.cash >= v.minderCost} short={v.cash < v.minderCost && cost(v.minderCost - v.cash)} target="sheet:minder" onPress={() => (hired ? mergeActions.levelMinder(c) : mergeActions.hireMinder(c))} />
         ) : hired ? (
           <Txt size={ty.tiny} color={INK.faint}>
             {S.sheets.minderTop}

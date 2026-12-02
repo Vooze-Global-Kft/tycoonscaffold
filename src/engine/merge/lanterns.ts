@@ -23,6 +23,7 @@ import { FESTIVAL_SPARKS_LANTERN, type Lantern, type LanternFeat } from '../../c
 import { applyLantern } from './actions';
 import { scriptedTicket } from './draw';
 import { restartParade } from './params';
+import { giveStones } from './perks';
 import { seasonMods } from './season';
 import { CHAINS, TIERS, type Good, type MergeConfig, type MergeEvent, type MergeGame, type MergeState, type Mods, type Ticket } from './types';
 
@@ -123,12 +124,18 @@ export function lanternMods(cfg: MergeConfig, lit: readonly number[]): Partial<M
 
 /**
  * The modifiers in force: neutral, then the lit lanterns and the season's character with the
- * precedence of 2.3 (when both change a number, the better one applies; they never stack). The one
+ * precedence of 2.3 (when both change a number, the better one applies; they never stack), then the
+ * owned products' pay (`perks.pay`, the Master's Seal) multiplied onto `ticketPay`. The one
  * `Mods` object params.ts reads.
  */
-export function currentMods(cfg: MergeConfig, m: Pick<MergeState, 'season' | 'lanterns'>): Mods {
+export function currentMods(cfg: MergeConfig, m: Pick<MergeState, 'season' | 'lanterns'> & { perks?: { pay?: number } }): Mods {
   const changed = combine(lanternMods(cfg, m.lanterns ?? []), seasonMods(cfg, m.season ?? 0));
-  return { ...neutralMods(cfg), ...changed };
+  const mods = { ...neutralMods(cfg), ...changed };
+  // The Master's Seal (docs/design/market-monetization.md): a purchase, not a lantern or a season, so it
+  // multiplies on top of them (lantern 20's +5 % and the Seal's +50 % both hold). `perks` mirrors the owned
+  // products (./perks.ts); a state without it (a test's partial) pays as before.
+  const pay = m.perks?.pay;
+  return typeof pay === 'number' && Number.isFinite(pay) && pay > 1 ? { ...mods, ticketPay: mods.ticketPay * pay } : mods;
 }
 
 // ----------------------------------------------------------------------------- the Ladder Book (5.2)
@@ -240,6 +247,8 @@ export function checkLanterns(cfg: MergeConfig, g: MergeGame, clock: number, eve
     }
     out = { ...out, merge };
     events?.push({ type: 'lanternLit', n: l.n });
+    // docs/design/market-monetization.md: a lantern lit gives Moonstones, at the moment it is lit (never afterwards for a lantern lit before).
+    out = giveStones(out, cfg.merge.shop.lanternStones, 'lantern', events);
     out = applyLantern(cfg, out, l.n, clock, events);
   }
   return out;

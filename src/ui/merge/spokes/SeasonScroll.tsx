@@ -18,6 +18,8 @@ import { MergeIcon } from '../art/MergeIcon';
 import { NIGHT, alpha } from '../art/palette';
 import { at } from '../art/pen';
 import { PARTICLES, drawParticle, drawScroll, drawSeasonBoard } from '../art/spokes.draw';
+import { PopText } from '../pop/PopText';
+import { POP } from '../pop/tokens';
 import { S } from '../strings';
 import { useMergeUi } from '../uiState';
 import { C, PaperButton, T, useFs, useSpokeView } from './kit';
@@ -58,7 +60,8 @@ export function seasonBoardPicture(shape: BoardShape, decoration: number, cell =
 export function SeasonScroll() {
   const view = useSpokeView((cfg, g) => scrollView(cfg, g));
   // Two lists side by side fit only at the usual text size; larger text stacks them (nothing wraps).
-  const stacked = useFs() > 1.12;
+  const fs = useFs();
+  const stacked = fs > 1.12;
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const paper = useMemo(() => (size ? scrollPicture(size.w, size.h) : null), [size]);
   const board = useMemo(() => (view ? seasonBoardPicture(view.next.shape, view.next.decoration) : null), [view]);
@@ -92,9 +95,9 @@ export function SeasonScroll() {
             <Picture picture={paper} />
           </Canvas>
         ) : null}
-        <T size={20} weight="700" color={INK} align="center">
+        <PopText size={Math.round(21 * Math.min(fs, 1.2))} color={POP.gold} edge={NIGHT.ink}>
           {view.season}
-        </T>
+        </PopText>
         <PaperHead>{`${W.festivalHead} · ${view.filled}/${view.lines.length}`}</PaperHead>
         {view.lines.map((l, i) => (
           <Line key={`${l.c}-${l.k}-${i}`} l={l} />

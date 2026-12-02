@@ -29,8 +29,11 @@ This script is the only source of the game's numbers (AGENTS.md: never hand-edit
 names and starting values are src/config/merge.content.ts (MERGE_STARTING_CONTENT, read through
 `npx tsx`); the tuned numbers are TUNED below (RANGES paths of src/config/schema.merge.ts); the
 listing is scripts/content/night-store.json (every field not starting with "_"; its "products"
-go to monetization.iap.products). Fields it does not own (app ids, ad units, assets, strings,
-characters) are kept from the existing game.json, except each minder's portrait, which follows the content's beast (M38).
+go to monetization.iap.products). Fields it does not own (app ids, ad units, assets, theme, strings,
+characters) are kept from the existing game.json, except each minder's portrait, which follows the
+content's beast (M38), and `strings.gemName`, the premium currency's name ("Moonstones",
+docs/design/market-monetization.md), which is written on every run. The Moonstone rules' numbers are
+the `shop` block of src/config/merge.content.ts: rules, not knobs (no RANGES entry, never tuned).
 
 The bot is scripts/content/merge-bot.ts (src/engine/merge/bot.ts): every bot of 8.2 with M6 playing
 the real rules. Coins enter only through the named sources on every trace (2.3; asserted here on
@@ -58,8 +61,15 @@ TUNE_SEEDS = list(range(101, 116))
 PAIRED_SEEDS = list(range(201, 231))
 PASS_NEEDED = 13
 # Decision M37: five sources of coins (tickets, gift-box coin slots, the till, Basket sales, the away
-# report); 'undo' and 'spend' are the Basket undo's take-back and purchases, never a gain.
-SOURCES = {'ticket', 'gift', 'till', 'basket', 'away', 'undo', 'spend'}
+# report); 'undo' and 'spend' are the Basket undo's take-back and purchases, never a gain. A sixth
+# source since docs/design/market-monetization.md: 'pouch', a coin pouch bought with Moonstones. No bot
+# buys one (the bots use nothing Moonstones buy, so the gates measure the game without them): the name
+# is allowed here so that a trace which ever held one would be told apart from an unbooked change, and
+# BOT_SOURCES below is what a bot's trace may really hold.
+SOURCES = {'ticket', 'gift', 'till', 'basket', 'away', 'pouch', 'undo', 'spend'}
+BOT_SOURCES = SOURCES - {'pouch'}
+# The premium currency's name (the shared `strings.gemName`): written on every run, like the listing.
+GEM_NAME = 'Moonstones'
 
 # ---------------------------------------------------------------- the tuned numbers
 # RANGES path -> value. Empty means the starting content as it is. `--tune --save` rewrites this block.
@@ -207,6 +217,10 @@ def coin_assertion(results):
             extra = set(t['sources']) - SOURCES
             if extra:
                 bad.append('seed %d, %s bot: coins from %s' % (r['seed'], t['kind'], ', '.join(sorted(extra))))
+            # market-monetization.md: the bots buy nothing with Moonstones, so the pacing is the game's own.
+            bought = set(t['sources']) - BOT_SOURCES
+            if bought:
+                bad.append('seed %d, %s bot: a bot bought %s (the gates must measure the game without Moonstone purchases)' % (r['seed'], t['kind'], ', '.join(sorted(bought))))
     return bad
 
 
@@ -388,6 +402,8 @@ def write_game(block):
                 c['portrait'] = 'beast:' + beasts[c['id']]
     else:
         print('  copying only the listing (the merge block keeps its numbers)')
+    # The premium currency's name (market-monetization.md): the script's own, so a re-run can never lose it.
+    g.setdefault('strings', {})['gemName'] = GEM_NAME
     listing = json.load(open(STORE))
     store = g.setdefault('store', {})
     products = listing.get('products')

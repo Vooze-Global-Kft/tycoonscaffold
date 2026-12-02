@@ -24,6 +24,10 @@
  *           shipped games/night-market/game.json (objects merged, arrays replaced)
  * --json    one line for scripts: { seed, rows, hardMissed, aimsMissed, summary, tables, traces }
  * --table   the worked tables of 2.12 and 3.3 and the season times of 8.5 (text)
+ * --pouch   only the measurement the coin pouches' paces come from (docs/design/market-monetization.md):
+ *           the active bot of this seed for 2 h 15 min; at minutes 10, 30, 60 and 120 the pace unit U and
+ *           the coins of the following 10 minutes, as coins per minute / U (with --json: one line). The bot
+ *           buys no pouch: this is what a player earns by playing, the thing a pouch is priced against.
  *
  * Exit code 0 after a run (the gate is validate's and build-night.py's), 3 when the run stopped at a
  * rule that is not built yet (NotBuiltError: the message names it), 1 on a bad argument.
@@ -146,6 +150,29 @@ function traceFacts(tr: B.Trace | undefined) {
   return { kind: tr.kind, seconds: tr.t1 - tr.t0, unbooked: B.unbookedCoins(tr), sources: Object.keys(src), tickets: tr.tickets.filter((t) => t.filled !== null).length, income: B.income(tr, -Infinity, Infinity, true) };
 }
 
+/** Minutes at which `--pouch` samples the pace unit, and the window after each, s. */
+const POUCH_MINUTES = [10, 30, 60, 120];
+const POUCH_WINDOW = 600;
+
+/**
+ * `--pouch`: U and the coins of the next 10 minutes at each sample minute, for the active bot. A
+ * sample whose window crosses a season close is left out (U starts again with the season).
+ */
+export function pouchSamples(cfg: R.MergeConfig, seed: number, act: number): { minute: number; U: number; coins: number; perMinuteOverU: number; season: number }[] {
+  const keepAt = POUCH_MINUTES.flatMap((m) => [m * 60, m * 60 + POUCH_WINDOW]);
+  const run = B.runMergeBot(cfg, { kind: 'active', seed, act, hours: (Math.max(...keepAt) + 60) / 3600, keepAt });
+  const out: { minute: number; U: number; coins: number; perMinuteOverU: number; season: number }[] = [];
+  for (const minute of POUCH_MINUTES) {
+    const a = run.states[minute * 60];
+    const b = run.states[minute * 60 + POUCH_WINDOW];
+    if (!a || !b || a.merge.season !== b.merge.season) continue;
+    const U = R.paceUnit(cfg, a);
+    const coins = b.lifetimeEarnings - a.lifetimeEarnings;
+    if (U > 0) out.push({ minute, U, coins, perMinuteOverU: coins / (POUCH_WINDOW / 60) / U, season: a.merge.season });
+  }
+  return out;
+}
+
 export function main(argv = process.argv.slice(2)): number {
   let parsed: ReturnType<typeof parseArgs>;
   let cfg: R.MergeConfig;
@@ -170,6 +197,12 @@ export function main(argv = process.argv.slice(2)): number {
   const json = f.json === 'true';
   const started = Date.now();
   try {
+    if (f.pouch === 'true') {
+      const samples = pouchSamples(cfg, seed, act);
+      if (json) console.log(JSON.stringify({ seed, act, pouch: samples, ms: Date.now() - started }));
+      else for (const x of samples) console.log(`seed ${seed} minute ${x.minute} (season ${x.season + 1}): U ${x.U.toFixed(0)}, coins of the next 10 min ${x.coins.toFixed(0)}, coins a minute / U ${x.perMinuteOverU.toFixed(3)}`);
+      return 0;
+    }
     if (bot === 'compare') {
       const incomes = B.pairedIncomes(cfg, seed, act);
       if (json) console.log(JSON.stringify({ seed, bot, act, incomes, ms: Date.now() - started }));

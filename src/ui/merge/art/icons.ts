@@ -17,7 +17,12 @@
  *         dragon, firefly
  * art:    good-<chain id>-<1..8>, gear-<chain id>, stall-<chain id>, coin, purse, basket, spark,
  *         giftbag-3, giftbag-4, new, stamp, lantern-lit, lantern-unlit, lantern-moon, ticket, shutter, season-<0..3>,
- *         book, gate, scroll, shop, awnings (the Blue Silk Awnings product), late-hours, quiet-evening, undo
+ *         book, gate, scroll, shop, awnings (the Blue Silk Awnings product), late-hours, quiet-evening, undo,
+ *         moonstone (the second currency), stones-1..5 (a handful, a bowl, a jar, a lantern-shaped
+ *         vessel, a cart of Moonstones), pouch-1..3 (a small, a full and an overflowing pouch of
+ *         coins), welcome (the Opening Night Pack), seal (the Master's Seal), bundle (the Night Owl
+ *         Bundle), daily (the daily gift), video (a rewarded video), cog (settings), coin-big,
+ *         badge-up, badge-dot, heart, stamp-gold
  */
 import type { SkCanvas } from '@shopify/react-native-skia';
 import { BEAST_BOX, MINDERS, drawCustomer, drawDragon, drawFirefly, drawMinder } from './animals.draw';
@@ -28,7 +33,8 @@ import { BEAST_ALIASES, CHAIN_IDS, COATS, CUSTOMER_SPECIES, NIGHT, alpha } from 
 import { at, circle, fill, glow, rrect, stroke, INK } from './pen';
 import { drawBambooPole, drawRung, drawSeasonPiece } from './spokes.draw';
 import { STALL_W, drawStallFront } from './stalls.draw';
-import { drawBasket, drawCoin, drawFilledStamp, drawGiftBag, drawLuckySpark, drawNewTag, drawPurse, drawShutter, drawTicket, drawUndoChip } from './street.draw';
+import { drawBundle, drawCog, drawDailyGift, drawMoonstone, drawPouchFull, drawPouchHeap, drawPouchSmall, drawSeal, drawStonesBowl, drawStonesCart, drawStonesHandful, drawStonesJar, drawStonesLantern, drawVideoMark, drawWelcomePack } from './shop.draw';
+import { drawBadgeDot, drawBadgeUp, drawBasket, drawCoin, drawCoinBig, drawFilledStamp, drawGiftBag, drawHeart, drawLuckySpark, drawNewTag, drawPurse, drawShutter, drawTicket, drawUndoChip } from './street.draw';
 
 export type IconDraw = (c: SkCanvas, size: number) => void;
 
@@ -119,6 +125,28 @@ function build(): Record<string, IconDraw> {
     c.drawPath(circle(1, -6, 7), fill(NIGHT.indigoMid));
     for (const [x, y] of [[8, -9], [10, 3], [-9, 9]] as const) c.drawPath(circle(x, y, 1), fill(NIGHT.white));
     at(c, 5, 8, 1, 0, (q) => drawLantern(q, 4, { look: 'lit', tassel: false }));
+  });
+  // The shop: the Moonstone and what it is sold in, the coin pouches, the three special purchases,
+  // the daily gift, the video mark, the cog; and the small badges the bars use.
+  I['art:moonstone'] = fit(12, (c) => drawMoonstone(c, 9));
+  [drawStonesHandful, drawStonesBowl, drawStonesJar, drawStonesLantern, drawStonesCart].forEach((d, i) => (I[`art:stones-${i + 1}`] = fit(GOOD_BOX, d)));
+  [drawPouchSmall, drawPouchFull, drawPouchHeap].forEach((d, i) => (I[`art:pouch-${i + 1}`] = fit(GOOD_BOX, d)));
+  I['art:welcome'] = fit(GOOD_BOX, drawWelcomePack);
+  I['art:seal'] = fit(GOOD_BOX, drawSeal);
+  I['art:bundle'] = fit(GOOD_BOX, drawBundle);
+  I['art:daily'] = fit(GOOD_BOX, drawDailyGift);
+  I['art:video'] = fit(GOOD_BOX, drawVideoMark);
+  I['art:cog'] = fit(GOOD_BOX, drawCog, 1.08);
+  I['art:coin-big'] = fit(10, (c) => drawCoinBig(c, 8));
+  I['art:badge-up'] = fit(9, (c) => drawBadgeUp(c));
+  I['art:badge-dot'] = fit(5, (c) => drawBadgeDot(c));
+  I['art:heart'] = fit(7.4, (c) => drawHeart(c));
+  // The gold stamp on its slip of paper (gold leaf is read on paper; on a dark panel alone it would look dull).
+  I['art:stamp-gold'] = fit(22, (c) => {
+    c.drawPath(circle(0.6, 1.2, 20.4), fill(alpha(INK, 0.45)));
+    c.drawPath(circle(0, 0, 20.4), fill(NIGHT.paperLight));
+    c.drawPath(circle(0, 0, 20.4), stroke(INK, 1.4));
+    at(c, 0, 0, 0.86, 0, (q) => drawFilledStamp(q, 18, '', 1, true));
   });
   return I;
 }

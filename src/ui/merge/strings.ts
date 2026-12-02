@@ -54,6 +54,27 @@ export const S = {
     chipWorth: (coins: string) => `Worth ${coins} on a ticket`,
     /** The long-press chip for a tier 8: it merges no further. */
     chipTop: 'The top of its ladder',
+    /** What a ticket just paid, rising from it (the rules' own figure). */
+    payGain: (coins: string) => `+${coins}`,
+    /**
+     * A run of quick merges (each within a few seconds of the last, Decision M58): its length beside
+     * each merge from the second on, and a word at these lengths. Praise only: a merge pays nothing (2.3).
+     */
+    streakCount: (n: number) => `×${n}`,
+    streakCalls: [
+      [3, 'Glowing!'],
+      [5, 'Bright!'],
+      [8, 'Blazing!'],
+      [12, 'Radiant!'],
+      [16, 'Dazzling!'],
+      [20, 'Lantern storm!'],
+    ] as readonly (readonly [number, string])[],
+    /** A lucky merge, and a good made for the first time (its name from game.json). */
+    lucky: 'Lucky!',
+    newGood: (name: string) => `New: ${name}`,
+    /** A lantern lit while the board is in view, and the Moonstones it gave. */
+    lanternLit: (n: number) => `Lantern ${n} lit`,
+    stonesGain: (n: number) => `+${n}`,
   },
   // ===== bars: top bar, goal line, bottom row ===================================================
   hud: {
@@ -65,12 +86,16 @@ export const S = {
     shop: 'Shop',
     menu: 'Menu',
     /** Accessibility labels of the top bar. */
-    purseLabel: (coins: string) => `Purse, ${coins} coins`,
+    purseLabel: (coins: string) => `Purse, ${coins} coins. Opens the Shop`,
+    /** The Moonstone pill (the premium currency; its name is game.json `strings.gemName`). */
+    stonesLabel: (n: string) => `${n} Moonstones. Opens the Shop`,
     menuLabel: 'Settings',
     giftLabel: (n: number) => (n === 1 ? 'A gift box waits' : `${n} gift boxes wait`),
     seasonLabel: 'Season and Festival',
     /** The season chip: the season's name over the Festival count; the count alone when the bar is narrow (M35). */
     festivalCount: (filled: number, lines: number) => `Festival ${filled}/${lines}`,
+    /** The chip on a narrow bar: the count alone, beside its lantern. */
+    festivalShort: (filled: number, lines: number) => `${filled}/${lines}`,
     festivalDone: 'Festival filled',
     /** The Basket's undo chip (4 s, spec 2.5). */
     undo: 'Undo',
@@ -97,6 +122,8 @@ export const S = {
   sheets: {
     close: 'Close',
     coinsLabel: 'coins',
+    /** Under a purchase the purse cannot cover yet: what is still to earn (a press on it opens the Shop at the coin pouches). */
+    toGo: (coins: string) => `${coins} to go`,
     // --- the stall sheet (4.4) ---
     stallTitle: (chain: string) => `${chain} stall`,
     gearHead: (gear: string, level: number) => `${gear} · level ${level}`,
@@ -172,6 +199,8 @@ export const S = {
     giftSparkGot: 'Lucky Spark',
     giftGoodWaits: 'to the board',
     giftNone: 'No gift box waits. One comes with filled tickets.',
+    /** After a bag that held coins: a rewarded video pays those coins once more (the price beside it is that amount). */
+    giftDouble: 'Watch: once more',
     // --- the shop (4.4, 5.7) ---
     shopTitle: 'Shop',
     shopProducts: 'For good',
@@ -215,6 +244,81 @@ export const S = {
     // --- durations (cooldowns on the play clock, M10) ---
     seconds: (n: number) => `${n} s`,
     minutes: (n: number) => `${n} min`,
+  },
+  // ===== the Shop (M57: a full screen with tabs; docs/design/market-monetization.md) =============
+  shop: {
+    title: 'Shop',
+    back: 'Back',
+    tabs: { offers: 'Offers', boosts: 'Boosts', stones: 'Stones', forGood: 'For good' } as Record<string, string>,
+    /** Small ribbons on cards. */
+    oneTime: 'One time',
+    free: 'Free',
+    yours: 'Yours',
+    best: 'Most stones',
+    bestBonus: (pct: number) => `Most stones +${pct}%`,
+    /** A pack's extra Moonstones over the smallest pack's rate, at the listed prices. */
+    bonus: (pct: number) => `+${pct}%`,
+    /** A figure of Moonstones or Lucky Sparks on a card. */
+    times: (n: number | string) => `×${n}`,
+    // --- the daily gift ---
+    dailyTitle: 'Daily gift',
+    dailyDay: (n: number) => `Day ${n}`,
+    dailyClaim: 'Claim',
+    dailyDouble: 'Watch: claim double',
+    dailyDoubleFree: 'Claim double',
+    dailyNext: (h: number, m: number) => (h > 0 ? `Next gift in ${h} h ${m} min` : `Next gift in ${m} min`),
+    dailyNote: 'One gift a day. A missed day starts the row again.',
+    dailyClaimed: 'Claimed',
+    // --- offers ---
+    welcomeGives: (stones: string, sparks: number) => `${stones} Moonstones and ${sparks} Lucky Sparks`,
+    welcomeNote: 'Sold once. It stays here until you want it.',
+    /** The same promise where the offer shows by itself. */
+    welcomeNoteSheet: 'Sold once. No hurry: it waits in the Shop.',
+    bundleHolds: 'All four in one:',
+    /** The ribbon, and the line that says against what (the four bought apart, at the listed prices). */
+    bundleSaves: (pct: number) => `Save ${pct}%`,
+    bundleSavesNote: (pct: number, all: boolean) => (all ? `${pct}% less than the four bought apart.` : `${pct}% less than the ones you lack, bought apart.`),
+    /** The starter offer shown once by itself. */
+    welcomeTitle: 'Opening night',
+    welcomeLead: 'A parcel for a new stallholder.',
+    welcomeLater: 'Not now',
+    // --- boosts: what Moonstones buy, and the videos ---
+    pouchesTitle: 'Coin pouches',
+    pouchNames: ['A pouch', 'A full pouch', 'A bursting pouch'] as readonly string[],
+    pouchNote: 'Coins join the purse at once. The purse starts again with each season.',
+    sparksTitle: 'Lucky Sparks',
+    sparksWhat: (tiers: number) => (tiers === 1 ? 'A Spark lifts your next merge one more tier.' : `A Spark lifts your next merge ${tiers} more tiers.`),
+    sparksHeld: (n: number) => `You hold ${n}.`,
+    /** The second press that spends Moonstones (the first one asks). */
+    confirm: 'Tap again',
+    needStones: 'More Moonstones',
+    videosTitle: 'Boosts',
+    watch: 'Watch',
+    take: 'Take',
+    freeStones: 'Free Moonstones',
+    freeStonesWhat: (n: number) => (n === 1 ? 'A video gives 1 Moonstone.' : `A video gives ${n} Moonstones.`),
+    giftDouble: 'Double the last bag',
+    giftDoubleWhat: (coins: string) => `A video pays the last gift bag's ${coins} coins once more.`,
+    adSkipHint: 'With Quiet Evening every video gives its reward at once.',
+    adSkipSee: 'See',
+    // --- Moonstones ---
+    stonesTitle: 'Moonstones',
+    stonesWhat: 'Moonstones buy coin pouches and Lucky Sparks, and take a boost without its video. They stay when a season closes.',
+    stonesEarn: 'Earned too: the daily gift, each lantern lit, each season closed.',
+    // --- for good ---
+    forGoodTitle: 'Yours for good',
+    sealStamp: 'The stamp turns gold',
+    restore: 'Restore purchases',
+    restoring: 'Restoring…',
+    restored: (n: number) => (n === 1 ? '1 purchase restored.' : `${n} purchases restored.`),
+    restoredNone: 'Nothing to restore.',
+    /** After a purchase lands. */
+    thanks: 'Thank you',
+    stonesGot: (n: string) => `+${n} Moonstones`,
+    sparksGot: (n: number) => `+${n} Lucky Sparks`,
+    coinsGot: (coins: string) => `+${coins}`,
+    /** Accessibility: a price in Moonstones. */
+    stonesPrice: (n: number) => `${n} Moonstones`,
   },
   // ===== spokes =================================================================================
   spokes: {
@@ -323,6 +427,7 @@ export const S = {
       giftBoxes: 'gift box goods',
       pendingGoods: 'goods waiting for room',
       luckySparks: 'Lucky Sparks',
+      moonstones: 'Moonstones',
       purchases: 'purchases',
       seasonedGear: 'seasoned gear',
     } as Record<string, string>,

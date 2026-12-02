@@ -6,19 +6,21 @@
  *
  * Owned by the sound package (docs/design/market-build-plan.md); moved here from
  * src/engine/mergeMode.ts by the skeleton so the rules package and the sound package never edit one
- * file. The second group is the sound package's request of 23 November (requests.md).
+ * file. The second group is the sound package's request of 23 November (requests.md). Decision
+ * M57: a purchase has its own sound (`bought`: the stamp, the stones, the flame) and Moonstones
+ * theirs (`stones`), where both borrowed the upgrade's and the purse's before.
  */
 export const MERGE_SHARED_SOUNDS = {
   offline_collect: 'coins',
-  purchase_success: 'upgrade',
+  purchase_success: 'bought',
   prestige: 'season_close',
   unlock: 'stall_open',
   mission_complete: 'lantern_lit',
   card_levelup: 'upgrade',
-  daily_claim: 'coins',
+  daily_claim: 'stones',
   ui_tap: 'return',
   ui_tab: 'return',
-  gems: 'coins',
+  gems: 'stones',
   boost_start: 'upgrade',
   buy: 'upgrade',
   milestone: 'lantern_lit',

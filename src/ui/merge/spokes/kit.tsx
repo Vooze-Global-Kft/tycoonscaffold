@@ -1,39 +1,42 @@
 /**
- * The spokes' small parts: text sized by hand from the font scale (allowFontScaling off, so a row's
- * height is known; spec 4.1), the paper card, the paper button (44 pt at least), the progress
- * cord, a section head, and the hook that re-reads the game only when what the spokes show changes.
- * Colours are the art kit's palette (lantern-night, spec 4.6). Package SPOKES (7b).
+ * The spokes' small parts, built on the merge mode's tactile kit (../pop, Decision M56): text sized
+ * by hand from the font scale (allowFontScaling off, so a row's height is known; spec 4.1), the
+ * card (a plate with its lip), the button (a kit button, 44 pt at least), the progress track, a
+ * section head, and the hook that re-reads the game only when what the spokes show changes. The
+ * names are the ones the spokes have always used; what they draw is the kit's. Package SPOKES (7b).
  */
 import { useMemo, type ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { StyleSheet, Text, useWindowDimensions, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import type * as R from '../../../engine/merge';
 import { mergeNow } from '../../../modes/merge/actions';
-import { NIGHT, alpha } from '../art/palette';
+import { PopButton } from '../pop/PopButton';
+import { Heading, Meter, Plate } from '../pop/PopPanel';
+import { POP, fade } from '../pop/tokens';
 import { useMerge } from '../useMerge';
-import { useMergeUi } from '../uiState';
 import { spokeFontScale } from './dev';
 import { spokeKey } from './views';
 
-/** The spokes' colours (art/palette.ts NIGHT). */
+/** The spokes' colours: the kit's (the names are older than the kit). */
 export const C = {
-  bg: NIGHT.indigo,
-  deep: NIGHT.indigoDeep,
-  lift: NIGHT.indigoLift,
-  mid: NIGHT.indigoMid,
-  text: NIGHT.paperLight,
-  dim: NIGHT.paperShade,
-  faint: NIGHT.paperEdge,
-  amber: NIGHT.amber,
-  amberSoft: NIGHT.amberSoft,
-  brass: NIGHT.brass,
-  paper: NIGHT.paper,
-  ink: NIGHT.ink,
-  inkSoft: NIGHT.inkSoft,
-  line: alpha(NIGHT.brass, 0.35),
-  teal: NIGHT.tealLift,
+  bg: POP.night,
+  deep: POP.nightDeep,
+  lift: POP.card,
+  mid: POP.panel,
+  text: POP.paper,
+  dim: POP.paperSoft,
+  faint: POP.paperDim,
+  amber: POP.gold,
+  amberSoft: '#FFE08A',
+  brass: POP.gold,
+  paper: POP.paper,
+  ink: POP.ink,
+  inkSoft: POP.inkSoft,
+  line: fade(POP.panelEdge, 0.55),
+  teal: POP.sky,
+  good: POP.jade,
 } as const;
 
-export const GUTTER = 16;
+export const GUTTER = 14;
 
 /** The text scale of the spokes: the system font scale, kept between 1 and 1.4 (rows grow with it; checked at 1.3). */
 export function useFs(): number {
@@ -66,57 +69,29 @@ export function T({
   );
 }
 
-/** A section head: small brass capitals with a rule. */
+/** A section head: the display face with a rule running out to the right. */
 export function Head({ children, right }: { children: ReactNode; right?: ReactNode }) {
-  return (
-    <View style={styles.head}>
-      <T size={12} weight="700" color={C.brass} style={styles.headText} lines={1}>
-        {children}
-      </T>
-      <View style={styles.headRule} />
-      {right}
-    </View>
-  );
-}
-
-/** A dark lacquer card with a brass hairline. */
-export function Card({ children, style, glow }: { children: ReactNode; style?: StyleProp<ViewStyle>; glow?: boolean }) {
-  return <View style={[styles.card, glow && styles.cardGlow, style]}>{children}</View>;
-}
-
-/** A paper button, at least 44 pt tall; disabled it is a dim slate and says so to a screen reader. */
-export function PaperButton({ label, onPress, disabled, tone = 'amber', small }: { label: string; onPress: () => void; disabled?: boolean; tone?: 'amber' | 'paper'; small?: boolean }) {
-  const fill = disabled ? C.mid : tone === 'amber' ? C.amber : C.paper;
-  // A small button sits in a spoke's header beside the paper-cut title: its text grows with the font
-  // scale only to 1.15 (at 1.3 the Ladder Book's "Odds" touched the title at 375 pt).
   const fs = useFs();
-  const size = small ? (14 * Math.min(fs, 1.15)) / fs : 16;
+  return <Heading label={String(children)} size={Math.round(15 * Math.min(fs, 1.25))} color={POP.gold} right={right} style={styles.head} />;
+}
+
+/** A card: a plate of the kit on its lip; `glow` (done, lit, ready) is the lighter plate with a gold edge. */
+export function Card({ children, style, glow }: { children: ReactNode; style?: StyleProp<ViewStyle>; glow?: boolean }) {
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled: !!disabled }}
-      disabled={disabled}
-      hitSlop={6}
-      onPressIn={() => useMergeUi.getState().touched()}
-      onPress={onPress}
-      style={({ pressed }) => [styles.button, small && styles.buttonSmall, { backgroundColor: fill, opacity: pressed ? 0.8 : 1 }]}
-    >
-      <T size={size} weight="700" color={disabled ? C.faint : C.ink} lines={1} align="center">
-        {label}
-      </T>
-    </Pressable>
+    <Plate color={glow ? POP.cardLift : POP.card} lip={POP.cardDeep} depth={4} radius={15} style={style} inner={[styles.card, glow ? styles.cardGlow : null]}>
+      {children}
+    </Plate>
   );
 }
 
-/** A progress cord: a thin bamboo-brown track with an amber fill. */
-export function Cord({ have, need }: { have: number; need: number }) {
-  const p = need > 0 ? Math.max(0, Math.min(1, have / need)) : 0;
-  return (
-    <View style={styles.cord}>
-      <View style={[styles.cordFill, { width: `${Math.round(p * 1000) / 10}%` }]} />
-    </View>
-  );
+/** A button of the kit, at least 44 pt tall; disabled it is slate and says so to a screen reader. `paper` is the quiet tone. */
+export function PaperButton({ label, onPress, disabled, tone = 'amber', small }: { label: string; onPress: () => void; disabled?: boolean; tone?: 'amber' | 'paper'; small?: boolean }) {
+  return <PopButton label={label} onPress={onPress} enabled={!disabled} tone={tone === 'amber' ? 'gold' : 'night'} size={small ? 'sm' : 'md'} hug={small} />;
+}
+
+/** A progress track of the kit. */
+export function Cord({ have, need, tone = 'gold' }: { have: number; need: number; tone?: 'gold' | 'jade' | 'sky' }) {
+  return <Meter value={have} of={need} tone={tone} height={12} />;
 }
 
 /**
@@ -133,13 +108,7 @@ export function useSpokeView<T>(build: (cfg: R.MergeConfig, g: R.MergeGame) => T
 }
 
 const styles = StyleSheet.create({
-  head: { flexDirection: 'row', alignItems: 'center', marginTop: 18, marginBottom: 8, gap: 8 },
-  headText: { letterSpacing: 1.2, textTransform: 'uppercase' },
-  headRule: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: C.line },
-  card: { backgroundColor: alpha(NIGHT.indigoLift, 0.92), borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: alpha(NIGHT.brass, 0.45), padding: 12 },
-  cardGlow: { borderColor: alpha(NIGHT.amber, 0.8), backgroundColor: alpha(NIGHT.indigoMid, 0.95) },
-  button: { minHeight: 48, borderRadius: 24, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: alpha(NIGHT.ink, 0.6) },
-  buttonSmall: { minHeight: 44, borderRadius: 22, paddingHorizontal: 14 },
-  cord: { height: 6, borderRadius: 3, backgroundColor: alpha(NIGHT.woodDeep, 0.9), overflow: 'hidden' },
-  cordFill: { height: 6, borderRadius: 3, backgroundColor: NIGHT.amber },
+  head: { marginTop: 18, marginBottom: 8 },
+  card: { padding: 12 },
+  cardGlow: { borderColor: POP.gold },
 });

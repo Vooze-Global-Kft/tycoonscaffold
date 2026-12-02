@@ -12,7 +12,8 @@ import { GOOD_BOX, drawGood, drawTierPip } from './goods.draw';
 import { drawLetters } from './letters';
 import { NIGHT, alpha, type Species } from './palette';
 import { INK, at, fill, rrect, stroke } from './pen';
-import { STALL_BADGE, STALL_H, STALL_MINDER, STALL_PIP, STALL_TILL, STALL_W, drawStallFront } from './stalls.draw';
+import { drawTallStallDressed } from './gallery.draw';
+import { STALL_BADGE, STALL_H, STALL_MINDER, STALL_PIP, STALL_TALL_H, STALL_TILL, STALL_W, drawStallFront } from './stalls.draw';
 import { drawBambooPole, drawRung } from './spokes.draw';
 import { drawLantern } from './lantern.draw';
 import {
@@ -70,6 +71,11 @@ export function drawMainMock(c: SkCanvas, w: number, h: number, insets = { top: 
   L.fronts.forEach((r, i) => {
     const s = r.w / STALL_W;
     const open = i < 3;
+    // A layout whose fronts are tall enough gets the tall fronts (60 x 66), dressed as the play canvas dresses them.
+    if (r.h >= STALL_TALL_H * s * 0.9) {
+      at(c, r.x + r.w / 2, r.y + r.h - (STALL_TALL_H * s) / 2, s, 0, (q) => drawTallStallDressed(q, i, { awning: open ? ((i % 3) as 0 | 1 | 2) : 0, closed: !open, till: i + 1, shelf: i === 1 ? 3 : 0, waiting: i === 0, up: i === 2 }));
+      return;
+    }
     at(c, r.x + r.w / 2, r.y + (STALL_H * s) / 2 + (r.h - STALL_H * s), s, 0, (q) => {
       drawStallFront(q, i, { awning: open ? ((i % 3) as 0 | 1 | 2) : 0, closed: !open });
       if (!open) return;
@@ -136,7 +142,8 @@ export function drawMainMock(c: SkCanvas, w: number, h: number, insets = { top: 
         }
         return;
       }
-      drawCellTile(q, cell);
+      // The checker: every other open cell is the lighter tile.
+      drawCellTile(q, cell, (row + col) % 2 === 1);
       if (g < MOCK_GOODS.length) {
         const [ch, k] = MOCK_GOODS[g++];
         if (row === 3 && col === 1) drawMatchGlow(q, cell);

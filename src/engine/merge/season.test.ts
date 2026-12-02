@@ -34,14 +34,14 @@ function closable(): MergeGame {
       luckySparks: 2,
       basketUndo: { cell: free, good: { c: 0, k: 2 }, refund: 3, until: 9603 },
       feats: { ...m.feats, tier8sThisSeason: 3 },
-      ads: { fillLine: 9700, gearRush: 9800, callDragon: 9900 },
+      ads: { fillLine: 9700, gearRush: 9800, callDragon: 9900, stones: 9950, giftDouble: 0 },
     },
   };
 }
 
 /** Every field path of the state the lists must cover (the shared fields the lists name, and every field of `merge`). */
 function statePaths(g: MergeGame): string[] {
-  const out = ['cash', 'runEarnings', 'entitlements'];
+  const out = ['cash', 'runEarnings', 'entitlements', 'gems'];
   for (const key of Object.keys(g.merge)) {
     if (key === 'chains') for (const k of Object.keys(g.merge.chains[0])) out.push(`merge.chains[].${k}`);
     else if (key === 'gift') for (const k of Object.keys(g.merge.gift)) out.push(`merge.gift.${k}`);
@@ -85,7 +85,7 @@ describe('season close (2.11)', () => {
     expect(new Set(listed).size).toBe(listed.length);
     // The Season scroll's items, in 2.11's order (no Pocket, M5).
     expect(SEASON_RESETS.map((x) => x.id)).toEqual(['coins', 'goods', 'gearLevels', 'stallLevels', 'minderLevels', 'stalls', 'bestTiers', 'shelves', 'tickets', 'till']);
-    expect(SEASON_STAYS.map((x) => x.id)).toEqual(['boardSpace', 'lanterns', 'ladderBook', 'giftGoods', 'luckySparks', 'purchases', 'seasonedGear']);
+    expect(SEASON_STAYS.map((x) => x.id)).toEqual(['boardSpace', 'lanterns', 'ladderBook', 'giftGoods', 'luckySparks', 'moonstones', 'purchases', 'seasonedGear']);
   });
 
   it('resets exactly the "Resets" list, field by field', () => {
@@ -124,6 +124,8 @@ describe('season close (2.11)', () => {
       for (const f of item.fields) {
         if (f === 'merge.chains[].seasoned') expect(at(after, f)).toEqual(seasonedAfterClose(cfg, before.merge));
         else if (f === 'merge.lanterns') expect((at(after, f) as number[]).slice(0, before.merge.lanterns.length)).toEqual(before.merge.lanterns);
+        // Moonstones stay and the close adds to them: the season's own and five for each lantern it lights.
+        else if (f === 'gems') expect(after.gems).toBe(opened.gems + cfg.merge.shop.seasonStones + cfg.merge.shop.lanternStones * (after.merge.lanterns.length - before.merge.lanterns.length));
         else expect(at(after, f), f).toEqual(at(opened, f));
       }
     }
@@ -163,6 +165,17 @@ describe('season close (2.11)', () => {
     expect(after.merge.feats.seasonsClosed).toBe(before.merge.feats.seasonsClosed + 1);
     expect(after.merge.feats.tier8sThisSeason).toBe(0);
     expect(after.merge.feats.tickets).toBe(before.merge.feats.tickets);
+    // mstats counts on: everything as the opened boxes left it, except the Moonstones the close gave.
+    const lit = after.merge.lanterns.length - before.merge.lanterns.length;
+    expect(lit).toBeGreaterThan(0);
+    expect(after.merge.mstats).toEqual({ ...opened.merge.mstats, stones: { ...opened.merge.mstats.stones, season: cfg.merge.shop.seasonStones, lantern: cfg.merge.shop.lanternStones * lit } });
+    expect(events.filter((e) => e.type === 'stones')).toEqual([...Array.from({ length: lit }, () => ({ type: 'stones', amount: cfg.merge.shop.lanternStones, from: 'lantern' })), { type: 'stones', amount: cfg.merge.shop.seasonStones, from: 'season' }]);
+    // The daily gift's streak and the starter offer's mark are not the season's: kept.
+    expect(after.merge.daily).toEqual(before.merge.daily);
+    expect(after.merge.welcomeShown).toBe(before.merge.welcomeShown);
+    // The coins "double the bag's coins" could still pay are cleared with the season (the close opened a box that paid 90).
+    expect(opened.merge.gift.bonus).toBe(90);
+    expect(after.merge.gift.bonus).toBe(0);
     expect(after.merge.basketUndo).toBeNull();
     expect(after.merge.seasonStartedAt).toBe(before.stats.playSeconds);
     // `now` is the store's wall clock: only lastSavedAt takes it, never a season time.

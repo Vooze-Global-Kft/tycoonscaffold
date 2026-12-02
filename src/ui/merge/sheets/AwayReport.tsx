@@ -25,6 +25,10 @@ import { useRewardedReady } from '../../kit';
 import { minderIcon } from '../art/icons';
 import { MergeIcon } from '../art/MergeIcon';
 import { CHAIN_IDS } from '../art/palette';
+import { flyTo } from '../pop/FlyLayer';
+import type { PressPoint } from '../pop/PopButton';
+import { PopText } from '../pop/PopText';
+import { POP } from '../pop/tokens';
 import { S } from '../strings';
 import { busyHand, useMergeUi } from '../uiState';
 import { useAdFree, useMerge } from '../useMerge';
@@ -87,9 +91,11 @@ function AwaySheet({ visible, view }: { visible: boolean; view: ReturnType<typeo
   const adReady = useRewardedReady();
   const free = useAdFree();
   const [busy, setBusy] = useState(false);
-  const collect = (withAd: boolean) => {
+  const collect = (withAd: boolean, at?: PressPoint) => {
     if (busy) return;
     setBusy(true);
+    // The coins fly from the button to the purse as the sheet goes.
+    if (at) flyTo({ icon: 'art:coin', from: at, to: ['purse'], count: withAd ? 10 : 7, pulse: 'purse' });
     void mergeActions.collectAway(withAd).finally(() => setBusy(false));
   };
   if (!view) return null;
@@ -101,14 +107,14 @@ function AwaySheet({ visible, view }: { visible: boolean; view: ReturnType<typeo
       icon="art:purse"
       footer={
         <>
-          <Btn label={S.hints.away.collect} price={view.amount ?? undefined} onPress={() => collect(false)} enabled={!busy} />
           {view.withAd ? (
-            <Btn kind="ad" label={free ? S.hints.away.adFree(view.adPercent) : S.hints.away.ad(view.adPercent)} price={view.withAd} onPress={() => collect(true)} enabled={adReady && !busy} sub={adReady ? undefined : S.hints.away.adNotReady} />
+            <Btn kind="ad" size="lg" noVideo={free} label={free ? S.hints.away.adFree(view.adPercent) : S.hints.away.ad(view.adPercent)} price={view.withAd} onPress={(at) => collect(true, at)} enabled={adReady && !busy} sub={adReady ? undefined : S.hints.away.adNotReady} pulse />
           ) : null}
+          <Btn kind="go" label={S.hints.away.collect} price={view.amount ?? undefined} onPress={(at) => collect(false, at)} enabled={!busy} />
         </>
       }
     >
-      <Card icon={view.lead !== null ? minderIcon(view.lead) : `art:gear-${CHAIN_IDS[0]}`} iconSize={36}>
+      <Card icon={view.lead !== null ? minderIcon(view.lead) : `art:gear-${CHAIN_IDS[0]}`} iconSize={52}>
         {view.lines.map((line, i) => (
           <Txt key={i} size={i === 0 ? ty.body : ty.small} color={i === 0 ? INK.text : INK.soft}>
             {line}
@@ -117,10 +123,10 @@ function AwaySheet({ visible, view }: { visible: boolean; view: ReturnType<typeo
       </Card>
       {view.amount ? (
         <View style={styles.amount}>
-          <MergeIcon icon="art:coin" size={Math.round(ty.big * 1.4)} />
-          <Txt size={Math.round(ty.big * 1.5)} bold color={INK.amber}>
+          <MergeIcon icon="art:coin" size={Math.round(ty.big * 2.2)} />
+          <PopText size={Math.round(ty.big * 1.9)} color={POP.gold}>
             {S.hints.away.gain(view.amount)}
-          </Txt>
+          </PopText>
         </View>
       ) : null}
     </MergeSheet>

@@ -19,6 +19,7 @@ import { startSeason } from './create';
 import { canCloseSeason } from './festival';
 import { openGiftBox } from './gift';
 import { checkLanterns, currentMods } from './lanterns';
+import { giveStones } from './perks';
 import { BOARD_COLS, BOARD_ROWS, type Good, type MergeConfig, type MergeEvent, type MergeGame, type MergeState, type Mods } from './types';
 
 // ----------------------------------------------------------------------------- the table (2.11)
@@ -146,9 +147,9 @@ export const SEASON_RESETS: readonly SeasonListItem[] = [
 ];
 
 /**
- * "Stays: board space, lanterns, the Ladder Book, goods from gift boxes, Lucky Sparks, purchases,
- * seasoned gear." (2.11 with Decision M36: the close opens every waiting gift box, so its goods
- * stay and wait for room; no Pocket, M5)
+ * "Stays: board space, lanterns, the Ladder Book, goods from gift boxes, Lucky Sparks, Moonstones,
+ * purchases, seasoned gear." (2.11 with Decision M36: the close opens every waiting gift box, so its
+ * goods stay and wait for room; no Pocket, M5; Moonstones: docs/design/market-monetization.md)
  */
 export const SEASON_STAYS: readonly SeasonListItem[] = [
   { id: 'boardSpace', fields: ['merge.shuttersOpened', 'merge.board:shutters'] },
@@ -156,7 +157,9 @@ export const SEASON_STAYS: readonly SeasonListItem[] = [
   { id: 'ladderBook', fields: ['merge.book'] },
   { id: 'giftGoods', fields: ['merge.gift.pendingGoods'] },
   { id: 'luckySparks', fields: ['merge.luckySparks'] },
-  { id: 'purchases', fields: ['entitlements'] },
+  // docs/design/market-monetization.md: Moonstones (the shared `gems`) are never reset; a close adds `shop.seasonStones`.
+  { id: 'moonstones', fields: ['gems'] },
+  { id: 'purchases', fields: ['entitlements', 'merge.perks'] },
   { id: 'seasonedGear', fields: ['merge.chains[].seasoned'] },
 ];
 
@@ -186,13 +189,18 @@ export const SEASON_BOOKKEEPING: Readonly<Record<string, 'kept' | 'counted' | 'r
   'merge.gift.boxes': 'restarted',
   'merge.gift.nextAt': 'restarted',
   'merge.gift.blockedAt': 'restarted',
+  // The coins "double the bag's coins" would pay: cleared, so no late-season coins reach the new season (as M36).
+  'merge.gift.bonus': 'restarted',
   'merge.basketUndo': 'restarted',
   'merge.feats': 'counted',
   'merge.ads': 'kept',
   'merge.recent': 'restarted',
   'merge.freedAt': 'restarted',
   'merge.changedAt': 'restarted',
-  'merge.mstats': 'kept',
+  // Counters that count on: the close books its Moonstones (the season's and its lanterns') in `mstats.stones`.
+  'merge.mstats': 'counted',
+  'merge.daily': 'kept',
+  'merge.welcomeShown': 'kept',
 };
 
 // ----------------------------------------------------------------------------- closing (2.11)
@@ -209,7 +217,9 @@ export const SEASON_BOOKKEEPING: Readonly<Record<string, 'kept' | 'counted' | 'r
  * `basketUndo` is cleared; the lanterns of the close light now (8, 15, 18), so Tea opens from the
  * next season's first second; MECHANICS's `startSeason` builds the next season (its lists of resets
  * and stays: 2.11 exactly); `checkLanterns` again; `seasonClosed`. Pending gift goods of a chain not
- * yet open wait for it (MECHANICS's placement).
+ * yet open wait for it (MECHANICS's placement). The close gives `shop.seasonStones` Moonstones (and
+ * each lantern it lights its own, as any lantern); Moonstones are never reset, and the coins a
+ * rewarded ad could still double (`gift.bonus`) are cleared with the season.
  */
 export function closeSeason(cfg: MergeConfig, g: MergeGame, now: number, events?: MergeEvent[]): MergeGame {
   if (!canCloseSeason(cfg, g)) return g;
@@ -236,6 +246,8 @@ export function closeSeason(cfg: MergeConfig, g: MergeGame, now: number, events?
   out = checkLanterns(cfg, out, clock, events);
   out = { ...out, merge: { ...startSeason(cfg, out.merge, m.season + 1, clock), basketUndo: null } };
   out = checkLanterns(cfg, out, clock, events);
+  // docs/design/market-monetization.md: a closed season gives Moonstones (kept, like everything of the shared `gems`).
+  out = giveStones(out, cfg.merge.shop.seasonStones, 'season', events);
   events?.push({ type: 'seasonClosed', season: m.season });
   return out;
 }

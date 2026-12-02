@@ -1,0 +1,209 @@
+/**
+ * The kit's button: a face in a tone, a lighter band across its top, a darker lip under it and one
+ * ink edge round the lot (./tokens.ts). A finger pushes the face down into the lip (the UI thread:
+ * one shared value), it springs back on release, and the press is felt and heard (./feel.ts).
+ * A button that cannot be used is slate, says why in its second line, and answers a press with the
+ * soft crumple and `onDenied` (where a caller offers the way out: the shop, say).
+ *
+ * - `price`: an icon and a figure after the label (coins, Moonstones, or the store's price string);
+ * - `sub`: a second, smaller line (what it gives, when it is ready);
+ * - `pulse`: a slow breath, for the one thing to do on a screen; `shine`: a light crossing the face
+ *   now and then. Both stop with the component (nothing invisible animates).
+ * At least 44 pt tall with its lip (`md`); `sm` is for rows inside cards and keeps a 44 pt hit slop.
+ * Text is sized by hand from the font scale (never scaled by the system) and shrinks to fit.
+ */
+import { useEffect, useState, type ReactNode } from 'react';
+import { Pressable, StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
+import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withSpring, withTiming } from 'react-native-reanimated';
+import { useTarget } from '../../hints/targets';
+import { MergeIcon } from '../art/MergeIcon';
+import { barScale } from '../hud/barMetrics';
+import { useFontScale } from '../hud/fontScale';
+import { denied, pressIn } from './feel';
+import { Body, PopText, displayWidth } from './PopText';
+import { DEPTH, EDGE, POP, RADIUS, TONES, fade, type PopSize, type Tone } from './tokens';
+
+/** The kit's text scale: the phone's font scale, held to 0.85 to 1.35 (as the bars). */
+export function usePopScale(): number {
+  return barScale(useFontScale());
+}
+
+const FACE_H: Record<PopSize, number> = { lg: 50, md: 41, sm: 31 };
+const FONT: Record<PopSize, number> = { lg: 20, md: 16.5, sm: 13.5 };
+const ICON: Record<PopSize, number> = { lg: 28, md: 22, sm: 18 };
+
+/** Where a press landed, in window points. */
+export interface PressPoint {
+  x: number;
+  y: number;
+}
+
+export interface PopButtonProps {
+  label: string;
+  sub?: string;
+  icon?: string;
+  price?: { icon?: string; text: string };
+  tone?: Tone;
+  size?: PopSize;
+  enabled?: boolean;
+  /** `at`: where the finger pressed, in window points (for whatever flies from the button). */
+  onPress: (at: PressPoint) => void;
+  onDenied?: () => void;
+  /** The hint key it registers (src/ui/hints/targets.ts). */
+  target?: string | null;
+  pulse?: boolean;
+  shine?: boolean;
+  /** Hug its content instead of filling the row. */
+  hug?: boolean;
+  style?: StyleProp<ViewStyle>;
+  accessibilityLabel?: string;
+}
+
+/** A light band crossing a face every few seconds (clipped by the face). */
+function Shine({ width }: { width: number }) {
+  const x = useSharedValue(0);
+  useEffect(() => {
+    x.value = 0;
+    x.value = withRepeat(withSequence(withDelay(2400, withTiming(1, { duration: 650, easing: Easing.inOut(Easing.quad) })), withTiming(0, { duration: 0 })), -1);
+    return () => cancelAnimation(x);
+  }, [x]);
+  const style = useAnimatedStyle(() => ({ transform: [{ translateX: -60 + x.value * (width + 120) }, { skewX: '-20deg' }] }));
+  return <Animated.View pointerEvents="none" style={[styles.shine, style]} />;
+}
+
+export function PopButton({ label, sub, icon, price, tone = 'gold', size = 'md', enabled = true, onPress, onDenied, target, pulse, shine, hug, style, accessibilityLabel }: PopButtonProps) {
+  const k = usePopScale();
+  const ref = useTarget(target ?? null);
+  const t = TONES[enabled ? tone : 'slate'];
+  const depth = DEPTH[size];
+  const r = RADIUS[size];
+  const p = useSharedValue(0);
+  const breath = useSharedValue(1);
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    if (!pulse || !enabled) {
+      cancelAnimation(breath);
+      breath.value = 1;
+      return;
+    }
+    breath.value = withRepeat(withSequence(withTiming(1.045, { duration: 620, easing: Easing.inOut(Easing.quad) }), withTiming(1, { duration: 620, easing: Easing.inOut(Easing.quad) })), -1);
+    return () => cancelAnimation(breath);
+  }, [pulse, enabled, breath]);
+  const faceStyle = useAnimatedStyle(() => ({ transform: [{ translateY: p.value * depth }] }));
+  const wrapStyle = useAnimatedStyle(() => ({ transform: [{ scale: breath.value * (1 - 0.025 * p.value) }] }));
+
+  const font = Math.round(FONT[size] * k * 2) / 2;
+  const iconSize = Math.round(ICON[size] * Math.min(1.15, k));
+  const pad = size === 'sm' ? 10 : 14;
+  // The room the label may take: the face's width less its padding, the icon and the price.
+  const priceW = price ? (price.icon ? iconSize * 0.9 + 3 : 0) + displayWidth(price.text, font) + 12 : 0;
+  const room = w > 0 ? Math.max(40, w - 2 * pad - 2 * EDGE - (icon ? iconSize + 6 : 0) - priceW - 6) : undefined;
+  const onLayout = (e: LayoutChangeEvent) => {
+    const next = Math.round(e.nativeEvent.layout.width);
+    if (next !== w) setW(next);
+  };
+  return (
+    <Animated.View style={[hug ? styles.hug : styles.fill, wrapStyle, style]}>
+      <Pressable
+        {...ref}
+        onLayout={onLayout}
+        onPressIn={() => {
+          if (enabled) pressIn();
+          p.value = withTiming(1, { duration: 55 });
+        }}
+        onPressOut={() => {
+          p.value = withSpring(0, { damping: 8, stiffness: 520, mass: 0.5 });
+        }}
+        onPress={(e) => {
+          if (enabled) onPress({ x: e.nativeEvent.pageX, y: e.nativeEvent.pageY });
+          else {
+            denied();
+            onDenied?.();
+          }
+        }}
+        hitSlop={size === 'sm' ? { top: 6, bottom: 6 } : undefined}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: !enabled }}
+        accessibilityLabel={accessibilityLabel ?? [label, price?.text, sub].filter(Boolean).join(', ')}
+        style={{ paddingBottom: depth }}
+      >
+        <View pointerEvents="none" style={[styles.lip, { top: depth, borderRadius: r, backgroundColor: t.lip }]} />
+        <Animated.View style={[styles.face, { minHeight: Math.round(FACE_H[size] * Math.max(1, k * 0.96)), borderRadius: r, backgroundColor: t.face, paddingHorizontal: pad }, faceStyle]}>
+          <View pointerEvents="none" style={[styles.gloss, { backgroundColor: fade(t.lift, 0.7) }]} />
+          <View pointerEvents="none" style={styles.glint} />
+          <View style={styles.row}>
+            {icon ? <MergeIcon icon={icon} size={iconSize} style={styles.icon} /> : null}
+            <PopText size={font} color={t.text} edge={t.textEdge} fit={room} style={styles.label}>
+              {label}
+            </PopText>
+            {price ? (
+              <View style={styles.price}>
+                {price.icon ? <MergeIcon icon={price.icon} size={Math.round(iconSize * 0.9)} /> : null}
+                <PopText size={font} color={t.text} edge={t.textEdge}>
+                  {price.text}
+                </PopText>
+              </View>
+            ) : null}
+          </View>
+          {sub ? (
+            <Body size={Math.round(11 * k * 2) / 2} color={enabled && tone !== 'night' ? t.textEdge : POP.paperSoft} strong center lines={2} style={styles.sub}>
+              {sub}
+            </Body>
+          ) : null}
+          {shine && enabled && w > 0 ? <Shine width={w} /> : null}
+        </Animated.View>
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+/**
+ * A square control of the kit (close, back, a bar's button): the same face, lip and press, holding
+ * an icon or any small child. `size` is its side in points (the lip adds to its height).
+ */
+export function PopSquare({ children, icon, tone = 'night', size = 40, onPress, target, label, style, depth = 3 }: { children?: ReactNode; icon?: string; tone?: Tone; size?: number; onPress: () => void; target?: string | null; label: string; style?: StyleProp<ViewStyle>; depth?: number }) {
+  const ref = useTarget(target ?? null);
+  const t = TONES[tone];
+  const p = useSharedValue(0);
+  const faceStyle = useAnimatedStyle(() => ({ transform: [{ translateY: p.value * depth }] }));
+  const r = Math.min(13, Math.round(size * 0.3));
+  return (
+    <Pressable
+      {...ref}
+      onPressIn={() => {
+        pressIn();
+        p.value = withTiming(1, { duration: 55 });
+      }}
+      onPressOut={() => {
+        p.value = withSpring(0, { damping: 8, stiffness: 520, mass: 0.5 });
+      }}
+      onPress={onPress}
+      hitSlop={Math.max(0, Math.ceil((44 - size) / 2))}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={[{ width: size, height: size + depth }, style]}
+    >
+      <View pointerEvents="none" style={[styles.lip, { top: depth, borderRadius: r, backgroundColor: t.lip }]} />
+      <Animated.View style={[styles.face, styles.square, { height: size, borderRadius: r, backgroundColor: t.face }, faceStyle]}>
+        <View pointerEvents="none" style={[styles.gloss, { backgroundColor: fade(t.lift, 0.7) }]} />
+        {icon ? <MergeIcon icon={icon} size={Math.round(size * 0.7)} /> : children}
+      </Animated.View>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  fill: { alignSelf: 'stretch' },
+  hug: { alignSelf: 'center' },
+  lip: { position: 'absolute', left: 0, right: 0, bottom: 0, borderWidth: EDGE, borderColor: POP.ink },
+  face: { borderWidth: EDGE, borderColor: POP.ink, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', paddingVertical: 3 },
+  square: { paddingVertical: 0 },
+  gloss: { position: 'absolute', left: 0, right: 0, top: 0, height: '46%' },
+  glint: { position: 'absolute', left: 6, right: 6, top: 2, height: 2, borderRadius: 1, backgroundColor: fade('#FFFFFF', 0.45) },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', maxWidth: '100%' },
+  icon: { marginRight: 6 },
+  label: { flexShrink: 1 },
+  price: { flexDirection: 'row', alignItems: 'center', marginLeft: 8, gap: 1 },
+  sub: { marginBottom: 2 },
+  shine: { position: 'absolute', top: -8, bottom: -8, left: 0, width: 26, backgroundColor: fade('#FFFFFF', 0.32) },
+});

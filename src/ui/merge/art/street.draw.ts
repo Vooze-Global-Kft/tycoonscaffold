@@ -8,7 +8,7 @@
  * Pieces with a size argument take their top-left corner at the origin (street, ticket, banner,
  * board) unless they say "centred"; square props take the side `s` and are centred.
  */
-import { ClipOp, type SkCanvas, type SkPicture } from '@shopify/react-native-skia';
+import { ClipOp, PathOp, Skia, type SkCanvas, type SkPath, type SkPicture } from '@shopify/react-native-skia';
 import { drawLetters } from './letters';
 import { drawLantern } from './lantern.draw';
 import { NIGHT, alpha, mix, shade } from './palette';
@@ -49,23 +49,25 @@ import {
  */
 export function drawStreet(c: SkCanvas, w: number, h: number, o: { band?: number; lanterns?: number; lit?: number; seed?: number } = {}): void {
   const band = o.band ?? 40;
+  // A taller band (the tall stall fronts stand in one of 66 to 73 pt) draws its moon, roofs, windows and wire larger by the same share, so nothing is stretched or lost; 1 at the 40 pt band.
+  const k = Math.max(1, Math.min(2, band / 40));
   c.drawRect({ x: 0, y: 0, width: w, height: h }, linearPaint(0, 0, 0, h, [NIGHT.dusk, NIGHT.indigo, NIGHT.indigoLift, NIGHT.teal], [0, band / h, 0.7, 1]));
   const rnd = seeded(o.seed ?? 3);
   // A few stars and the moon.
-  for (let i = 0; i < 14; i++) c.drawPath(circle(rnd() * w, rnd() * band * 0.6, 0.4 + rnd() * 0.5), fill(alpha(NIGHT.white, 0.5 + rnd() * 0.3)));
-  glow(c, w * 0.86, band * 0.28, 16, NIGHT.moon, 0.35);
-  c.drawPath(circle(w * 0.86, band * 0.28, 5.4), fill(NIGHT.moon));
-  c.drawPath(circle(w * 0.86 + 2, band * 0.28 - 1.2, 4.6), fill(mix(NIGHT.dusk, NIGHT.moon, 0.15)));
+  for (let i = 0; i < 14; i++) c.drawPath(circle(rnd() * w, rnd() * band * 0.6, (0.4 + rnd() * 0.5) * (0.6 + 0.4 * k)), fill(alpha(NIGHT.white, 0.5 + rnd() * 0.3)));
+  glow(c, w * 0.86, band * 0.28, 16 * k, NIGHT.moon, 0.35);
+  c.drawPath(circle(w * 0.86, band * 0.28, 5.4 * k), fill(NIGHT.moon));
+  c.drawPath(circle(w * 0.86 + 2 * k, band * 0.28 - 1.2 * k, 4.6 * k), fill(mix(NIGHT.dusk, NIGHT.moon, 0.15)));
   // Rooftops: rounded humps and flat tops with chimneys, invented, no real skyline.
   const b = builder().moveTo(0, band);
   let x = 0;
   while (x < w) {
-    const rw = 22 + rnd() * 26;
+    const rw = (22 + rnd() * 26) * k;
     const rh = band * (0.35 + rnd() * 0.3);
-    if (rnd() < 0.5) b.lineTo(x, band - rh).quadTo(x + rw / 2, band - rh - 10, x + rw, band - rh);
+    if (rnd() < 0.5) b.lineTo(x, band - rh).quadTo(x + rw / 2, band - rh - 10 * k, x + rw, band - rh);
     else {
       b.lineTo(x, band - rh).lineTo(x + rw * 0.6, band - rh);
-      b.lineTo(x + rw * 0.6, band - rh - 6).lineTo(x + rw * 0.72, band - rh - 6).lineTo(x + rw * 0.72, band - rh).lineTo(x + rw, band - rh);
+      b.lineTo(x + rw * 0.6, band - rh - 6 * k).lineTo(x + rw * 0.72, band - rh - 6 * k).lineTo(x + rw * 0.72, band - rh).lineTo(x + rw, band - rh);
     }
     x += rw;
   }
@@ -75,7 +77,7 @@ export function drawStreet(c: SkCanvas, w: number, h: number, o: { band?: number
   c.drawPath(b.build(), fill(NIGHT.indigoDeep));
   c.restore();
   // Lit windows.
-  for (let i = 0; i < 9; i++) c.drawPath(rrect(rnd() * w, band - 4 - rnd() * band * 0.3, 2.2, 2.6, 0.6), fill(alpha(NIGHT.amber, 0.65)));
+  for (let i = 0; i < 9; i++) c.drawPath(rrect(rnd() * w, band - 4 * k - rnd() * band * 0.3, 2.2 * k, 2.6 * k, 0.6 * k), fill(alpha(NIGHT.amber, 0.65)));
   // The lane: a warm wash where the counters stand, cobbles near the bottom.
   glow(c, w / 2, band + (h - band) * 0.45, w * 0.6, NIGHT.amber, 0.12);
   for (let i = 0; i < 26; i++) {
@@ -86,7 +88,7 @@ export function drawStreet(c: SkCanvas, w: number, h: number, o: { band?: number
   // The wire.
   if (o.lanterns !== 0) {
     const n = o.lanterns ?? Math.max(3, Math.round(w / 48));
-    drawWire(c, 0, w, 3, n, o.lit ?? n);
+    drawWire(c, 0, w, 3 * k, n, o.lit ?? n, 3.2 * k);
   }
 }
 
@@ -123,14 +125,29 @@ export interface TicketLayout {
   price: { x: number; y: number; w: number; h: number };
 }
 
-/** Where a w x h ticket's rows and price box are (top-left origin), for the play canvas's text and icons. */
-export function ticketLayout(w: number, h: number): TicketLayout {
-  const top = 8;
-  const priceH = 15;
+/**
+ * Where a w x h ticket's rows and price tag are (top-left origin), for the play canvas's text and
+ * icons. `rows` (1 to 3, default 3) line rows share the room above the price tag, each at most 24 pt
+ * tall: a ticket of n lines is 33 + 24 n pt tall for full rows (8 above, a gap of 3, the tag 15, the
+ * torn hem 7), or 30 + 21 n on a small phone (7, 2, 14, 7: rows of exactly 21). The list holds
+ * exactly `rows` entries.
+ */
+export function ticketLayout(w: number, h: number, rows = 3): TicketLayout {
+  const n = Math.max(1, Math.round(rows));
+  // Not enough height for full rows: the fixed parts give a point each, so the rows keep what there is.
+  const tight = h < 33 + 24 * n;
+  const top = tight ? 7 : 8;
+  const priceH = tight ? 14 : 15;
+  const gap = tight ? 2 : 3;
   const bottom = h - 7;
-  const rowH = Math.min(24, (bottom - priceH - 3 - top) / 3);
-  const rows = [0, 1, 2].map((i) => ({ x: 3, y: top + i * rowH, w: w - 6, h: rowH }));
-  return { rows, price: { x: 5, y: bottom - priceH, w: w - 10, h: priceH } };
+  const rowH = Math.min(24, (bottom - priceH - gap - top) / n);
+  const list = Array.from({ length: n }, (_, i) => ({ x: 3, y: top + i * rowH, w: w - 6, h: rowH }));
+  return { rows: list, price: { x: 5, y: bottom - priceH, w: w - 10, h: priceH } };
+}
+
+/** `a` with `b` cut out of it (`a` itself if the path operation fails). */
+function cut(a: SkPath, b: SkPath): SkPath {
+  return Skia.Path.MakeFromOp(a, b, PathOp.Difference) ?? a;
 }
 
 function tornEdge(w: number, y: number, n: number): number[] {
@@ -139,19 +156,28 @@ function tornEdge(w: number, y: number, n: number): number[] {
   return pts;
 }
 
-/** The paper ticket, w x h from the top left (64 x 96 on a 68 pt counter): blank, 3 row guides, a price box. Gold for the Parade. */
+/**
+ * The paper ticket, w x h from the top left (64 wide on a 68 pt counter; 33 + 24 n tall for n line
+ * rows, 96 for the three-row ticket of the first version): a thick ink edge, a large brass clip
+ * above y = 0 (it rises 3.2 pt over the top), a torn hem, guides between its `rows` rows
+ * (`ticketLayout(w, h, rows)`) and the price as a price tag: a light amber plate with an ink edge and
+ * a punched notch at each end (the play canvas writes the price on it in ink). Gold for the Parade:
+ * the same blue-grey paper with a brass-foil border and studs, never cream.
+ */
 export function drawTicket(c: SkCanvas, w: number, h: number, o: { gold?: boolean; rows?: number } = {}): void {
   // The Parade's ticket is brass foil on the same blue-grey rice paper (never a cream paper, 4.6).
   const paper = NIGHT.paper;
+  const n = Math.max(1, Math.round(o.rows ?? 3));
   const body = poly([0, 2, w, 2, ...tornEdge(w, h - 2.4, Math.round(w / 4))]);
   c.save();
-  c.translate(1.2, 1.6);
-  c.drawPath(body, fill(alpha(INK, 0.45)));
+  c.translate(1.5, 2.1);
+  c.drawPath(body, fill(alpha(INK, 0.5)));
   c.restore();
   c.drawPath(body, fill(paper));
   c.save();
   clip(c, body);
-  c.drawPath(rrect(0, 2, w, 3, 0), fill(alpha(o.gold ? NIGHT.brass : NIGHT.paperShade, 0.8)));
+  c.drawPath(rrect(0, 2, w, 3.6, 0), fill(alpha(o.gold ? NIGHT.brass : NIGHT.paperShade, 0.85)));
+  c.drawPath(rrect(0, 2, 2.2, h, 0), fill(alpha(NIGHT.white, 0.35)));
   // Paper fibre: a few faint strokes.
   const rnd = seeded(Math.round(w * 7 + h));
   for (let i = 0; i < 6; i++) {
@@ -159,28 +185,40 @@ export function drawTicket(c: SkCanvas, w: number, h: number, o: { gold?: boolea
     c.drawPath(line(rnd() * w * 0.3, y, w * (0.5 + rnd() * 0.5), y + 0.6), stroke(alpha(NIGHT.paperShade, 0.45), 0.5));
   }
   c.restore();
-  c.drawPath(body, stroke(INK, 1));
+  c.drawPath(body, stroke(INK, 1.5));
   // The brass clip it hangs from.
-  shape(c, rrect(w / 2 - 6, -1.6, 12, 5, 1.6), NIGHT.brass, 0.9);
-  c.drawPath(circle(w / 2, 0.9, 1), fill(NIGHT.brassDeep));
-  const L = ticketLayout(w, h);
-  const n = o.rows ?? 3;
+  const clipW = Math.min(18, w * 0.3);
+  lit(c, rrect(w / 2 - clipW / 2, -2.6, clipW, 7.4, 2.4), NIGHT.brassDeep, NIGHT.brassLight, 0, -1.6, 1.15);
+  c.drawPath(circle(w / 2, 1.2, 1.25), fill(NIGHT.brassDeep));
+  c.drawPath(circle(w / 2 - 0.3, 0.9, 0.5), fill(alpha(NIGHT.white, 0.7)));
+  const L = ticketLayout(w, h, n);
   for (let i = 1; i < n; i++) {
     const r = L.rows[i];
-    c.drawPath(line(r.x + 2, r.y, r.x + r.w - 2, r.y), dashed(alpha(NIGHT.paperEdge, 0.8), 0.7, 2, 2));
+    c.drawPath(line(r.x + 2, r.y, r.x + r.w - 2, r.y), dashed(alpha(NIGHT.paperEdge, 0.9), 0.8, 2, 2));
   }
+  // The price tag: a light amber plate, a notch punched at each end.
   const p = L.price;
-  c.drawPath(rrect(p.x, p.y, p.w, p.h, 3), fill(alpha(NIGHT.paperShade, 0.55)));
-  c.drawPath(rrect(p.x, p.y, p.w, p.h, 3), stroke(o.gold ? NIGHT.brassDeep : NIGHT.brass, 1));
+  const tag = cut(rrect(p.x, p.y, p.w, p.h, 3.4), builder().addCircle(p.x, p.y + p.h / 2, 1.7).addCircle(p.x + p.w, p.y + p.h / 2, 1.7).build());
+  c.save();
+  c.translate(0.7, 1);
+  c.drawPath(tag, fill(alpha(INK, 0.35)));
+  c.restore();
+  c.drawPath(tag, fill(NIGHT.amberSoft));
+  c.save();
+  clip(c, tag);
+  c.drawPath(rrect(p.x, p.y, p.w, p.h * 0.42, 0), fill(alpha(NIGHT.amberPale, 0.95)));
+  c.drawPath(rrect(p.x, p.y + p.h - 1.6, p.w, 1.6, 0), fill(alpha(NIGHT.amberDeep, 0.5)));
+  c.restore();
+  c.drawPath(tag, stroke(INK, 1.15));
   if (o.gold) {
     // Brass foil: an inner border and four studs.
-    c.drawPath(rrect(2.6, 5.4, w - 5.2, h - 11, 2), stroke(NIGHT.brass, 1.6));
-    c.drawPath(rrect(2.6, 5.4, w - 5.2, h - 11, 2), stroke(alpha(NIGHT.brassLight, 0.8), 0.6));
-    for (const [x, y] of [[5, 8], [w - 5, 8], [5, h - 9], [w - 5, h - 9]] as const) {
+    c.drawPath(rrect(2.8, 6.2, w - 5.6, h - 12, 2), stroke(NIGHT.brass, 1.7));
+    c.drawPath(rrect(2.8, 6.2, w - 5.6, h - 12, 2), stroke(alpha(NIGHT.brassLight, 0.8), 0.6));
+    for (const [x, y] of [[5.2, 8.8], [w - 5.2, 8.8]] as const) {
       c.drawPath(circle(x, y, 1.8), fill(NIGHT.brassLight));
       c.drawPath(circle(x, y, 1.8), stroke(NIGHT.brassDeep, 0.6));
     }
-    sparkle(c, w - 9, 12, 2.6, NIGHT.brass);
+    sparkle(c, w - 10, 13, 2.6, NIGHT.brass);
   }
 }
 
@@ -191,24 +229,44 @@ export function drawTick(c: SkCanvas, s = 8): void {
   c.drawPath(p, stroke(NIGHT.leaf, s * 0.17));
 }
 
+/** Gold leaf (the Master's Seal's stamp): the palette's gold, its light, and an edge a little darker than the coin's rim so it holds on paper. */
+const GOLD = NIGHT.gold;
+const GOLD_LIGHT = NIGHT.goldLight;
+const GOLD_DEEP = '#A8741F';
+
 /**
  * The FILLED stamp (centred, radius r): a round ink stamp, a little crooked, with a tick in the
  * middle and `label` (the play canvas passes its string) along the band. `k` 0..1 stamps it down.
+ * `gold`: the Master's Seal's stamp, the same stamp in gold leaf (brass with a dark edge, a pale
+ * wash inside the ring and two glints) instead of red ink.
  */
-export function drawFilledStamp(c: SkCanvas, r = 18, label = '', k = 1): void {
+export function drawFilledStamp(c: SkCanvas, r = 18, label = '', k = 1, gold = false): void {
   const s = 1 + (1 - k) * 0.6;
   at(c, 0, 0, s, -12, (q) => {
-    const a = 0.85 * k;
-    q.drawPath(circle(0, 0, r), stroke(alpha(NIGHT.red, a), r * 0.12));
-    q.drawPath(circle(0, 0, r * 0.74), stroke(alpha(NIGHT.red, a), r * 0.05));
+    const a = (gold ? 0.97 : 0.85) * k;
+    // Gold leaf is the coin's gold, never the dull brass of the fittings.
+    const ink = gold ? GOLD : NIGHT.red;
+    const edge = gold ? GOLD_DEEP : NIGHT.red;
+    if (gold) {
+      q.drawPath(circle(0, 0, r), fill(alpha(GOLD_LIGHT, 0.42 * k)));
+      q.drawPath(circle(0, 0, r), stroke(alpha(edge, a), r * 0.2));
+    }
+    q.drawPath(circle(0, 0, r), stroke(alpha(ink, a), r * 0.12));
+    q.drawPath(circle(0, 0, r * 0.74), stroke(alpha(gold ? edge : ink, a), r * 0.05));
+    if (gold) q.drawPath(arc(0, 0, r, 200, 70), stroke(alpha(NIGHT.white, 0.85 * k), r * 0.05));
     if (label) {
       const size = r * 0.26;
-      q.drawPath(rrect(-r * 0.95, -size * 0.75, r * 1.9, size * 1.5, 1), fill(alpha(NIGHT.paperLight, 0.85 * k)));
-      q.drawPath(rrect(-r * 0.95, -size * 0.75, r * 1.9, size * 1.5, 1), stroke(alpha(NIGHT.red, a), r * 0.06));
-      drawLetters(q, label, 0, -size / 2, { size, color: alpha(NIGHT.red, a), align: 'center', weight: 0.24 });
+      q.drawPath(rrect(-r * 0.95, -size * 0.75, r * 1.9, size * 1.5, 1), fill(alpha(gold ? GOLD_LIGHT : NIGHT.paperLight, (gold ? 0.97 : 0.85) * k)));
+      q.drawPath(rrect(-r * 0.95, -size * 0.75, r * 1.9, size * 1.5, 1), stroke(alpha(edge, a), r * 0.06));
+      drawLetters(q, label, 0, -size / 2, { size, color: alpha(edge, a), align: 'center', weight: 0.24 });
     } else {
       const t = builder().moveTo(-r * 0.36, 0).lineTo(-r * 0.08, r * 0.3).lineTo(r * 0.42, -r * 0.32).build();
-      q.drawPath(t, stroke(alpha(NIGHT.red, a), r * 0.16));
+      if (gold) q.drawPath(t, stroke(alpha(edge, a), r * 0.23));
+      q.drawPath(t, stroke(alpha(ink, a), r * 0.16));
+    }
+    if (gold) {
+      sparkle(q, r * 0.62, -r * 0.62, r * 0.2, alpha(NIGHT.white, 0.95 * k));
+      sparkle(q, -r * 0.66, r * 0.56, r * 0.13, alpha(NIGHT.amberPale, 0.95 * k));
     }
   });
 }
@@ -220,11 +278,11 @@ const stamps = new Map<string, SkPicture>();
  * animates it with a Group (scale from 1.6 to 1, opacity), never by calling drawFilledStamp(k) per
  * frame. Centred on the origin.
  */
-export function filledStampPicture(label: string, r = 18): SkPicture {
-  const key = `${label}|${r}`;
+export function filledStampPicture(label: string, r = 18, gold = false): SkPicture {
+  const key = `${label}|${r}|${gold ? 'gold' : 'red'}`;
   let pic = stamps.get(key);
   if (!pic) {
-    pic = picture({ x: -r * 1.3, y: -r * 1.3, w: r * 2.6, h: r * 2.6 }, (c) => drawFilledStamp(c, r, label, 1));
+    pic = picture({ x: -r * 1.3, y: -r * 1.3, w: r * 2.6, h: r * 2.6 }, (c) => drawFilledStamp(c, r, label, 1, gold));
     stamps.set(key, pic);
   }
   return pic;
@@ -348,8 +406,8 @@ export function drawFestivalBanner(c: SkCanvas, w: number, h: number, o: { lit?:
     .close()
     .build();
   c.save();
-  c.translate(1.2, 1.6);
-  c.drawPath(cloth, fill(alpha(INK, 0.45)));
+  c.translate(1.5, 2.1);
+  c.drawPath(cloth, fill(alpha(INK, 0.5)));
   c.restore();
   c.drawPath(cloth, fill(NIGHT.indigoMid));
   c.save();
@@ -357,11 +415,19 @@ export function drawFestivalBanner(c: SkCanvas, w: number, h: number, o: { lit?:
   c.drawRect({ x: 0, y: 0, width: w, height: 30 }, fill(alpha(NIGHT.teal, 0.9)));
   for (let i = 0; i < 5; i++) c.drawPath(circle(6 + i * ((w - 12) / 4), 30, 2.4), fill(NIGHT.brass));
   c.restore();
-  c.drawPath(cloth, stroke(NIGHT.brass, 1.4));
-  c.drawPath(cloth, stroke(INK, 0.5));
-  c.drawPath(line(0, 4, w, 4), stroke(INK, 3));
-  c.drawPath(line(0, 4, w, 4), stroke(NIGHT.brass, 1.6));
-  for (const x of [1, w - 1]) c.drawPath(circle(x, 4, 1.8), fill(NIGHT.brassLight));
+  // A brass border inside a firm ink edge (the tickets beside it have one too).
+  c.save();
+  clip(c, cloth);
+  c.drawPath(cloth, stroke(NIGHT.brass, 3.6));
+  c.restore();
+  c.drawPath(cloth, stroke(INK, 1.3));
+  c.drawPath(line(0, 4, w, 4), stroke(INK, 3.8));
+  c.drawPath(line(0, 4, w, 4), stroke(NIGHT.brass, 2));
+  c.drawPath(line(1.5, 3.5, w - 1.5, 3.5), stroke(alpha(NIGHT.brassLight, 0.9), 0.6));
+  for (const x of [1, w - 1]) {
+    c.drawPath(circle(x, 4, 2.2), fill(NIGHT.brassLight));
+    c.drawPath(circle(x, 4, 2.2), stroke(INK, 0.8));
+  }
   at(c, w / 2, 17, 1, 0, (q) => drawFestivalLantern(q, !!o.lit));
 }
 
@@ -375,22 +441,42 @@ export function drawFestivalLantern(c: SkCanvas, lit2: boolean, r = 7.2): void {
 // The board
 // ---------------------------------------------------------------------------
 
-/** The board's base under all cells (top-left origin), `cols` x `rows` of `cell` points: a teal tray with a thin brass edge. */
+/**
+ * The board's base under all cells (top-left origin), `cols` x `rows` of `cell` points: a deep teal
+ * tray in a chunky frame, a thick ink edge round a brass rim that is lit along its top. It reaches
+ * 3 pt beyond the cells on every side, as the thin-edged tray of the first version did.
+ */
 export function drawBoardBase(c: SkCanvas, cols: number, rows: number, cell: number): void {
   const w = cols * cell;
   const h = rows * cell;
-  c.drawPath(rrect(-3, -3, w + 6, h + 6, 8), fill(NIGHT.tealDeep));
-  c.drawPath(rrect(-3, -3, w + 6, h + 6, 8), stroke(alpha(NIGHT.brass, 0.7), 1));
+  c.drawPath(rrect(-3, -3, w + 6, h + 6, 9), fill(INK));
+  const rim = rrect(-2.1, -2.1, w + 4.2, h + 4.2, 8.2);
+  c.drawPath(rim, fill(NIGHT.brass));
+  c.save();
+  clip(c, rim);
+  c.drawRect({ x: -3, y: -3, width: w + 6, height: 2.2 }, fill(NIGHT.brassLight));
+  c.drawRect({ x: -3, y: h, width: w + 6, height: 3 }, fill(NIGHT.brassDeep));
+  c.restore();
+  c.drawPath(rrect(-0.5, -0.5, w + 1, h + 1, 6.8), fill(INK));
+  c.drawPath(rrect(0.3, 0.3, w - 0.6, h - 0.6, 6.2), fill(NIGHT.tealDeep));
 }
 
-/** One cell tile, side s, centred: a rounded square a shade lighter than the board, lit from above. */
-export function drawCellTile(c: SkCanvas, s: number): void {
+/** The second tile colour of the board's checker (`drawCellTile(c, s, true)`), and its lit top edge. */
+const TILE_ALT = '#205A61';
+const TILE_ALT_LIFT = '#2A6E76';
+
+/**
+ * One cell tile, side s, centred: a rounded square a shade lighter than the board, lit from above.
+ * `alt`: the checker's second tile, a clearly lighter teal (the play canvas lays it on every other
+ * cell, (row + col) odd, so the board reads as a game board).
+ */
+export function drawCellTile(c: SkCanvas, s: number, alt = false): void {
   const r = s / 2 - 1.2;
   const t = rrect(-r, -r, r * 2, r * 2, s * 0.12);
-  c.drawPath(t, fill(NIGHT.tealCell));
+  c.drawPath(t, fill(alt ? TILE_ALT : NIGHT.tealCell));
   c.save();
   clip(c, t);
-  c.drawPath(rrect(-r, -r, r * 2, s * 0.1, 0), fill(alpha(NIGHT.tealLift, 0.9)));
+  c.drawPath(rrect(-r, -r, r * 2, s * 0.1, 0), fill(alpha(alt ? TILE_ALT_LIFT : NIGHT.tealLift, 0.9)));
   c.drawPath(rrect(-r, r - s * 0.06, r * 2, s * 0.06, 0), fill(alpha(NIGHT.tealDeep, 0.7)));
   c.restore();
 }
@@ -599,16 +685,40 @@ export function drawLuckySpark(c: SkCanvas, r = 14): void {
   sparkle(c, -r * 0.8, r * 0.6, r * 0.24, NIGHT.amberPale);
 }
 
-/** A coin (centred, radius r): brass with a raised rim and a small lantern stamped on it. */
+/** The coin's gold (palette `gold`): warmer and lighter than the kit's brass rims, so a coin never reads as a fitting. */
+const COIN = NIGHT.gold;
+const COIN_LIGHT = NIGHT.goldLight;
+const COIN_DEEP = NIGHT.goldDeep;
+
+function coinArt(c: SkCanvas, r: number, shine: boolean): void {
+  const edge = Math.max(0.7, r * 0.16);
+  c.drawPath(circle(r * 0.08, r * 0.14, r), fill(alpha(INK, 0.45)));
+  // The rim, darker along the bottom: the coin has a thickness.
+  c.drawPath(circle(0, 0, r), fill(COIN_DEEP));
+  c.drawPath(circle(0, -r * 0.1, r * 0.95), fill(COIN));
+  // The raised face, lit from the top left.
+  c.drawPath(circle(0, -r * 0.06, r * 0.7), fill(COIN_LIGHT));
+  c.drawPath(circle(0, -r * 0.06, r * 0.7), stroke(COIN_DEEP, Math.max(0.5, r * 0.09)));
+  // A lantern stamped on it: a body and its two caps.
+  c.drawPath(oval(0, -r * 0.06, r * 0.27, r * 0.33), fill(COIN_DEEP));
+  c.drawPath(line(-r * 0.17, -r * 0.47, r * 0.17, -r * 0.47), stroke(COIN_DEEP, r * 0.11));
+  c.drawPath(line(-r * 0.17, r * 0.35, r * 0.17, r * 0.35), stroke(COIN_DEEP, r * 0.11));
+  c.drawPath(arc(0, -r * 0.06, r * 0.83, 200, 62), stroke(alpha(NIGHT.white, 0.85), Math.max(0.5, r * 0.1)));
+  c.drawPath(circle(0, 0, r), stroke(INK, edge));
+  if (shine) {
+    sparkle(c, r * 0.5, -r * 0.56, r * 0.3, NIGHT.white);
+    c.drawPath(arc(0, 0, r * 0.83, 20, 44), stroke(alpha(NIGHT.white, 0.4), Math.max(0.5, r * 0.08)));
+  }
+}
+
+/** A coin (centred, radius r): gold with a dark rim, a raised lit face and a small lantern stamped on it, in a firm ink edge. */
 export function drawCoin(c: SkCanvas, r = 6): void {
-  c.drawPath(circle(0.4, 0.6, r), fill(alpha(INK, 0.4)));
-  c.drawPath(circle(0, 0, r), fill(NIGHT.brass));
-  c.drawPath(circle(-r * 0.12, -r * 0.12, r * 0.78), fill(NIGHT.brassLight));
-  c.drawPath(circle(0, 0, r * 0.7), stroke(NIGHT.brassDeep, Math.max(0.5, r * 0.1)));
-  c.drawPath(oval(0, 0, r * 0.28, r * 0.34), fill(NIGHT.brassDeep));
-  c.drawPath(line(-r * 0.16, -r * 0.42, r * 0.16, -r * 0.42), stroke(NIGHT.brassDeep, r * 0.1));
-  c.drawPath(line(-r * 0.16, r * 0.42, r * 0.16, r * 0.42), stroke(NIGHT.brassDeep, r * 0.1));
-  c.drawPath(circle(0, 0, r), stroke(INK, Math.max(0.6, r * 0.12)));
+  coinArt(c, r, false);
+}
+
+/** The big coin of the payout moments (fx sprite `coin-big`, centred, radius r = 8): the coin with a glint on its rim. */
+export function drawCoinBig(c: SkCanvas, r = 8): void {
+  coinArt(c, r, true);
 }
 
 /** The purse (centred, side s): a cloth pouch with a drawstring and a coin peeking out. */
@@ -707,6 +817,100 @@ export function drawEffect(c: SkCanvas, kind: EffectKind, k = 1): void {
       break;
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Small moments and badges (the fx atlas; all centred). The WHITE ones are drawn white so the play
+// canvas can tint them with the Atlas `colors` (modulate): a chain's colour, amber, the paper's.
+// ---------------------------------------------------------------------------
+
+/** `fx-ring`: a shockwave ring, white (tintable), radius r inside a 26 pt half box: a bright line in a soft halo. */
+export function drawRing(c: SkCanvas, r = 21.5): void {
+  c.drawPath(circle(0, 0, r), stroke(alpha(NIGHT.white, 0.2), 7.6));
+  c.drawPath(circle(0, 0, r), stroke(alpha(NIGHT.white, 0.45), 4.6));
+  c.drawPath(circle(0, 0, r), stroke(NIGHT.white, 2.4));
+}
+
+/** `fx-star`: a five-point star, white with a thin ink edge (tintable), outer radius r. */
+export function drawStar(c: SkCanvas, r = 7): void {
+  const pts: number[] = [];
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI) / 5;
+    const q = i % 2 ? r * 0.5 : r;
+    pts.push(Math.cos(a) * q, Math.sin(a) * q);
+  }
+  const p = poly(pts);
+  c.drawPath(p, fill(NIGHT.white));
+  c.drawPath(p, stroke(alpha(INK, 0.75), Math.max(0.6, r * 0.11)));
+}
+
+/** `fx-dot`: a round white particle (tintable), radius r. */
+export function drawDot(c: SkCanvas, r = 3): void {
+  c.drawPath(circle(0, 0, r + 0.7), fill(alpha(NIGHT.white, 0.3)));
+  c.drawPath(circle(0, 0, r), fill(NIGHT.white));
+}
+
+/** `fx-bit`: a white paper bit for confetti (tintable): a small slip folded once, its lower half a shade greyer. */
+export function drawBit(c: SkCanvas, w = 7.4, h = 4.8): void {
+  at(c, 0, 0, 1, -18, (q) => {
+    const p = poly([-w / 2, -h / 2, w / 2, -h / 2 + 0.6, w / 2, h / 2, -w / 2, h / 2 - 0.6]);
+    q.drawPath(p, fill(NIGHT.white));
+    q.save();
+    clip(q, p);
+    q.drawRect({ x: -w / 2, y: 0, width: w, height: h }, fill('#D5D8E0'));
+    q.restore();
+    q.drawPath(p, stroke(alpha(INK, 0.55), 0.6));
+  });
+}
+
+/** `fx-glint`: a four-point glint, white (tintable), radius r. */
+export function drawGlint(c: SkCanvas, r = 5.4): void {
+  sparkle(c, 0, 0, r, NIGHT.white);
+  c.drawPath(circle(0, 0, r * 0.2), fill(NIGHT.white));
+}
+
+/** `fx-heart`: a small heart in the kit's soft rose (a happy customer's), radius r. */
+export function drawHeart(c: SkCanvas, r = 6): void {
+  const h = builder()
+    .moveTo(0, r * 0.92)
+    .cubicTo(-r * 1.5, -r * 0.1, -r * 0.82, -r * 1.12, 0, -r * 0.42)
+    .cubicTo(r * 0.82, -r * 1.12, r * 1.5, -r * 0.1, 0, r * 0.92)
+    .close()
+    .build();
+  c.drawPath(h, fill('#EE7F8E'));
+  c.save();
+  clip(c, h);
+  c.drawPath(circle(-r * 0.36, -r * 0.36, r * 0.34), fill(alpha(NIGHT.white, 0.6)));
+  c.restore();
+  c.drawPath(h, stroke(INK, Math.max(0.7, r * 0.15)));
+}
+
+/** The green of "an upgrade is affordable" (`badge-up`) and of every "go" in the kit's new pieces. */
+const GO = '#4FC267';
+const GO_DEEP = '#2E8C46';
+
+/** `badge-up`: an upgrade is affordable: a green disc in an ink edge with a white up arrow (centred, radius r). */
+export function drawBadgeUp(c: SkCanvas, r = 7.2): void {
+  c.drawPath(circle(0.5, 0.9, r), fill(alpha(INK, 0.45)));
+  const d = circle(0, 0, r);
+  c.drawPath(d, fill(GO));
+  c.save();
+  clip(c, d);
+  c.drawPath(circle(0, r * 0.9, r * 1.1), fill(GO_DEEP));
+  c.drawPath(oval(0, -r * 0.62, r * 0.62, r * 0.24), fill(alpha(NIGHT.white, 0.4)));
+  c.restore();
+  c.drawPath(d, stroke(INK, Math.max(0.9, r * 0.17)));
+  const arrow = poly([0, -r * 0.6, r * 0.56, -r * 0.02, r * 0.22, -r * 0.02, r * 0.22, r * 0.52, -r * 0.22, r * 0.52, -r * 0.22, -r * 0.02, -r * 0.56, -r * 0.02]);
+  c.drawPath(arrow, stroke(alpha(INK, 0.9), Math.max(0.9, r * 0.2)));
+  c.drawPath(arrow, fill(NIGHT.white));
+}
+
+/** `badge-dot`: something waits here: a red dot with a white rim in an ink edge (centred, radius r). */
+export function drawBadgeDot(c: SkCanvas, r = 3.3): void {
+  c.drawPath(circle(0, 0, r + 1.1), fill(INK));
+  c.drawPath(circle(0, 0, r + 0.6), fill(NIGHT.white));
+  c.drawPath(circle(0, 0, r), fill(NIGHT.red));
+  c.drawPath(circle(-r * 0.3, -r * 0.34, r * 0.3), fill(alpha(NIGHT.white, 0.55)));
 }
 
 /** The NEW mark of a stretch line (2.7), centred, 22 x 10 pt: an amber paper tag with a spark; the word comes from strings. */

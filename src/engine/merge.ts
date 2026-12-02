@@ -72,7 +72,39 @@ export { nextEvent, runEvent, dueEvents, paradeDue, paradeOut } from './merge/ev
 export { dropAt, decodeTarget, targetsFor } from './merge/drop';
 
 // --- 2.5, 2.7, 5.7 purchases, buttons, ads, the cash clamp (MECHANICS) ---
-export { commitCash, bookAway, openStall, levelGear, levelStall, hireMinder, levelMinder, openShutter, shutterGood, notTonight, notTonightRoom, undoBasket, canWatchAd, grantAd, applyLantern, entitleMerge } from './merge/actions';
+export { commitCash, bookAway, openStall, levelGear, levelStall, hireMinder, levelMinder, openShutter, shutterGood, notTonight, notTonightRoom, undoBasket, canWatchAd, canTakeAd, grantAd, applyLantern, entitleMerge } from './merge/actions';
+
+// --- Moonstones, what they buy, the daily gift, ownership (docs/design/market-monetization.md) ---
+export {
+  /** One UTC day, ms (the daily gift's unit). */
+  DAY_MS,
+  /** The Moonstones held (the shared `gems`). */
+  stonesOf,
+  /** THE test of ownership: a product bought, restored, or held through the Night Owl Bundle. */
+  owns,
+  ownsIn,
+  /** Whether the game sells a product id at all (an offer is never made for what cannot be bought). */
+  onSale,
+  /** What the owned products change in the rules' numbers (`merge.perks`). */
+  perksFor,
+  /** The one clamp through which the mode moves Moonstones, and its giving form (with the `stones` event). */
+  commitStones,
+  giveStones,
+  /** Coin pouches: what one pays now (shown = paid), and the purchase. */
+  pouchCoins,
+  buyPouch,
+  buySparks,
+  /** An ad's reward at once for Moonstones. */
+  adStonesCost,
+  takeAdWithStones,
+  /** The daily gift. */
+  dailyGift,
+  claimDaily,
+  /** The starter offer's state, and the ad-skip hint. */
+  welcomeOffer,
+  markWelcomeShown,
+  adSkipHint,
+} from './merge/shop';
 
 // --- 2.9 time away (MECHANICS) ---
 export { mergeOffline, mergeIncome, mergeActiveIncome, awayReportAlone, mergeAwayReports, awaySeconds, awayClosedForm, awayByEvents } from './merge/offline';

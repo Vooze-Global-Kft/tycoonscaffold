@@ -196,8 +196,9 @@ describe('fingerprint check with the third game (Night Market, market-design.md 
     };
     const night = real('night-market');
     expect(night.mode).toBe('merge');
-    // Decision M13: {cosmetic, unlock, skipAds}, a multiset neither first game has.
-    expect([...night.productKinds].sort()).toEqual(['cosmetic', 'skipAds', 'unlock']);
+    // Decision M13's {cosmetic, unlock, skipAds} and, since docs/design/market-monetization.md, the starter pack, the
+    // Master's Seal, the Night Owl Bundle (unlock) and five packs of Moonstones (gems): a multiset no other game has.
+    expect([...night.productKinds].sort()).toEqual(['cosmetic', 'gems', 'gems', 'gems', 'gems', 'gems', 'skipAds', 'starterPack', 'unlock', 'unlock', 'unlock']);
     expect(night.productIds.every((p) => p.startsWith('night_'))).toBe(true);
     for (const other of ['pizza-empire', 'space-miner']) {
       const r = comparePair(night, real(other), null);

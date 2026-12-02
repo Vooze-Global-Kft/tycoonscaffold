@@ -7,7 +7,7 @@
  */
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import * as R from '../../../engine/merge';
-import { NIGHT } from '../art/palette';
+import { POP } from '../pop/tokens';
 import { fromPlay, type MergeLayout } from '../layout';
 import { S } from '../strings';
 import { useMerge, useMergeShallow } from '../useMerge';
@@ -52,20 +52,21 @@ export function ChipView({ layout, cell }: { layout: MergeLayout; cell: number }
 }
 
 const styles = StyleSheet.create({
+  // A paper tag of the kit: the ink edge, and a hard ink shadow under it instead of a soft one.
   chip: {
     position: 'absolute',
     paddingHorizontal: PAD_X,
     paddingVertical: PAD_Y,
     borderRadius: 10,
-    backgroundColor: NIGHT.paperLight,
-    borderColor: NIGHT.brass,
+    backgroundColor: POP.paper,
+    borderColor: POP.ink,
     borderWidth: BORDER,
-    shadowColor: NIGHT.ink,
-    shadowOpacity: 0.5,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 2 },
+    shadowColor: POP.ink,
+    shadowOpacity: 0.9,
+    shadowRadius: 0,
+    shadowOffset: { width: 0, height: 3 },
     elevation: 4,
   },
-  name: { color: NIGHT.ink, fontWeight: '700', textAlign: 'center' },
-  worth: { color: NIGHT.inkSoft, textAlign: 'center' },
+  name: { color: POP.ink, fontWeight: '800', textAlign: 'center' },
+  worth: { color: '#3A4170', fontWeight: '600', textAlign: 'center' },
 });

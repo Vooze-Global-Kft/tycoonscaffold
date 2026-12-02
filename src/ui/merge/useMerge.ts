@@ -60,6 +60,20 @@ export function useSeasonChip(): V.ChipView {
   return useMergeShallow(safe(V.chipView, NO_CHIP), NO_CHIP);
 }
 
+/** The Moonstones: the shared `gems` (market-monetization.md: the premium currency, kept across seasons). */
+export function useStones(): number {
+  return useMerge((_c, g) => g.gems ?? 0, 0);
+}
+
+/**
+ * What waits in the Shop for free right now (its tile's badge): the daily gift, when it can be
+ * claimed. Not during the scripted opening: a new player's first minute belongs to the fox's ticket
+ * (the gift is there all the same for whoever opens the Shop).
+ */
+export function useShopBadge(): number {
+  return useMerge((c, g) => (g.merge.script === 'done' && R.dailyGift(c, g, Date.now()).ready ? 1 : 0), 0);
+}
+
 /** Gift boxes waiting (M35: the bag shows only while this is above 0). */
 export function useGiftCount(): number {
   return useMerge((_c, g) => g.merge.gift.boxes.length, 0);

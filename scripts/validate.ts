@@ -570,8 +570,13 @@ for (const id of ids) {
   if (fs.existsSync(fpFile)) {
     try {
       const declared = (JSON.parse(fs.readFileSync(fpFile, 'utf8')) as { meta_systems?: string[] }).meta_systems ?? [];
-      const hasGift = g.economy.daily.gems.length > 0;
-      if (declared.includes('daily-gift') !== hasGift) problems.push(`store/fingerprint.json meta_systems ${hasGift ? 'leaves out' : 'lists'} "daily-gift" but economy.daily.gems is ${hasGift ? 'not ' : ''}empty`);
+      // A merge game's daily gift is its mode's own (merge.shop.daily: rows of the premium currency,
+      // docs/design/market-monetization.md), not the shared economy.daily table; the same system for the declaration.
+      const mergeRows = g.mode === 'merge' ? ((g as unknown as { merge?: { shop?: { daily?: { stones?: number; sparks?: number }[] } } }).merge?.shop?.daily ?? []) : [];
+      const mergeGift = mergeRows.some((r) => (r.stones ?? 0) > 0 || (r.sparks ?? 0) > 0);
+      const hasGift = g.economy.daily.gems.length > 0 || mergeGift;
+      const where = g.mode === 'merge' ? 'merge.shop.daily gives' : 'economy.daily.gems is';
+      if (declared.includes('daily-gift') !== hasGift) problems.push(`store/fingerprint.json meta_systems ${hasGift ? 'leaves out' : 'lists'} "daily-gift" but ${where} ${hasGift ? (g.mode === 'merge' ? 'a gift' : 'not empty') : g.mode === 'merge' ? 'nothing' : 'empty'}`);
     } catch {
       /* the fingerprint check reports an unreadable file */
     }

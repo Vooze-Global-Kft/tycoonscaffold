@@ -223,10 +223,57 @@ export const MERGE_STARTING_CONTENT: MergeContentInput = {
     // Decision M18: the opening board holds 6 Pepper Skewers (the fox's Twin Skewer and the hedgehog's Glazed Skewer).
     openingGoods: 6,
   },
-  ads: { fillLineCooldown: 300, gearRushGoods: 6, gearRushCooldown: 900, callDragonCooldown: 1200, awayBonus: 0.5 },
+  // stonesCooldown: the rewarded ad "free Moonstones", on the play clock (M10).
+  ads: { fillLineCooldown: 300, gearRushGoods: 6, gearRushCooldown: 900, callDragonCooldown: 1200, awayBonus: 0.5, stonesCooldown: 600 },
   away: { capHours: 4, lateHoursHours: 4 },
   advice: { newStallPhi: 40, shutterKappa: 1 },
-  products: { awnings: 'night_awnings', lateHours: 'night_late_hours', quietEvening: 'night_quiet_evening' },
+  products: {
+    awnings: 'night_awnings',
+    lateHours: 'night_late_hours',
+    quietEvening: 'night_quiet_evening',
+    // docs/design/market-monetization.md: the starter pack, the Seal, the bundle of the four permanent purchases.
+    welcome: 'night_welcome',
+    seal: 'night_masters_seal',
+    bundle: 'night_owl_bundle',
+  },
+  /**
+   * Moonstones (docs/design/market-monetization.md; rules: src/engine/merge/shop.ts). Rules of that document, not
+   * (tune) knobs of section 8: no bot buys, claims or watches any of it.
+   * - pouches: measured with the active bot at 2.0 s an action on twenty seeds (`merge-bot.ts --pouch`): coins a
+   *   minute / U is about 6.6 at minute 10, 3.1 at minute 30, 1.6 at minute 60 (U grows faster than the hand's
+   *   income inside a season), 4.0 over all samples. At 4 × U a minute, 60, 240 and 960 × U are 15 min, 1 h and 4 h
+   *   of play; the larger pouches pay 20 % and 50 % more coins a Moonstone.
+   * - the Moonstone packs themselves are products of the shared kind `gems` (scripts/content/night-store.json).
+   */
+  shop: {
+    startStones: 10,
+    pouches: [
+      { stones: 30, pace: 60 },
+      { stones: 100, pace: 240 },
+      { stones: 320, pace: 960 },
+    ],
+    sparks: [
+      { stones: 15, sparks: 1 },
+      { stones: 60, sparks: 5 },
+    ],
+    adStones: { fillLine: 4, gearRush: 6, callDragon: 10 },
+    freeStones: 2,
+    daily: [
+      { stones: 3, sparks: 0 },
+      { stones: 4, sparks: 0 },
+      { stones: 5, sparks: 0 },
+      { stones: 6, sparks: 0 },
+      { stones: 8, sparks: 0 },
+      { stones: 10, sparks: 0 },
+      { stones: 20, sparks: 2 },
+    ],
+    lanternStones: 5,
+    seasonStones: 10,
+    welcomeSparks: 5,
+    welcomeAfterTickets: 12,
+    sealPay: 1.5,
+    adSkipHintAfter: 3,
+  },
 };
 
 /**

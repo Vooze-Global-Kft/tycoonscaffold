@@ -335,8 +335,10 @@ export interface MergeDesc {
   till?: number;
   /** The opening script's stage (default 'done'). */
   script?: R.OpeningScript;
-  /** Owned products (`entitlements.products`). */
+  /** Owned products (`entitlements.products`); the state's `perks` follow them. */
   products?: string[];
+  /** Moonstones held (the shared `gems`; default: a new game's `shop.startStones`), as if a pack had been bought: not in the mode's ledger. */
+  stones?: number;
 }
 
 const toLine = (l: LineDesc): R.TicketLine => (Array.isArray(l) ? { c: l[0], k: l[1], filled: !!l[2] } : { ...l });
@@ -416,10 +418,12 @@ export function mergeState(cfg: R.MergeConfig, d: MergeDesc): R.MergeGame {
     book,
     lanterns: lanterns.slice(),
     feats: { ...m0.feats, ...d.feats },
-    ads: { fillLine: clock, gearRush: clock, callDragon: clock },
+    ads: { fillLine: clock, gearRush: clock, callDragon: clock, stones: clock, giftDouble: clock },
     recent: { at: Math.floor(clock / 5), coins: m0.recent.coins.map((row) => row.slice()) },
     freedAt: clock,
     changedAt: clock,
+    // The perks mirror the owned products (src/engine/merge/perks.ts), as create and reconcile keep them.
+    perks: R.perksFor(cfg, d.products ?? []),
   };
   const cash = d.cash ?? 0;
   return {
@@ -428,6 +432,7 @@ export function mergeState(cfg: R.MergeConfig, d: MergeDesc): R.MergeGame {
     runEarnings: cash * 3,
     lifetimeEarnings: cash * 3,
     entitlements: { ...g0.entitlements, products: (d.products ?? []).slice() },
+    ...(d.stones !== undefined ? { gems: d.stones } : {}),
     stats: { ...g0.stats, playSeconds: clock },
     merge,
   };
@@ -571,6 +576,14 @@ export function fixtureProblems(cfg: R.MergeConfig, g: R.MergeGame, opts: { afte
   if (!Number.isFinite(g.cash) || g.cash < 0) out.push(`cash ${g.cash}`);
   if (m.tillAt <= clock - mc.minders.tillRoll) out.push('the till roll is more than a minute late');
   if ('pocket' in (m as unknown as Record<string, unknown>)) out.push('a Pocket field (cut by Decision M5)');
+  // docs/design/market-monetization.md: Moonstones whole and never negative; the perks mirror the owned products;
+  // the coins an ad could double never negative; the daily gift's day and streak whole.
+  if (!Number.isInteger(g.gems) || g.gems < 0) out.push(`gems ${g.gems}`);
+  if (m.perks?.pay !== R.perksFor(cfg, g.entitlements?.products).pay) out.push(`perks.pay ${m.perks?.pay} does not follow the owned products`);
+  if (!(m.gift.bonus >= 0)) out.push(`gift.bonus ${m.gift.bonus}`);
+  if (!Number.isInteger(m.daily?.day) || !Number.isInteger(m.daily?.streak) || m.daily.day < 0 || m.daily.streak < 0) out.push('the daily gift keeps a day or a streak that is not a whole number');
+  if (typeof m.welcomeShown !== 'boolean') out.push('welcomeShown is not a boolean');
+  for (const kind of ['fillLine', 'gearRush', 'callDragon', 'stones', 'giftDouble'] as const) if (!Number.isFinite(m.ads[kind])) out.push(`ads.${kind} is not a time`);
   return out;
 }
 
@@ -656,7 +669,8 @@ export function testPrng(seed: number): () => number {
  * One action of a simple player (not the balance bot): with `pick` (a number in [0, 1) from the
  * caller's PRNG) it tries, in a mix, a delivery of a good some line wants, the lowest merge, any
  * purchase or button of 2.5, a Basket sale (and sometimes its undo), "Not tonight", a rewarded
- * ad's reward, a gift box, the season close. Every call goes through the rules' public index, so a
+ * ad's reward, a gift box, the season close, and what Moonstones buy (a coin pouch, Lucky Sparks, an
+ * ad's reward) with the daily gift. Every call goes through the rules' public index, so a
  * long run of it exercises every path by which cash and the board change. Returns the new game
  * (the same object when the chosen action was refused).
  */
@@ -708,6 +722,18 @@ export function playOnce(cfg: R.MergeConfig, g: R.MergeGame, pick: number, event
     // An empty cell move (the board's own moves).
     const empty = R.freeCells(m);
     if (cells.length && empty.length) return R.dropAt(cfg, g, nth(cells, u)[0], { kind: 'cell', cell: nth(empty, (u * 3) % 1) }, events).game;
+    return g;
   }
-  return g;
+  // Moonstones (docs/design/market-monetization.md): a pouch, Lucky Sparks, an ad's reward for Moonstones, the two
+  // new rewarded ads, the daily gift (a day of the fixture's wall clock passes every 576 s of play).
+  if (r < 0.962) return R.buyPouch(cfg, g, Math.floor(u * cfg.merge.shop.pouches.length), events);
+  if (r < 0.97) return R.buySparks(cfg, g, Math.floor(u * cfg.merge.shop.sparks.length), events);
+  if (r < 0.978) return R.takeAdWithStones(cfg, g, nth(['fillLine', 'gearRush', 'callDragon'] as const, u), undefined, events);
+  if (r < 0.988) return R.grantAd(cfg, g, u < 0.5 ? 'stones' : 'giftDouble', undefined, events);
+  return R.claimDaily(cfg, g, fixtureDay(g), u < 0.3, events);
+}
+
+/** The fixtures' wall clock for the daily gift: 150 times the play clock on top of FIXTURE_NOW, so a UTC day passes every 576 s of play. */
+export function fixtureDay(g: R.MergeGame): number {
+  return FIXTURE_NOW + (g.stats.playSeconds ?? 0) * 1000 * 150;
 }

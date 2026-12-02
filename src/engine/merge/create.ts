@@ -19,11 +19,12 @@ import { scriptedTicket } from './draw';
 import { festivalFor } from './festival';
 import { currentMods } from './lanterns';
 import { baseTier, maxPopAt, RECENT_BUCKET, RECENT_BUCKETS, withBank } from './params';
+import { commitStones, perksFor } from './perks';
 import { openingBoard, seasonedStartLevel } from './season';
 import { BOARD_CELLS, CHAINS, TIERS, type Cell, type ChainState, type Counter, type MergeConfig, type MergeGame, type MergeState, type MergeStats, type TicketLine } from './types';
 
 const zeroStats = (): MergeStats => ({
-  coins: { ticket: 0, gift: 0, till: 0, basket: 0, away: 0, undo: 0, spend: 0 },
+  coins: { ticket: 0, gift: 0, till: 0, basket: 0, away: 0, pouch: 0, undo: 0, spend: 0 },
   drops: 0,
   luckies: 0,
   basketSales: 0,
@@ -32,6 +33,8 @@ const zeroStats = (): MergeStats => ({
   notTonights: 0,
   giftBoxesOpened: 0,
   ticketsThisSeason: 0,
+  adsWatched: 0,
+  stones: { start: 0, daily: 0, lantern: 0, season: 0, ad: 0, spend: 0 },
 });
 
 /**
@@ -86,7 +89,8 @@ export function startSeason(cfg: MergeConfig, prev: MergeState, season: number, 
     festival: { lines: festivalFor(cfg, season).map((g) => ({ c: g.c, k: g.k, filled: false })), filledAt: null },
     // A banked "Call the dragon" left at the close: the new season's first Parade is due at once.
     paradeAt: (prev.paradeBanked ?? 0) > 0 ? 0 : m.parade.first,
-    gift: { ...prev.gift, nextAt: prev.gift.pendingGoods.length ? clock + m.gear.release : null, blockedAt: null },
+    // `bonus` (the coins "double the bag's coins" would pay) is cleared: no coins of the season before reach this one.
+    gift: { ...prev.gift, nextAt: prev.gift.pendingGoods.length ? clock + m.gear.release : null, blockedAt: null, bonus: 0 },
     basketUndo: null,
     feats: { ...prev.feats, tier8sThisSeason: 0 },
     recent: { at: Math.floor(clock / RECENT_BUCKET), coins: Array.from({ length: CHAINS }, () => Array.from({ length: RECENT_BUCKETS }, () => 0)) },
@@ -138,17 +142,20 @@ export function createMerge(cfg: MergeConfig, clock: number, seed: number): Merg
     script: 'fox',
     festival: { lines: [], filledAt: null },
     paradeAt: m.parade.first,
-    gift: { boxes: [], ticketsToBox: m.gift.every, pendingGoods: [], nextAt: null, blockedAt: null },
+    gift: { boxes: [], ticketsToBox: m.gift.every, pendingGoods: [], nextAt: null, blockedAt: null, bonus: 0 },
     luckySparks: 0,
     basketUndo: null,
     book: Array.from({ length: CHAINS }, () => Array.from({ length: TIERS }, () => false)),
     lanterns: [],
     feats: { tickets: 0, threeLineTickets: 0, parades: 0, merges: 0, seasonsClosed: 0, tier8sThisSeason: 0 },
-    ads: { fillLine: clock, gearRush: clock, callDragon: clock },
+    ads: { fillLine: clock, gearRush: clock, callDragon: clock, stones: clock, giftDouble: clock },
     recent: { at: Math.floor(clock / RECENT_BUCKET), coins: [] },
     freedAt: clock,
     changedAt: clock,
     mstats: zeroStats(),
+    daily: { day: 0, streak: 0 },
+    perks: { pay: 1 },
+    welcomeShown: false,
   };
   let state = startSeason(cfg, empty, 0, clock);
   state = { ...state, gift: { ...state.gift, ticketsToBox: currentMods(cfg, state).giftEvery } };
@@ -158,9 +165,20 @@ export function createMerge(cfg: MergeConfig, clock: number, seed: number): Merg
   return { ...state, counters, script: 'fox' };
 }
 
-/** EngineMode.create: the shared fresh state (economy.createInitialState) with `merge` added. Built. */
+/** A fresh `merge` on the shared state `base`, with the perks of the products `base` already owns (./perks.ts). No Moonstones are given. */
+function freshFields(cfg: MergeConfig, base: GameState): MergeGame {
+  return { ...base, merge: { ...createMerge(cfg, base.stats.playSeconds ?? 0, base.rng ?? 0), perks: perksFor(cfg, base.entitlements?.products) } };
+}
+
+/**
+ * EngineMode.create: the shared fresh state (economy.createInitialState) with `merge` added, and a
+ * new game's Moonstones (`shop.startStones`, booked as 'start'; docs/design/market-monetization.md).
+ * A loaded save never passes here with its own numbers: the shared reconcile keeps the saved `gems`
+ * and `reconcileMerge` repairs the saved `merge` (or, for a save it cannot read, starts the merge
+ * state afresh WITHOUT giving the start Moonstones again).
+ */
 export function withMergeFields(cfg: MergeConfig, base: GameState): MergeGame {
-  return { ...base, merge: createMerge(cfg, base.stats.playSeconds ?? 0, base.rng ?? 0) };
+  return commitStones(freshFields(cfg, base), cfg.merge.shop.startStones, 'start');
 }
 
 // ----------------------------------------------------------------------------- reconcile (repair a save)
@@ -323,6 +341,8 @@ function repairMerge(cfg: MergeConfig, raw: unknown, clock: number, seed: number
   const ads0 = obj(s.ads) ?? {};
   const mstats0 = obj(s.mstats) ?? {};
   const coins0 = obj(mstats0.coins) ?? {};
+  const stones0 = obj(mstats0.stones) ?? {};
+  const daily0 = obj(s.daily) ?? {};
   state = {
     ...state,
     counters,
@@ -336,13 +356,18 @@ function repairMerge(cfg: MergeConfig, raw: unknown, clock: number, seed: number
       pendingGoods,
       nextAt: pendingGoods.length ? (timeOrNull(gift0.nextAt) ?? (fin(gift0.blockedAt) ? null : clock)) : null,
       blockedAt: pendingGoods.length ? timeOrNull(gift0.blockedAt) : null,
+      bonus: num(gift0.bonus, 0, 0),
     },
-    ads: { fillLine: num(ads0.fillLine, clock), gearRush: num(ads0.gearRush, clock), callDragon: num(ads0.callDragon, clock) },
+    ads: { fillLine: num(ads0.fillLine, clock), gearRush: num(ads0.gearRush, clock), callDragon: num(ads0.callDragon, clock), stones: num(ads0.stones, clock), giftDouble: num(ads0.giftDouble, clock) },
     recent: recentOk ? { at: recent0.at as number, coins: (recent0.coins as number[][]).map((row) => row.slice()) } : { at: Math.floor(clock / RECENT_BUCKET), coins: Array.from({ length: CHAINS }, () => Array.from({ length: RECENT_BUCKETS }, () => 0)) },
     mstats: {
-      ...(Object.fromEntries(Object.entries(fresh.mstats).filter(([key]) => key !== 'coins').map(([key, v]) => [key, whole(mstats0[key], v as number)])) as Omit<MergeStats, 'coins'>),
+      ...(Object.fromEntries(Object.entries(fresh.mstats).filter(([key]) => key !== 'coins' && key !== 'stones').map(([key, v]) => [key, whole(mstats0[key], v as number)])) as Omit<MergeStats, 'coins' | 'stones'>),
       coins: Object.fromEntries(Object.entries(fresh.mstats.coins).map(([key, v]) => [key, num(coins0[key], v)])) as MergeStats['coins'],
+      // A save from before Moonstones has no ledger: zeros (nothing is given afterwards for what happened before).
+      stones: Object.fromEntries(Object.entries(fresh.mstats.stones).map(([key, v]) => [key, Math.trunc(num(stones0[key], v))])) as MergeStats['stones'],
     },
+    daily: { day: whole(daily0.day, 0), streak: whole(daily0.streak, 0) },
+    welcomeShown: s.welcomeShown === true,
   };
   return state;
 }
@@ -358,9 +383,12 @@ export function reconcileMerge(cfg: MergeConfig, base: GameState, raw: unknown):
     const saved = (raw as { merge?: unknown } | null)?.merge;
     const clock = fin(base.stats?.playSeconds) ? base.stats.playSeconds : 0;
     const merge = repairMerge(cfg, saved, clock, base.rng ?? 0);
-    if (merge) return { ...base, merge };
+    // The perks are never read from the save: they follow the products the shared state owns now (a restore, an old save).
+    if (merge) return { ...base, merge: { ...merge, perks: perksFor(cfg, base.entitlements?.products) } };
   } catch {
     // fall through to a fresh state
   }
-  return withMergeFields(cfg, base);
+  // A save the repair cannot use: the merge state starts afresh on the kept shared fields (the saved
+  // Moonstones among them); the start Moonstones are a new game's and are not given again.
+  return freshFields(cfg, base);
 }

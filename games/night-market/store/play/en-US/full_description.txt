@@ -10,6 +10,8 @@ Twenty lanterns hang on the Lantern Gate, each lit once by something you did. Th
 
 The idle part, in full: minders you hire put a house snack's price in the till every 15 seconds, while you play and while the app is closed, for up to 4 hours at a time; in those hours away your gear fills its shelf with up to 6 snacks. Some lanterns and seasons raise these numbers: one lantern adds 2 more hours away. Look in a few times a day and most of your coins will come from the till. What the till cannot do is merge, fill a ticket, light a lantern or close a season: every merge, and the last line of every ticket, is yours to place.
 
-No energy. Orders never time out. Ads are optional, and gift box odds are shown before you open one. Gift boxes are earned by filling tickets; none are for sale.
+No energy. Orders never time out. Ads are optional, and gift box odds are shown before you open one. Gift boxes are earned by filling tickets; none are for sale, and nothing random is sold.
 
-Three optional purchases: Blue Silk Awnings for every stall (looks only), Late Hours for 4 more hours away, and Quiet Evening, which gives every ad reward without the video.
+Moonstones are a second currency. The game gives them as you play: a few each day you look in, 5 for each lantern you light, 10 for each season you close, and a few for an optional ad. They are also sold in packs. Moonstones buy pouches of coins and Lucky Sparks, or the reward of an optional ad without its video. Coins start again with each season; Moonstones stay.
+
+Four purchases last for good: Blue Silk Awnings for every stall (looks only), Late Hours for 4 more hours away, Quiet Evening, which gives every ad reward without the video, and the Master's Seal, which makes every snack worth half as much again. The Night Owl Bundle holds all four. The Opening Night Pack, sold once, holds 250 Moonstones and 5 Lucky Sparks.

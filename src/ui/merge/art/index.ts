@@ -1,6 +1,7 @@
 /**
  * Lantern Row's art kit: everything a player sees that is not text, drawn in code with Skia
- * (palette "lantern-night", spec 4.6). The *.draw.ts files, pen.ts, letters.ts, palette.ts,
+ * (palette "lantern-night", spec 4.6). The *.draw.ts files (shop.draw.ts: the Moonstone and the
+ * shop's drawings), pen.ts, letters.ts, palette.ts,
  * atlas.ts, icons.ts, measure.ts, gallery.draw.ts and mock.draw.ts are pure (no React) and run in
  * Node too; MergeIcon.tsx and Gallery.tsx are React components (import them by path). README.md
  * lists every export, its size and its anchor point.
@@ -14,6 +15,7 @@ export * from './lantern.draw';
 export * from './stalls.draw';
 export * from './animals.draw';
 export * from './street.draw';
+export * from './shop.draw';
 export * from './spokes.draw';
 export * from './loading.draw';
 export * from './atlas';

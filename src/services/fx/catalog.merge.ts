@@ -85,6 +85,12 @@ export const FX = {
   ui_close: { brief: 'the sheet folded away: two soft crinkles and the fold pressed shut', volume: 0.35, preload: 15 },
   ui_denied: { brief: 'a soft crumple', volume: 0.5, preload: 19, minIntervalMs: 300, haptic: ['light'] },
 
+  // --- the tactile kit (December 2026: every control presses; streaks; Moonstones) -----------------
+  press: { brief: 'a button going down: a felt pad pressed home, the faintest paper tick on top', volume: 0.34, preload: 20, voices: 2, minIntervalMs: 60, haptic: ['light'] },
+  stones: { brief: 'Moonstones poured into a clay dish: six small stone clicks, the last two settling', volume: 0.5, preload: 22, voices: 2, minIntervalMs: 150 },
+  combo: { brief: 'a merge streak called out: a paper fan flicked open (a cloth snap, a thinning crinkle, a tick)', volume: 0.5, preload: 21, voices: 2, minIntervalMs: 150, haptic: ['light'] },
+  bought: { brief: 'bought for good, or a parcel claimed: the felt stamp, three stones into the dish, a lantern flame catching', volume: 0.7, haptic: ['medium', 200, 'success'] },
+
   // --- music ----------------------------------------------------------------------------------------
   music_main: { brief: 'the spring loop "Lantern Dusk": 90 s at 72 bpm, D dorian; low reed drone, bowed pad, hand drum, a distant crowd', volume: 0.35, loop: true },
   music_summer: { brief: 'the summer loop "Firefly Lane": 90 s at 72 bpm, G lydian; reed drone and reed song, bowed pad, a triplet hand drum, a nearer crowd, fireflies', volume: 0.35, loop: true },

@@ -10,7 +10,12 @@
  *   without the pip);
  * - one PNG per gallery section, colour and -grey;
  * - mock-375.png (375 x 667) and mock-390.png (390 x 844): the main screen from the kit, with -grey;
- * - atlas-items.png, atlas-animals.png, atlas-stalls.png, atlas-fx.png;
+ * - atlas-items.png, atlas-animals.png, atlas-stalls.png, atlas-stallsTall.png, atlas-fx.png;
+ * - real-street.png (the tall street as a 390 pt phone shows it: six tall fronts at 60 pt with their
+ *   minders, four customers at 1.35 times their box holding tickets of one to three rows),
+ *   real-busts.png (each customer calm and happy at 72 and 58 pt) and real-icons.png (the shop's
+ *   icons at 18, 24, 30 and 48 pt on the bar's dark and on a panel's lighter indigo): true size,
+ *   3 px a point, what a phone shows;
  * - measure.json and the console: the red share of both mock screens (must be under 10 %), and for
  *   each chain the greyscale distance between neighbouring tiers at 47 pt (with and without pips).
  */
@@ -27,7 +32,9 @@ headless(async (H) => {
   const pen = require('../../src/ui/merge/art/pen') as typeof import('../../src/ui/merge/art/pen');
   const street = require('../../src/ui/merge/art/street.draw') as typeof import('../../src/ui/merge/art/street.draw');
   const meas = require('../../src/ui/merge/art/measure') as typeof import('../../src/ui/merge/art/measure');
-  const { NIGHT, CHAIN_IDS } = require('../../src/ui/merge/art/palette') as typeof import('../../src/ui/merge/art/palette');
+  const { NIGHT, CHAIN_IDS, CUSTOMER_SPECIES } = require('../../src/ui/merge/art/palette') as typeof import('../../src/ui/merge/art/palette');
+  const animals = require('../../src/ui/merge/art/animals.draw') as typeof import('../../src/ui/merge/art/animals.draw');
+  const icons = require('../../src/ui/merge/art/icons') as typeof import('../../src/ui/merge/art/icons');
   /* eslint-enable @typescript-eslint/no-require-imports */
   const out = process.argv[2] ?? process.env.MERGE_ART_OUT ?? path.join(__dirname, 'out-merge');
   const only = process.argv.slice(3);
@@ -135,9 +142,54 @@ headless(async (H) => {
     console.log(`grey: worst neighbours ${worst.chain} ${worst.tiers}: ${(worst.changed * 100).toFixed(1)} % of pixels changed (bar ${meas.GREY_MIN_CHANGED * 100} %) ${worst.changed >= meas.GREY_MIN_CHANGED ? 'OK' : 'LOW'}`);
   }
 
+  if (want('real')) {
+    // The tall street at a 390 pt phone's width, twice: as drawn, and in greyscale.
+    for (const greyscale of [false, true]) {
+      const f = path.join(out, `real-street${greyscale ? '-grey' : ''}.png`);
+      await H.sheet(f, { width: 390, height: 236, scale: 3, background: NIGHT.indigo }, (c) => (greyscale ? pen.grey(c, (q) => G.drawTallStreetPreview(q, 390, 236)) : G.drawTallStreetPreview(c, 390, 236)));
+      console.log('wrote', f);
+    }
+    // Every customer calm and happy at 72 pt (a roomy street) and 58 pt (a small phone), and the dragon.
+    const fb = path.join(out, 'real-busts.png');
+    await H.sheet(fb, { width: 7 * 150, height: 2 * 84 + 2 * 68 + 12, scale: 3, background: NIGHT.indigo }, (c) => {
+      CUSTOMER_SPECIES.forEach((sp, i) => {
+        for (const [row, size, coat] of [[0, 72, 0], [1, 72, 1], [2, 58, 2], [3, 58, 0]] as const) {
+          const y = row < 2 ? 42 + row * 84 : 2 * 84 + 34 + (row - 2) * 68;
+          pen.at(c, 40 + i * 150, y, size / 53.33, 0, (q) => animals.drawCustomer(q, sp, coat, 'calm'));
+          pen.at(c, 112 + i * 150, y, size / 53.33, 0, (q) => animals.drawCustomer(q, sp, coat, 'happy'));
+        }
+      });
+      pen.at(c, 40 + 6 * 150, 42, 72 / 53.33, 0, (q) => animals.drawDragon(q));
+      pen.at(c, 112 + 6 * 150, 42, 72 / 53.33, 0, (q) => animals.drawDragon(q, 'happy'));
+    });
+    console.log('wrote', fb);
+    // The shop's icons at the sizes the bars and cards use, on the bar's dark and on a panel's lighter indigo.
+    const names = ['art:coin', 'art:moonstone', 'art:stones-1', 'art:stones-2', 'art:stones-3', 'art:stones-4', 'art:stones-5', 'art:pouch-1', 'art:pouch-2', 'art:pouch-3', 'art:welcome', 'art:seal', 'art:bundle', 'art:daily', 'art:video', 'art:cog', 'art:coin-big', 'art:badge-up', 'art:badge-dot', 'art:heart', 'art:stamp-gold', 'art:basket', 'art:spark'];
+    const all = icons.mergeIcons();
+    const fi = path.join(out, 'real-icons.png');
+    const sizesPt = [18, 24, 30, 48];
+    const colW = 150;
+    const cols = 6;
+    await H.sheet(fi, { width: cols * colW, height: Math.ceil(names.length / cols) * 112, scale: 3, background: NIGHT.indigoDeep }, (c) => {
+      names.forEach((n, i) => {
+        const x0 = (i % cols) * colW + 6;
+        const y0 = Math.floor(i / cols) * 112 + 4;
+        c.drawRect({ x: x0, y: y0 + 52, width: colW - 12, height: 52 }, pen.fill('#343C6E'));
+        for (const dy of [0, 52]) {
+          let x = x0 + 4;
+          for (const s of sizesPt) {
+            pen.at(c, x + s / 2, y0 + dy + 26, 1, 0, (q) => all[n](q, s));
+            x += s + 6;
+          }
+        }
+      });
+    });
+    console.log('wrote', fi);
+  }
+
   if (want('atlas')) {
     const sizes: Record<string, unknown> = {};
-    for (const kind of A.ATLAS_KINDS) {
+    for (const kind of A.BAKE_KINDS) {
       const t1 = Date.now();
       const a = A.bakeAtlas(kind);
       if (!a) throw new Error(`atlas ${kind}: no surface`);

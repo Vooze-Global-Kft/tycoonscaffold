@@ -150,6 +150,12 @@ export interface GiftState {
   nextAt: number | null;
   /** A placement found no room at this time (game clock); retried at the first `freedAt` after it. */
   blockedAt: number | null;
+  /**
+   * The coins the last opened box paid from its coin slots (0 = none): what the rewarded ad
+   * "double the bag's coins" (`giftDouble`) pays once more. Replaced by the next box, cleared when
+   * claimed and at a season close (its coins would otherwise reach the new season, as M36 forbids).
+   */
+  bonus: number;
 }
 
 /** The Basket's undo chip (spec 2.5): the sold good, its reserved cell and the refund to take back. */
@@ -186,18 +192,34 @@ export interface Feats {
 /**
  * The rewarded ads of spec 5.7 that the mode grants itself (the away ad is the report's, M8):
  * "Fill one line", "Gear rush" and "Call the dragon" (Decision M14: brings the Parade now when none
- * is out). With the Quiet Evening product (kind skipAds, M13) the shared ads service gives the
- * reward with no video (`ads.skipRewarded`); the rules do not know about it.
+ * is out), and the two of docs/design/market-monetization.md: `stones` (free Moonstones, on a
+ * cooldown of play time) and `giftDouble` (the coins of the gift box just opened, once more; no
+ * cooldown, only while such coins stand in `gift.bonus`). With the Quiet Evening product (kind
+ * skipAds, M13) or the Night Owl Bundle the shared ads service gives the reward with no video
+ * (`ads.skipRewarded`); the rules do not know about it. The first three can also be taken for
+ * Moonstones (./shop.ts `takeAdWithStones`).
  */
-export type MergeAdKind = 'fillLine' | 'gearRush' | 'callDragon';
+export type MergeAdKind = 'fillLine' | 'gearRush' | 'callDragon' | 'stones' | 'giftDouble';
 
 /**
- * The five ways coins enter (spec 2.3 with Decision M37: paid tickets, gift-box coin slots, the
- * till, Basket sales and the away report; gate 8 asserts every trace has no other), and the two
- * ways they leave ('undo' takes a Basket sale back, 'spend' pays a purchase). `commitCash` books
- * every change under one of these, so a test can read where coins came from.
+ * The ways coins enter (spec 2.3 with Decision M37: paid tickets, gift-box coin slots, the till,
+ * Basket sales and the away report; and, since docs/design/market-monetization.md, 'pouch': a coin
+ * pouch bought with Moonstones, which no bot buys, so gate 8 still asserts every bot trace has only
+ * the first five), and the two ways they leave ('undo' takes a Basket sale back, 'spend' pays a
+ * purchase). `commitCash` books every change under one of these, so a test can read where coins
+ * came from.
  */
-export type CoinSource = 'ticket' | 'gift' | 'till' | 'basket' | 'away' | 'undo' | 'spend';
+export type CoinSource = 'ticket' | 'gift' | 'till' | 'basket' | 'away' | 'pouch' | 'undo' | 'spend';
+
+/**
+ * Where the mode gives Moonstones (the shared `gems`, docs/design/market-monetization.md): a new
+ * game's first few, the daily gift, a lantern lit, a season closed, the rewarded ad. Packs bought
+ * with money arrive through the shared store (products of kind `gems`) and are not the mode's.
+ */
+export type StoneSource = 'start' | 'daily' | 'lantern' | 'season' | 'ad';
+
+/** What a player can own for good (./perks.ts `owns`): the four permanent purchases, the starter pack, and the bundle that holds the first four. */
+export type Owned = 'awnings' | 'lateHours' | 'quietEvening' | 'seal' | 'welcome' | 'bundle';
 
 /** Counters for the bot, the tests and the reports (not shown as a system). Kept across seasons unless noted. */
 export interface MergeStats {
@@ -213,6 +235,10 @@ export interface MergeStats {
   giftBoxesOpened: number;
   /** Paid tickets this season (resets at the close). */
   ticketsThisSeason: number;
+  /** Rewarded ads whose reward was granted (`grantAd`; a reward taken for Moonstones is not a video). The ad-skip hint reads it. */
+  adsWatched: number;
+  /** Moonstones the mode gave, per source, and took ('spend', negative): its own ledger of the shared `gems`. */
+  stones: Record<StoneSource | 'spend', number>;
 }
 
 /**
@@ -289,6 +315,20 @@ export interface MergeState {
   /** The last time the board changed (game clock; 2.4 retries of an empty counter). */
   changedAt: number;
   mstats: MergeStats;
+  /**
+   * The daily gift (./shop.ts): the UTC day (floor(ms / 86,400,000)) of the last claim, 0 = never,
+   * and the claims in the running streak. Kept across seasons.
+   */
+  daily: { day: number; streak: number };
+  /**
+   * What the owned products change in the rules' numbers, mirrored from `entitlements.products` so
+   * the value functions (which see only this state) can read it: `pay` multiplies every good's
+   * value (1; `shop.sealPay` with the Master's Seal or the Night Owl Bundle). Set by `entitleMerge`
+   * and re-derived on every create and reconcile, so it can never be stale. Kept across seasons.
+   */
+  perks: { pay: number };
+  /** The starter offer was shown once by itself (./shop.ts `welcomeOffer`); it then lives in the shop. */
+  welcomeShown: boolean;
 }
 
 /** The shared GameState of a merge game. `merge` is absent only in a save that has not been reconciled. */
@@ -350,7 +390,15 @@ export type MergeEvent =
   | { type: 'lanternLit'; n: number }
   | { type: 'notTonight'; counter: number }
   | { type: 'adGranted'; kind: MergeAdKind }
-  | { type: 'seasonClosed'; season: number };
+  | { type: 'seasonClosed'; season: number }
+  /** Moonstones the mode gave (never a pack bought with money: that is the shared store's). */
+  | { type: 'stones'; amount: number; from: StoneSource }
+  /** A coin pouch bought with Moonstones: `coins` joined the purse. */
+  | { type: 'pouch'; index: number; coins: number }
+  | { type: 'sparksBought'; sparks: number }
+  | { type: 'dailyClaimed'; index: number; stones: number; sparks: number; doubled: boolean }
+  /** An ad's reward taken for Moonstones (no video; the reward's own events come before it). */
+  | { type: 'adForStones'; kind: MergeAdKind };
 
 // ----------------------------------------------------------------------------- player actions (2.5)
 

@@ -96,6 +96,31 @@ describe('names used by the game have drawings', () => {
     for (let c = 0; c < 6; c++) for (const aw of [0, 1, 2] as const) for (const silk of [false, true]) expect(stalls).toContain(K.stallSprite(c, aw, silk));
   });
 
+  it('the tall fronts, the happy busts and the new moments have their atlas ids', () => {
+    // The tall fronts answer to the same ids as the classic ones, in their own atlas.
+    expect(K.spriteIds('stallsTall')).toEqual(K.spriteIds('stalls'));
+    const a = K.spriteIds('animals');
+    for (const sp of K.CUSTOMER_SPECIES) for (let k = 0; k < K.COATS; k++) expect(a).toContain(K.customerSprite(sp, k, true));
+    expect(K.customerSprite('fox', 1)).toBe('customer-fox-1');
+    expect(K.customerSprite('fox', 1, true)).toBe('customer-fox-1-happy');
+    expect(a).toContain(K.dragonSprite(true));
+    expect(K.dragonSprite()).toBe('dragon');
+    // The calm busts keep their places: the first 25 ids are the first version's, in its order.
+    expect(a.slice(0, 25)).toEqual([...K.CUSTOMER_SPECIES.flatMap((sp) => [0, 1, 2].map((k) => K.customerSprite(sp, k))), ...[0, 1, 2, 3, 4, 5].map((c) => K.minderSprite(c)), 'dragon']);
+    const fx = K.spriteIds('fx');
+    for (let c = 0; c < 6; c++) {
+      expect(fx).toContain(K.minderBustSprite(c));
+      expect(fx).toContain(K.stallCounterSprite(c));
+      expect(fx).toContain(K.minderHeadSprite(c));
+    }
+    for (const id of ['fx-ring', 'fx-star', 'fx-dot', 'fx-bit', 'fx-glint', 'fx-heart', 'coin-big', 'moonstone', 'badge-up', 'badge-dot', 'stamp-gold', 'coin', 'stamp']) expect(fx, id).toContain(id);
+    expect(K.spriteIds('items')).toContain('cell-alt');
+  });
+
+  it('the shop and the bars have their icons', () => {
+    for (const n of ['moonstone', 'stones-1', 'stones-2', 'stones-3', 'stones-4', 'stones-5', 'pouch-1', 'pouch-2', 'pouch-3', 'welcome', 'seal', 'bundle', 'daily', 'video', 'cog', 'coin-big', 'badge-up', 'badge-dot', 'heart', 'stamp-gold']) expect(K.hasMergeIcon(`art:${n}`), n).toBe(true);
+  });
+
   it('every icon draws something', () => {
     for (const n of K.mergeIconNames()) expect(inked(render((c) => K.mergeIcons()[n](c, 40), 40, 1)), n).toBeGreaterThan(0.03);
   });
@@ -107,7 +132,7 @@ describe('names used by the game have drawings', () => {
 
 describe('atlases', () => {
   it('fit in 2,048 px at their spec density and at 1x to 3x', () => {
-    for (const kind of K.ATLAS_KINDS)
+    for (const kind of K.BAKE_KINDS)
       for (const d of [1, 2, 3, K.SPEC_DENSITY[kind]]) {
         const s = K.atlasSize(kind, d);
         expect(s.width, kind).toBeLessThanOrEqual(2048);
@@ -116,22 +141,34 @@ describe('atlases', () => {
   });
 
   it('have the specified sizes (spec cells plus a 2 px transparent border each)', () => {
-    expect(K.atlasSize('items')).toEqual({ density: 3, width: 8 * 148, height: 8 * 148 });
-    expect(K.atlasSize('animals')).toEqual({ density: 3, width: 5 * 164, height: 5 * 164 });
+    // items: 65 sprites (the checker's second tile is the 65th) in rows of 8.
+    expect(K.atlasSize('items')).toEqual({ density: 3, width: 8 * 148, height: 9 * 148 });
+    expect(K.spriteIds('items')).toHaveLength(65);
+    // animals: 44 busts (18 customers calm and happy, 6 minders, the dragon calm and happy) at 4.5 px a point, for busts drawn at up to 1.5 times their box.
+    expect(K.atlasSize('animals')).toEqual({ density: 4.5, width: 7 * 244, height: 7 * 244 });
+    expect(K.spriteIds('animals')).toHaveLength(44);
     expect(K.atlasSize('stalls')).toEqual({ density: 4.8, width: 6 * 292, height: 7 * 196 });
-    expect(K.spriteIds('items').length).toBeLessThanOrEqual(64);
-    expect(K.spriteIds('animals')).toHaveLength(25);
+    // The tall fronts: 60 x 66 pt at 3.6 px a point (a 66 pt front on a 3x phone is 198 px of 216).
+    expect(K.atlasSize('stallsTall')).toEqual({ density: 3.6, width: 6 * 220, height: 7 * 242 });
+    expect(K.spriteIds('stallsTall')).toHaveLength(42);
+    // A 2x phone asks for the busts at 3 px a point (2 x 1.5) and gets them.
+    expect(K.atlasSize('animals', 3)).toEqual({ density: 3, width: 7 * 164, height: 7 * 164 });
+  });
+
+  it('the four atlases of a play canvas are still the four; the tall fronts are baked in place of the classic ones', () => {
+    expect([...K.ATLAS_KINDS]).toEqual(['items', 'animals', 'stalls', 'fx']);
+    expect([...K.BAKE_KINDS].sort()).toEqual(['animals', 'fx', 'items', 'stalls', 'stallsTall']);
   });
 
   it('ids are unique', () => {
-    for (const kind of K.ATLAS_KINDS) {
+    for (const kind of K.BAKE_KINDS) {
       const ids = K.spriteIds(kind);
       expect(new Set(ids).size, kind).toBe(ids.length);
     }
   });
 
   it('no sprite is clipped: every rect edge is transparent (busts are cut at the bottom on purpose)', () => {
-    for (const kind of K.ATLAS_KINDS) {
+    for (const kind of K.BAKE_KINDS) {
       const a = K.bakeAtlas(kind)!;
       const px = a.image.readPixels(0, 0, { width: a.width, height: a.height, colorType: 4, alphaType: 3 }) as Uint8Array;
       const at = (x: number, y: number) => px[(y * a.width + x) * 4 + 3];
@@ -141,7 +178,9 @@ describe('atlases', () => {
         const y0 = Math.round(sp.rect.y);
         const x1 = Math.round(sp.rect.x + sp.rect.width) - 1;
         const y1 = Math.round(sp.rect.y + sp.rect.height) - 1;
-        const cutBottom = kind === 'animals' && name !== 'dragon';
+        // The busts of the animals atlas run off their box's bottom on purpose; the dragon (calm or happy) does not. The fx atlas's
+        // minder busts are cut flat along their own box, inside the transparent border, so they need no exception.
+        const cutBottom = kind === 'animals' && !name.startsWith('dragon');
         let m = 0;
         for (let x = x0; x <= x1; x++) m = Math.max(m, at(x, y0), cutBottom ? 0 : at(x, y1));
         for (let y = y0; y <= y1; y++) m = Math.max(m, at(x0, y), at(x1, y));
@@ -160,9 +199,155 @@ describe('atlases', () => {
   it('bake into an image with a rectangle per sprite', () => {
     const a = K.bakeAtlas('animals', 1)!;
     expect(a).not.toBeNull();
-    expect(Object.keys(a.sprites)).toHaveLength(25);
+    expect(Object.keys(a.sprites)).toHaveLength(44);
     expect(a.image.width()).toBe(a.width);
   }, 30_000);
+});
+
+describe('the tall stall front', () => {
+  it('is 60 x 66 with every anchor inside it (the upgrade badge may hang a little over the top right)', () => {
+    const T = K.STALL_KITS.tall;
+    expect([T.w, T.h]).toEqual([K.STALL_W, K.STALL_TALL_H]);
+    expect(K.STALL_TALL_H).toBe(66);
+    for (const p of [T.minder, T.till, T.badge, T.pip, T.up, T.counter!]) {
+      expect(Math.abs(p.x)).toBeLessThanOrEqual(T.w / 2);
+      expect(Math.abs(p.y)).toBeLessThanOrEqual(T.h / 2);
+    }
+    // The minder's bust ends under the counter's top edge, so the counter strip always covers its cut edge.
+    const strip = K.STALL_COUNTER_BOX;
+    expect(T.minder.y + T.minder.size / 2).toBeGreaterThan(T.counter!.y - strip.hh + 1);
+    expect(T.minder.y + T.minder.size / 2).toBeLessThan(T.counter!.y + strip.hh);
+  });
+
+  it('the classic kit repeats the first version\'s anchors', () => {
+    const C = K.STALL_KITS.classic;
+    expect([C.w, C.h]).toEqual([K.STALL_W, K.STALL_H]);
+    expect(C.minder).toEqual(K.STALL_MINDER);
+    expect(C.till).toEqual({ ...K.STALL_TILL, scale: 0.8 });
+    expect(C.badge).toEqual(K.STALL_BADGE);
+    expect(C.pip).toEqual(K.STALL_PIP);
+    expect(C.counter).toBeNull();
+  });
+
+  it('draws a different front from the classic one, and each awning, silk and closed differ', () => {
+    const shot = (o: Parameters<typeof K.drawStallFront>[2]) => Buffer.from(render((c) => K.drawStallFront(c, 1, o), 66, 1)).toString('base64');
+    const seen = new Set([shot({ tall: true, awning: 0 }), shot({ tall: true, awning: 1 }), shot({ tall: true, awning: 2 }), shot({ tall: true, awning: 1, silk: true }), shot({ tall: true, closed: true }), shot({ awning: 0 })]);
+    expect(seen.size).toBe(6);
+  });
+});
+
+describe('moods', () => {
+  it('a happy customer is the same bust with another face: most of the picture stays, the face changes', () => {
+    for (const sp of K.CUSTOMER_SPECIES) {
+      const calm = render((c) => K.drawCustomer(c, sp, 0), 54, 2);
+      const glad = render((c) => K.drawCustomer(c, sp, 0, 'happy'), 54, 2);
+      let diff = 0;
+      for (let i = 0; i < calm.length; i += 4) if (Math.abs(calm[i] - glad[i]) + Math.abs(calm[i + 1] - glad[i + 1]) + Math.abs(calm[i + 2] - glad[i + 2]) + Math.abs(calm[i + 3] - glad[i + 3]) > 40) diff++;
+      const share = diff / (calm.length / 4);
+      expect(share, sp).toBeGreaterThan(0.004);
+      expect(share, sp).toBeLessThan(0.2);
+    }
+    // The default is calm: the first version's call draws the first version's bust.
+    expect(Buffer.from(render((c) => K.drawCustomer(c, 'fox', 0), 54, 1)).equals(Buffer.from(render((c) => K.drawCustomer(c, 'fox', 0, 'calm'), 54, 1)))).toBe(true);
+    expect(Buffer.from(render((c) => K.drawDragon(c), 54, 1)).equals(Buffer.from(render((c) => K.drawDragon(c, 'happy'), 54, 1)))).toBe(false);
+  });
+
+  it('a minder drawn after a happy customer is calm again (the mood never leaks)', () => {
+    const before = Buffer.from(render((c) => K.drawMinder(c, 0), 54, 1));
+    render((c) => K.drawCustomer(c, 'badger', 0, 'happy'), 54, 1);
+    expect(Buffer.from(render((c) => K.drawMinder(c, 0), 54, 1)).equals(before)).toBe(true);
+  });
+});
+
+describe('the ticket', () => {
+  it('lays out one to three rows above its price tag, 24 pt rows in a full ticket and 21 pt in a small phone\'s', () => {
+    for (const n of [1, 2, 3]) {
+      const full = K.ticketLayout(64, 33 + 24 * n, n);
+      expect(full.rows).toHaveLength(n);
+      for (const r of full.rows) expect(r.h).toBeCloseTo(24, 6);
+      expect(full.rows[0].y).toBe(8);
+      expect(full.price.h).toBe(15);
+      // The tag sits 3 pt under the last row and 7 pt over the torn hem.
+      expect(full.price.y - (full.rows[n - 1].y + 24)).toBeCloseTo(3, 6);
+      expect(33 + 24 * n - (full.price.y + full.price.h)).toBeCloseTo(7, 6);
+      const tight = K.ticketLayout(64, 30 + 21 * n, n);
+      expect(tight.rows).toHaveLength(n);
+      for (const r of tight.rows) expect(r.h).toBeCloseTo(21, 6);
+      expect(tight.price.h).toBe(14);
+    }
+    // The first version's call (three rows on 96 pt) still gives three rows that fit above the tag.
+    const old = K.ticketLayout(64, 96);
+    expect(old.rows).toHaveLength(3);
+    expect(old.rows[2].y + old.rows[2].h).toBeLessThanOrEqual(old.price.y);
+    expect(old.price.y + old.price.h).toBeLessThanOrEqual(96 - 7);
+  });
+
+  it('the price tag is a light, warm plate: ink text on it reads', () => {
+    const w = 64;
+    const h = 57;
+    const px = Skia.Surface.Make(w * 2, h * 2 + 12)!;
+    const c = px.getCanvas();
+    c.scale(2, 2);
+    c.translate(0, 4);
+    K.drawTicket(c, w, h, { rows: 1 });
+    px.flush();
+    const L = K.ticketLayout(w, h, 1);
+    const cx = Math.round((L.price.x + L.price.w / 2) * 2);
+    const cy = Math.round((4 + L.price.y + L.price.h / 2) * 2);
+    const d = px.makeImageSnapshot().readPixels(cx, cy, { width: 1, height: 1, colorType: 4, alphaType: 3 }) as Uint8Array;
+    // Luminance at least 170 of 255 (the ink is under 25), and warmer than it is blue.
+    expect(K.luma(d[0], d[1], d[2])).toBeGreaterThan(170);
+    expect(d[0]).toBeGreaterThan(d[2] + 40);
+  });
+});
+
+describe('the board, the coin and the Moonstone', () => {
+  const mean = (px: Uint8Array) => {
+    let s = 0;
+    let n = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      if (px[i + 3] < 200) continue;
+      s += K.luma(px[i], px[i + 1], px[i + 2]);
+      n++;
+    }
+    return n ? s / n : 0;
+  };
+
+  it('the checker\'s second tile is clearly lighter than the first, and both stay darker than any good\'s paper', () => {
+    const a = mean(render((c) => K.drawCellTile(c, 48), 48, 1));
+    const b = mean(render((c) => K.drawCellTile(c, 48, true), 48, 1));
+    expect(b - a).toBeGreaterThan(14);
+    expect(b).toBeLessThan(110);
+  });
+
+  it('the Moonstone is never mistaken for the coin: paler, and bluer than it is red', () => {
+    const tone = (px: Uint8Array) => {
+      let r = 0;
+      let b = 0;
+      let n = 0;
+      for (let i = 0; i < px.length; i += 4) {
+        if (px[i + 3] < 250) continue;
+        r += px[i];
+        b += px[i + 2];
+        n++;
+      }
+      return { r: r / n, b: b / n };
+    };
+    const stone = render((c) => K.mergeIcons()['art:moonstone'](c, 18), 18, 3);
+    const coin = render((c) => K.mergeIcons()['art:coin'](c, 18), 18, 3);
+    expect(tone(stone).b).toBeGreaterThan(tone(stone).r);
+    expect(tone(coin).r).toBeGreaterThan(tone(coin).b + 40);
+    expect(mean(stone)).toBeGreaterThan(mean(coin));
+  });
+
+  it('the gold stamp is gold: the red stamp is red, the gold one is not', () => {
+    const red = render((c) => K.drawFilledStamp(c, 18, '', 1), 48, 2);
+    const gold = render((c) => K.drawFilledStamp(c, 18, '', 1, true), 48, 2);
+    expect(K.redShare(red)).toBeGreaterThan(0.5);
+    expect(K.redShare(gold)).toBeLessThan(0.02);
+    expect(K.filledStampPicture('FILLED', 18, true)).not.toBe(K.filledStampPicture('FILLED', 18));
+    expect(K.filledStampPicture('FILLED', 18)).toBe(K.filledStampPicture('FILLED', 18, false));
+  });
 });
 
 describe('goods', () => {

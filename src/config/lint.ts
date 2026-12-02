@@ -6,7 +6,7 @@
 import { MACH_ICONS_BY_MODE, artIconsFor } from './artIcons';
 import type { GameConfig } from './schema';
 import { HaulSchema, lintHaul } from './schema.haul';
-import { MergeSchema, lintMerge } from './schema.merge';
+import { MergeSchema, lintMerge, lintMergeProducts } from './schema.merge';
 import { DecreeSchema, lintDecree } from './schema.decree';
 import { SalvageSchema, lintSalvage } from './schema.salvage';
 
@@ -84,7 +84,11 @@ export function lintGameConfig(cfg: GameConfig, artIcons: readonly string[] = ar
     const merge = cfg.merge ? MergeSchema.safeParse(cfg.merge) : null;
     if (!merge) problems.push('mode is "merge" but there is no "merge" block');
     else if (!merge.success) problems.push(...merge.error.issues.map((i) => `merge.${i.path.join('.')}: ${i.message}`));
-    else problems.push(...lintMerge(merge.data).map((m) => `merge: ${m}`));
+    else {
+      problems.push(...lintMerge(merge.data).map((m) => `merge: ${m}`));
+      // What is sold against what the merge rules read (docs/design/market-monetization.md): nothing on sale may do nothing.
+      problems.push(...lintMergeProducts(merge.data, cfg.monetization.iap.products).map((m) => `merge: ${m}`));
+    }
     if (cfg.economy.prestige.bonusPerPoint !== 0) problems.push('economy.prestige.bonusPerPoint must be 0 in a merge game (closing a season pays no currency and grows no multiplier, spec 2.11)');
     if (cfg.businesses.length > 0) problems.push('a merge game has no businesses');
     if (cfg.upgrades.length > 0) problems.push('a merge game has no upgrades');

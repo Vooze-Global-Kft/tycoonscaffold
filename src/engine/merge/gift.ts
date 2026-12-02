@@ -82,8 +82,10 @@ export function countGiftTicket(cfg: MergeConfig, g: MergeGame, events?: MergeEv
 /**
  * Opens the oldest box (5.5): its coin slots through `commitCash` ('gift'), its goods into
  * `pendingGoods` in slot order (the first placement is due one release step from now unless a
- * placement already waits), its Sparks to `luckySparks`. The same object when no box waits. The
- * store saves at once after it.
+ * placement already waits), its Sparks to `luckySparks`. The coins it paid stand in `gift.bonus`
+ * until the next box is opened or the season closes: the rewarded ad `giftDouble` pays them once
+ * more (./actions.ts `grantAd`; a box with no coin slot leaves 0, so that ad is never offered for
+ * nothing). The same object when no box waits. The store saves at once after it.
  */
 export function openGiftBox(cfg: MergeConfig, g: MergeGame, events?: MergeEvent[]): MergeGame {
   const m = g.merge;
@@ -99,6 +101,8 @@ export function openGiftBox(cfg: MergeConfig, g: MergeGame, events?: MergeEvent[
     boxes: m.gift.boxes.slice(1),
     pendingGoods: [...m.gift.pendingGoods, ...goods],
     nextAt: goods.length && !waiting ? clock + cfg.merge.gear.release : m.gift.nextAt,
+    // What the rewarded ad "double the bag's coins" would pay once more: this box's coins, replacing the box before's.
+    bonus: coinSlots * box.coins,
   };
   let out: MergeGame = {
     ...g,

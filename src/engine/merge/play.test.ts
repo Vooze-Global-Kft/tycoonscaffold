@@ -11,7 +11,10 @@
  * 2. A long random-but-legal player (10^4 actions over simulated hours: every action type, refusals
  *    included, season closes, time away) checked after EVERY action and tick:
  *    - the invariants of the fixtures' checker (`fixtureProblems`), cash finite and never negative;
- *    - coins only through the named sources (M37: five), coin for coin;
+ *    - coins only through the named sources (M37: five; a sixth, 'pouch', for a coin pouch bought with
+ *      Moonstones), coin for coin; Moonstones only through their own ledger (`mstats.stones`), whole and
+ *      never negative; everything Moonstones buy, the two new rewarded ads and the daily gift among the
+ *      actions (docs/design/market-monetization.md);
  *    - every ticket drawn (by the tick, the opening script or "Call the dragon") inside bounds (a)
  *      to (d) on the exact state it was drawn on (`checkBounds`);
  *    - a ticket's lines never change, its shown price never falls, and the paid price is the shown
@@ -21,11 +24,13 @@
  *    - tick(a + b) = tick(a) then tick(b), and = stepping event by event, around the actions.
  */
 import { describe, expect, it } from 'vitest';
-import { FIXTURE_NOW, fixtureProblems, freshState, mergeFixtures, mergeTestConfig, testPrng } from '../fixtures/merge';
+import { FIXTURE_NOW, fixtureDay, fixtureProblems, freshState, mergeFixtures, mergeTestConfig, testPrng } from '../fixtures/merge';
 import * as R from '../merge';
 
 const cfg = mergeTestConfig();
-const INCOME: readonly R.CoinSource[] = ['ticket', 'gift', 'till', 'basket', 'away'];
+const INCOME: readonly R.CoinSource[] = ['ticket', 'gift', 'till', 'basket', 'away', 'pouch'];
+/** The sum of a ledger's entries (the Moonstone ledger `mstats.stones`). */
+const total = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b, 0);
 const OUT: readonly R.CoinSource[] = ['spend', 'undo'];
 
 const goodAt = (g: R.MergeGame, i: number) => {
@@ -328,7 +333,14 @@ type Kind =
   | 'callDragon'
   | 'giftBox'
   | 'close'
-  | 'away';
+  | 'away'
+  | 'pouch'
+  | 'sparks'
+  | 'adStones'
+  | 'stonesAd'
+  | 'giftDouble'
+  | 'daily'
+  | 'pack';
 
 /** Lines and the highest shown price of every ticket seen, by id. */
 type Seen = Map<number, { lines: string; price: number }>;
@@ -353,6 +365,10 @@ const ok = { a: false, bOutput: false, bHand: false, c: false, d: false };
 function checkStep(run: Run, before: R.MergeGame, after: R.MergeGame, what: string): void {
   expect(fixtureProblems(cfg, after, { afterPlay: true }), what).toEqual([]);
   expect(Number.isFinite(after.cash) && after.cash >= 0, `${what}: cash ${after.cash}`).toBe(true);
+  // Moonstones: whole, never negative, every change booked by the mode (a pack bought with money is the shared store's: `pack`).
+  expect(Number.isInteger(after.gems) && after.gems >= 0, `${what}: gems ${after.gems}`).toBe(true);
+  if (!what.startsWith('pack ')) expect(after.gems - before.gems, `${what}: Moonstones moved`).toBe(total(after.merge.mstats.stones) - total(before.merge.mstats.stones));
+  expect(after.merge.perks, what).toEqual(R.perksFor(cfg, after.entitlements.products));
   if (after.merge.season === before.merge.season) {
     const a = before.merge.mstats.coins;
     const b = after.merge.mstats.coins;
@@ -566,6 +582,109 @@ function actOnce(run: Run, kind: Kind, r: () => number): void {
       }
       break;
     }
+    case 'pouch': {
+      // A coin pouch for Moonstones: what the card shows (`pouchCoins`) is what is paid.
+      const i = Math.floor(r() * (cfg.merge.shop.pouches.length + 1)); // one index past the last, too
+      const p = cfg.merge.shop.pouches[i];
+      const shown = R.pouchCoins(cfg, g, i);
+      out = R.buyPouch(cfg, g, i, ev);
+      refusedBy = !p || R.stonesOf(g) < p.stones;
+      if (!refusedBy) {
+        expect(shown, `pouch ${i} at ${clock}`).toBe(R.roundCoins(cfg, p.pace * R.paceUnit(cfg, g)));
+        expect(out.cash).toBe(g.cash + shown);
+        expect(R.stonesOf(out)).toBe(R.stonesOf(g) - p.stones);
+        expect(ev).toEqual([{ type: 'pouch', index: i, coins: shown }]);
+      }
+      break;
+    }
+    case 'sparks': {
+      const i = Math.floor(r() * (cfg.merge.shop.sparks.length + 1));
+      const p = cfg.merge.shop.sparks[i];
+      out = R.buySparks(cfg, g, i, ev);
+      refusedBy = !p || R.stonesOf(g) < p.stones;
+      if (!refusedBy) {
+        expect(out.merge.luckySparks).toBe(m.luckySparks + p.sparks);
+        expect(R.stonesOf(out)).toBe(R.stonesOf(g) - p.stones);
+        expect(out.cash).toBe(g.cash);
+      }
+      break;
+    }
+    case 'adStones': {
+      // An ad's reward at once for Moonstones: never for nothing, the cooldown and the count of videos untouched.
+      const k = (['fillLine', 'gearRush', 'callDragon', 'stones', 'giftDouble'] as R.MergeAdKind[])[Math.floor(r() * 5)];
+      const counter = k === 'fillLine' && r() < 0.5 ? Math.floor(r() * m.counters.length) : undefined;
+      const cost = R.adStonesCost(cfg, k);
+      const can = R.canTakeAd(cfg, g, k, counter);
+      out = R.takeAdWithStones(cfg, g, k, counter, ev);
+      refusedBy = cost === null || R.stonesOf(g) < cost || !can;
+      if (!refusedBy) {
+        expect(R.stonesOf(out)).toBe(R.stonesOf(g) - (cost as number));
+        expect(out.merge.ads, `${k} for Moonstones at ${clock}: the cooldown`).toEqual(m.ads);
+        expect(out.merge.mstats.adsWatched).toBe(m.mstats.adsWatched);
+        expect(ev.at(-1)).toEqual({ type: 'adForStones', kind: k });
+        expect(ev.some((e) => e.type === 'adGranted')).toBe(false);
+        // The dragon while one is out or due is banked, once (M52); else it is seated or due now.
+        const here = m.counters.some((ct) => ct.ticket?.gold) || clock >= m.seasonStartedAt + m.paradeAt;
+        if (k === 'callDragon' && here) expect(out.merge.paradeBanked).toBe(1);
+        // Every reward changed something besides the Moonstones.
+        expect({ ...out, gems: g.gems, merge: { ...out.merge, mstats: m.mstats } }).not.toEqual({ ...g, merge: { ...m, mstats: m.mstats } });
+      }
+      checkDrawn(run, g, ev);
+      break;
+    }
+    case 'stonesAd': {
+      const can = R.canWatchAd(cfg, g, 'stones');
+      out = R.grantAd(cfg, g, 'stones', undefined, ev);
+      refusedBy = !can;
+      expect(can).toBe(clock + 1e-9 >= m.ads.stones);
+      if (!refusedBy) {
+        expect(R.stonesOf(out)).toBe(R.stonesOf(g) + cfg.merge.shop.freeStones);
+        expect(out.merge.ads.stones).toBe(clock + cfg.merge.ads.stonesCooldown);
+        expect(out.merge.mstats.adsWatched).toBe(m.mstats.adsWatched + 1);
+      }
+      break;
+    }
+    case 'giftDouble': {
+      const can = R.canWatchAd(cfg, g, 'giftDouble');
+      out = R.grantAd(cfg, g, 'giftDouble', undefined, ev);
+      refusedBy = !can;
+      expect(can).toBe(m.gift.bonus > 0);
+      if (!refusedBy) {
+        // The bag's coins once more, booked as gift coins; then nothing stands to double.
+        expect(out.cash).toBe(g.cash + m.gift.bonus);
+        expect(out.merge.mstats.coins.gift).toBe(m.mstats.coins.gift + m.gift.bonus);
+        expect(out.merge.gift.bonus).toBe(0);
+        expect(R.grantAd(cfg, out, 'giftDouble')).toBe(out);
+      }
+      break;
+    }
+    case 'daily': {
+      // The daily gift on the fixtures' wall clock (a day every 576 s of play), now and then with the clock moved back.
+      const now = fixtureDay(g) - (r() < 0.2 ? Math.floor(1 + r() * 3) * R.DAY_MS : 0);
+      const v = R.dailyGift(cfg, g, now);
+      const doubled = r() < 0.3;
+      out = R.claimDaily(cfg, g, now, doubled, ev);
+      refusedBy = !v.ready;
+      expect(v.ready).toBe(Math.floor(now / R.DAY_MS) > m.daily.day);
+      if (!refusedBy) {
+        const row = cfg.merge.shop.daily[v.index];
+        const times = doubled ? 2 : 1;
+        expect(R.stonesOf(out)).toBe(R.stonesOf(g) + row.stones * times);
+        expect(out.merge.luckySparks).toBe(m.luckySparks + row.sparks * times);
+        expect(out.merge.daily).toEqual({ day: Math.floor(now / R.DAY_MS), streak: v.streak + 1 });
+        // Once a day: the same moment, and any earlier one, gives nothing more.
+        expect(R.claimDaily(cfg, out, now, false)).toBe(out);
+        expect(R.claimDaily(cfg, out, now - R.DAY_MS, true)).toBe(out);
+        expect(R.dailyGift(cfg, out, now)).toMatchObject({ ready: false, index: v.index, streak: v.streak + 1 });
+      }
+      break;
+    }
+    case 'pack': {
+      // A pack of Moonstones bought with money: the shared store adds it to `gems` (not the mode's ledger).
+      out = { ...g, gems: g.gems + 80 };
+      refusedBy = false;
+      break;
+    }
     case 'away': {
       const hours = r() * 6;
       const now = Math.max(g.lastSavedAt, g.stats.clockHigh) + hours * 3600_000;
@@ -587,6 +706,9 @@ function actOnce(run: Run, kind: Kind, r: () => number): void {
   checkStep(run, g, out, `${kind} at ${clock}`);
   run.g = out;
 }
+
+/** The Moonstone kinds of the mix (docs/design/market-monetization.md). */
+const STONE_KINDS: readonly Kind[] = ['pouch', 'sparks', 'adStones', 'stonesAd', 'giftDouble', 'daily'];
 
 /** The mix of actions: mostly a hand that plays (deliveries, merges, purchases), and every other action now and then. */
 const MIX: [Kind, number][] = [
@@ -611,6 +733,13 @@ const MIX: [Kind, number][] = [
   ['giftBox', 2],
   ['close', 2],
   ['away', 0.3],
+  ['pouch', 1.2],
+  ['sparks', 0.4],
+  ['adStones', 1],
+  ['stonesAd', 0.8],
+  ['giftDouble', 1.2],
+  ['daily', 0.8],
+  ['pack', 0.15],
 ];
 
 function pickKind(r: () => number): Kind {
@@ -660,6 +789,13 @@ describe('a long random-but-legal player, checked after every action and tick', 
     const kinds: R.MergeEvent['type'][] = ['merge', 'move', 'swap', 'lineFill', 'ticketShake', 'ticketPaid', 'basketSell', 'undo', 'undoExpired', 'stallOpen', 'gearLevel', 'stallLevel', 'minderHire', 'minderLevel', 'shutterOpen', 'notTonight', 'adGranted', 'giftEarned', 'giftOpened', 'giftGoodPlaced', 'lanternLit', 'discovery', 'drop', 'shelved', 'released', 'sale', 'tillRoll', 'ticketDrawn', 'paradeArrive'];
     for (const k of kinds) expect(run.events.has(k), `event ${k}`).toBe(true);
     for (const k of ['levelGear', 'openStall', 'openShutter', 'undo', 'notTonight', 'close', 'anyDrop'] as Kind[]) expect(run.refused.get(k) ?? 0, `refused ${k}`).toBeGreaterThan(0);
+    // Everything Moonstones buy, the two new ads and the daily gift: each taken and each refused at least once.
+    for (const k of STONE_KINDS) {
+      expect(run.accepted.get(k) ?? 0, `accepted ${k}`).toBeGreaterThan(0);
+      expect(run.refused.get(k) ?? 0, `refused ${k}`).toBeGreaterThan(0);
+    }
+    for (const k of ['stones', 'pouch', 'sparksBought', 'dailyClaimed', 'adForStones'] as R.MergeEvent['type'][]) expect(run.events.has(k), `event ${k}`).toBe(true);
+    expect(run.g.merge.mstats.coins.pouch).toBeGreaterThan(0);
     expect(clockOf(run.g)).toBeGreaterThan(3 * 3600);
     expect(run.g.merge.chains.filter((ch) => ch.open).length).toBeGreaterThanOrEqual(3);
   }, 600_000);

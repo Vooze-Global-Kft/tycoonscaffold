@@ -34,6 +34,11 @@ export const NIGHT = {
   brass: '#C9A45C',
   brassLight: '#E6CB8A',
   brassDeep: '#8C6E34',
+  // Gold: the coin's and gold leaf's (the Master's Seal's stamp). Warmer and lighter than the brass
+  // of the fittings, so a coin never reads as a rim or a clip.
+  gold: '#F0BE55',
+  goldLight: '#FBE08F',
+  goldDeep: '#B77F26',
   // Accent (small areas only)
   red: '#C8423B',
   redDeep: '#8E2C28',

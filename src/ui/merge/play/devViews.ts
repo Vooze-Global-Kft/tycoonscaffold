@@ -33,16 +33,17 @@ function MergeLayoutView() {
     box('street', L.street, `street ${L.street.h}`, 2),
     box('backdrop', L.backdrop, '', 3),
     ...L.fronts.map((r, c) => box(`f${c}`, r, `front:${c} ${r.w}`, 4 + c, true)),
+    box('lane', L.lane, '', 1),
     box('banner', L.banner, `banner ${L.banner.w}×${L.banner.h}`, 5, true),
     ...L.counters[4].map((r, j) => box(`c${j}`, r, `counter:${j} ${r.w}`, j, true)),
-    ...L.counters[4].map((r, j) => box(`t${j}`, counterParts(r).ticket, 'ticket', j + 2, true)),
+    ...L.counters[4].map((r, j) => box(`t${j}`, counterParts(r, L.customer, 3 - (j % 3)).ticket, 'ticket', j + 2, true)),
     box('board', L.board, '', 2),
     ...Array.from({ length: 56 }, (_, i) => box(`cell${i}`, cellRect(L, i), `${i}`, i % 7, true)),
     box('row', L.bottomRow, '', 3),
     box('basket', L.basket, `basket ${L.basket.w}`, 0, true),
     ...L.buttons.map((r, i) => box(`b${i}`, r, `button ${i}`, i + 1, true)),
   ];
-  const info = `${width}×${height} insets ${ins.top}/${ins.bottom} cell ${L.board.cell} street ${L.street.h} spare ${L.spareAbove}/${L.spareBelow} scale ${L.play.scale}`;
+  const info = `${width}×${height} insets ${ins.top}/${ins.bottom} ${L.roomy ? 'roomy' : 'compact'} cell ${L.board.cell} street ${L.street.h} (band ${L.backdrop.h}, lane ${L.lane.h}) spare ${L.spareBelow} bust ×${L.customer.scale} scale ${L.play.scale}`;
   return createElement(
     ScrollView,
     { style: { flex: 1, backgroundColor: '#13162E' }, contentContainerStyle: { width, height } },

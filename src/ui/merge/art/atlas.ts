@@ -3,21 +3,28 @@
  * an image under 2,048 px a side, with a table of named rectangles and anchors, for one Skia `Atlas`
  * draw per atlas per frame. Never free an atlas image while a canvas may still draw it.
  *
- *   items    64 sprites in an 8 x 8 grid of 48 pt squares (144 px at 3 px a point, plus a 2 px
- *            transparent border each: 148 px cells, 1,184 px square): the 48 goods (with their tier
- *            pip), 6 gear icons, the cell tile, the shutter and the next shutter, the moon gate's top
- *            and bottom halves, the brazier, the Basket, the Lucky Spark, the gift bag (3, 4).
- *   animals  25 busts in a 5 x 5 grid of 160 px (+ border: 164 px cells, 820 px): 18 customers,
- *            6 minders, the dragon.
+ *   items    65 sprites in an 8 wide grid of 48 pt squares (144 px at 3 px a point, plus a 2 px
+ *            transparent border each: 148 px cells, 1,184 x 1,332 px): the 48 goods (with their tier
+ *            pip), 6 gear icons, the cell tile and the checker's second tile, the shutter and the
+ *            next shutter, the moon gate's top and bottom halves, the brazier, the Basket, the Lucky
+ *            Spark, the gift bag (3, 4).
+ *   animals  44 busts in a 7 x 7 grid of 240 px (53.3 pt at 4.5 px a point, so a bust drawn at up to
+ *            1.5 times its box is sharp on a 3x phone; + border: 244 px cells, 1,708 px): 18
+ *            customers calm and the same 18 happy, 6 minders, the dragon calm and happy.
  *   stalls   6 chains x (3 awnings, 3 silk awnings, closed) at 288 x 192 px (60 x 40 pt at 4.8 px
  *            a point; + border: 292 x 196): 1,752 x 1,372 px. The spec's 1,728 x 576 is the first
  *            three rows; the silk rows (M13) and the closed row are added in the same image.
- *   fx       the fourth atlas, shelf-packed: coin, flying lantern, the six fold frames, firefly (and
+ *   stallsTall  the same 42 ids as `stalls`, the tall fronts (60 x 66 pt) at 3.6 px a point (a front
+ *            drawn 66 pt wide on a 3x phone is 198 px of its 216): 220 x 242 px cells, 1,320 x 1,694.
+ *            A screen bakes `stalls` or `stallsTall`, whichever its street draws, not both.
+ *   fx       the shelf-packed atlas: coin, flying lantern, the six fold frames, firefly (and
  *            3 wing frames) and trail piece, tier pips 1 to 8, season particles, the waiting pip,
  *            till levels, match glow, armed ring and target outline at 48 pt, the Festival lantern
- *            lit and unlit, the loading wire's lantern lit and unlit, the FILLED stamp (no word),
- *            the merge puff, Lucky flash, tier-8 burst and drop rise, the NEW tag, and each minder's
- *            head at the stall front's size.
+ *            lit and unlit, the loading wire's lantern lit and unlit, the FILLED stamp (no word) in
+ *            red and in gold, the merge puff, Lucky flash, tier-8 burst and drop rise, the NEW tag,
+ *            each minder's head at the classic front's size and each minder's bust and counter strip
+ *            for the tall front, the white (tintable) ring, star, dot, paper bit and glint, the
+ *            heart, the big coin, the Moonstone, and the upgrade and notification badges.
  *
  * Every sprite's rect includes its transparent border; nothing is drawn past it (art.test.ts
  * checks each rect's edge pixels), so linear sampling at any scale never picks up a neighbour.
@@ -34,23 +41,31 @@
  * Pure Skia (no React): runs in the app and in Node (scripts/art/merge-sheets.ts).
  */
 import { ClipOp, Skia, type SkCanvas, type SkImage, type SkRect } from '@shopify/react-native-skia';
-import { BEAST_BOX, FIREFLY_WINGS, MINDERS, drawCustomer, drawDragon, drawFirefly, drawMinder, drawMinderHead, drawTrailPiece } from './animals.draw';
+import { BEAST_BOX, FIREFLY_WINGS, MINDERS, MOODS, drawCustomer, drawDragon, drawFirefly, drawMinder, drawMinderHead, drawTrailPiece } from './animals.draw';
 import { drawLantern } from './lantern.draw';
 import { drawGear, drawTill, drawWaitingPip } from './gear.draw';
 import { GOOD_BOX, drawGood, drawTierPip, tierPipHeight, tierPipWidth } from './goods.draw';
 import { CHAIN_IDS, COATS, CUSTOMER_SPECIES } from './palette';
 import { PARTICLES, drawParticle } from './spokes.draw';
-import { STALL_H, STALL_MINDER, STALL_W, drawStallFront, type Awning } from './stalls.draw';
+import { drawMoonstone } from './shop.draw';
+import { STALL_COUNTER_BOX, STALL_H, STALL_KITS, STALL_MINDER, STALL_TALL_H, STALL_W, drawStallCounter, drawStallFront, type Awning } from './stalls.draw';
 import {
   FOLD_FRAMES,
   drawArmedRing,
+  drawBadgeDot,
+  drawBadgeUp,
   drawBasket,
+  drawBit,
   drawBrazier,
   drawCellTile,
   drawCoin,
+  drawCoinBig,
+  drawDot,
   drawFestivalLantern,
   drawFlyingLantern,
   drawGiftBag,
+  drawGlint,
+  drawHeart,
   drawLuckySpark,
   drawMatchGlow,
   drawShutter,
@@ -59,16 +74,30 @@ import {
   drawEffect,
   EFFECTS,
   drawNewTag,
+  drawRing,
+  drawStar,
   drawTargetOutline,
   drawTicketFold,
   foldExtent,
 } from './street.draw';
 
+/** The four atlases every play canvas draws from. */
 export type AtlasKind = 'items' | 'animals' | 'stalls' | 'fx';
 export const ATLAS_KINDS: readonly AtlasKind[] = ['items', 'animals', 'stalls', 'fx'];
+/**
+ * Every atlas that can be baked: the four, and `stallsTall`, the tall stall fronts (60 x 66 pt) under
+ * the SAME sprite ids as `stalls`. A screen whose street has room bakes `stallsTall` in place of
+ * `stalls` (never both), so it is not one of `ATLAS_KINDS`.
+ */
+export type BakeKind = AtlasKind | 'stallsTall';
+export const BAKE_KINDS: readonly BakeKind[] = ['items', 'animals', 'stalls', 'stallsTall', 'fx'];
 
-/** Pixels per point each atlas is specified at (spec 4.5); a lower device density bakes smaller. */
-export const SPEC_DENSITY: Record<AtlasKind, number> = { items: 3, animals: 3, stalls: 4.8, fx: 3 };
+/**
+ * Pixels per point each atlas is specified at (spec 4.5); a lower device density bakes smaller.
+ * `animals` is 4.5: the busts are drawn at up to 1.5 times their box (pass `PixelRatio.get() * 1.5`
+ * as the density, so a 2x phone bakes them at 3). `stallsTall` is 3.6 (a 66 pt front at 3x).
+ */
+export const SPEC_DENSITY: Record<BakeKind, number> = { items: 3, animals: 4.5, stalls: 4.8, stallsTall: 3.6, fx: 3 };
 export const MAX_SIDE = 2048;
 
 export interface Sprite {
@@ -80,7 +109,7 @@ export interface Sprite {
 }
 
 export interface MergeAtlas {
-  kind: AtlasKind;
+  kind: BakeKind;
   image: SkImage;
   /** Pixels per point actually used. */
   density: number;
@@ -110,10 +139,15 @@ export function gearSprite(c: number): string {
   'worklet';
   return `gear-${CHAIN_IDS[c]}`;
 }
-/** The animals atlas id of a customer (species from `merge.tickets.customers`, coat 0..2). */
-export function customerSprite(species: string, coat: number): string {
+/** The animals atlas id of a customer (species from `merge.tickets.customers`, coat 0..2); `happy`: the same bust laughing (a paid ticket's moment). */
+export function customerSprite(species: string, coat: number, happy = false): string {
   'worklet';
-  return `customer-${species}-${coat}`;
+  return happy ? `customer-${species}-${coat}-happy` : `customer-${species}-${coat}`;
+}
+/** The animals atlas id of the paper dragon, calm or happy. */
+export function dragonSprite(happy = false): string {
+  'worklet';
+  return happy ? 'dragon-happy' : 'dragon';
 }
 export function minderSprite(c: number): string {
   'worklet';
@@ -124,6 +158,16 @@ export function minderHeadSprite(c: number): string {
   'worklet';
   return `minder-head-${CHAIN_IDS[c]}`;
 }
+/** The fx atlas id of a minder's bust (head and shoulders) at the TALL front's size (`STALL_KITS.tall.minder.size` pt), its lower edge cut flat: the counter strip goes over it. */
+export function minderBustSprite(c: number): string {
+  'worklet';
+  return `minder-bust-${CHAIN_IDS[c]}`;
+}
+/** The fx atlas id of the tall front's counter strip (centred on `STALL_KITS.tall.counter`), drawn over the minder's bust. */
+export function stallCounterSprite(c: number): string {
+  'worklet';
+  return `stall-counter-${CHAIN_IDS[c]}`;
+}
 /** The stalls atlas id of a front: chain index, awning 0..2 (`awningFor(level)`), silk, closed. */
 export function stallSprite(c: number, awning: Awning, silk = false, closed = false): string {
   'worklet';
@@ -131,13 +175,13 @@ export function stallSprite(c: number, awning: Awning, silk = false, closed = fa
 }
 
 /** The ids of the items atlas besides the goods and gear. */
-export const ITEM_PROPS = ['cell', 'shutter', 'shutter-next', 'block-gate-top', 'block-gate-bottom', 'block-brazier', 'basket', 'spark', 'giftbag-3', 'giftbag-4'] as const;
+export const ITEM_PROPS = ['cell', 'shutter', 'shutter-next', 'block-gate-top', 'block-gate-bottom', 'block-brazier', 'basket', 'spark', 'giftbag-3', 'giftbag-4', 'cell-alt'] as const;
 
 // ---------------------------------------------------------------------------
 // Definitions
 // ---------------------------------------------------------------------------
 
-export function atlasDefs(kind: AtlasKind): Def[] {
+export function atlasDefs(kind: BakeKind): Def[] {
   const d: Def[] = [];
   const G = GOOD_BOX;
   if (kind === 'items') {
@@ -154,16 +198,22 @@ export function atlasDefs(kind: AtlasKind): Def[] {
     d.push({ name: 'spark', hw: G, hh: G, draw: (q) => drawLuckySpark(q, 14) });
     d.push({ name: 'giftbag-3', hw: G, hh: G, draw: (q) => drawGiftBag(q, 3, s) });
     d.push({ name: 'giftbag-4', hw: G, hh: G, draw: (q) => drawGiftBag(q, 4, s) });
+    d.push({ name: 'cell-alt', hw: G, hh: G, draw: (q) => drawCellTile(q, s, true) });
   } else if (kind === 'animals') {
     const B = BEAST_BOX;
     for (const sp of CUSTOMER_SPECIES) for (let k = 0; k < COATS; k++) d.push({ name: customerSprite(sp, k), hw: B, hh: B, draw: (q) => drawCustomer(q, sp, k) });
     for (const m of MINDERS) d.push({ name: minderSprite(m.chain), hw: B, hh: B, draw: (q) => drawMinder(q, m.chain) });
     d.push({ name: 'dragon', hw: B, hh: B, draw: (q) => drawDragon(q) });
-  } else if (kind === 'stalls') {
+    // The same customers and the dragon, happy (after the calm ones, so the first 25 ids keep their order).
+    const glad = MOODS[1];
+    for (const sp of CUSTOMER_SPECIES) for (let k = 0; k < COATS; k++) d.push({ name: customerSprite(sp, k, true), hw: B, hh: B, draw: (q) => drawCustomer(q, sp, k, glad) });
+    d.push({ name: dragonSprite(true), hw: B, hh: B, draw: (q) => drawDragon(q, glad) });
+  } else if (kind === 'stalls' || kind === 'stallsTall') {
+    const tall = kind === 'stallsTall';
     const hw = STALL_W / 2;
-    const hh = STALL_H / 2;
-    for (const silk of [false, true]) for (const a of [0, 1, 2] as const) for (let c = 0; c < CHAIN_IDS.length; c++) d.push({ name: stallSprite(c, a, silk), hw, hh, draw: (q) => drawStallFront(q, c, { awning: a, silk }) });
-    for (let c = 0; c < CHAIN_IDS.length; c++) d.push({ name: stallSprite(c, 0, false, true), hw, hh, draw: (q) => drawStallFront(q, c, { closed: true }) });
+    const hh = (tall ? STALL_TALL_H : STALL_H) / 2;
+    for (const silk of [false, true]) for (const a of [0, 1, 2] as const) for (let c = 0; c < CHAIN_IDS.length; c++) d.push({ name: stallSprite(c, a, silk), hw, hh, draw: (q) => drawStallFront(q, c, { awning: a, silk, tall }) });
+    for (let c = 0; c < CHAIN_IDS.length; c++) d.push({ name: stallSprite(c, 0, false, true), hw, hh, draw: (q) => drawStallFront(q, c, { closed: true, tall }) });
   } else {
     d.push({ name: 'coin', hw: 7.5, hh: 7.5, draw: (q) => drawCoin(q, 6) });
     d.push({ name: 'lantern-fly', hw: 22.5, hh: 22.5, draw: (q) => drawFlyingLantern(q, 7) });
@@ -189,15 +239,59 @@ export function atlasDefs(kind: AtlasKind): Def[] {
     for (const e of EFFECTS) d.push({ name: `fx-${e}`, hw: 26, hh: 26, draw: (q) => drawEffect(q, e) });
     d.push({ name: 'new-tag', hw: 12, hh: 6, draw: (q) => drawNewTag(q) });
     for (const m of MINDERS) d.push({ name: minderHeadSprite(m.chain), hw: STALL_MINDER.size / 2, hh: STALL_MINDER.size / 2, draw: (q) => drawMinderHead(q, m.chain, STALL_MINDER.size) });
+    // The tall front's minder: head and shoulders, cut flat along the box's own edge (the counter strip covers the cut).
+    const T = STALL_KITS.tall;
+    const bust = T.minder.size / 2;
+    for (const m of MINDERS)
+      d.push({
+        name: minderBustSprite(m.chain),
+        hw: bust,
+        hh: bust,
+        draw: (q) => {
+          q.save();
+          q.clipRect({ x: -bust, y: -bust, width: bust * 2, height: bust * 2 }, ClipOp.Intersect, true);
+          q.scale(bust / BEAST_BOX, bust / BEAST_BOX);
+          drawMinder(q, m.chain);
+          q.restore();
+        },
+      });
+    if (T.counter) {
+      const at = T.counter;
+      for (let c = 0; c < CHAIN_IDS.length; c++)
+        d.push({
+          name: stallCounterSprite(c),
+          hw: STALL_COUNTER_BOX.hw,
+          hh: STALL_COUNTER_BOX.hh,
+          draw: (q) => {
+            q.save();
+            q.translate(-at.x, -at.y);
+            drawStallCounter(q, c);
+            q.restore();
+          },
+        });
+    }
+    // Small moments and badges; the white ones are tinted by the play canvas (Atlas `colors`, modulate).
+    d.push({ name: 'fx-ring', hw: 26, hh: 26, draw: (q) => drawRing(q) });
+    d.push({ name: 'fx-star', hw: 8, hh: 8, draw: (q) => drawStar(q) });
+    d.push({ name: 'fx-dot', hw: 4, hh: 4, draw: (q) => drawDot(q) });
+    d.push({ name: 'fx-bit', hw: 5, hh: 5, draw: (q) => drawBit(q) });
+    d.push({ name: 'fx-glint', hw: 6, hh: 6, draw: (q) => drawGlint(q) });
+    d.push({ name: 'fx-heart', hw: 7, hh: 7, draw: (q) => drawHeart(q, 5.6) });
+    d.push({ name: 'coin-big', hw: 10, hh: 10, draw: (q) => drawCoinBig(q, 8) });
+    d.push({ name: 'moonstone', hw: 9, hh: 9, draw: (q) => drawMoonstone(q, 6.4) });
+    d.push({ name: 'badge-up', hw: 9, hh: 9, draw: (q) => drawBadgeUp(q) });
+    d.push({ name: 'badge-dot', hw: 5, hh: 5, draw: (q) => drawBadgeDot(q) });
+    d.push({ name: 'stamp-gold', hw: 22, hh: 22, draw: (q) => drawFilledStamp(q, 18, '', 1, true) });
   }
   return d;
 }
 
 /** Grid atlases: columns, and the cell size in points (the design box). Fx is shelf-packed. */
-const GRID: Partial<Record<AtlasKind, { cols: number; w: number; h: number }>> = {
+const GRID: Partial<Record<BakeKind, { cols: number; w: number; h: number }>> = {
   items: { cols: 8, w: GOOD_BOX * 2, h: GOOD_BOX * 2 },
-  animals: { cols: 5, w: BEAST_BOX * 2, h: BEAST_BOX * 2 },
+  animals: { cols: 7, w: BEAST_BOX * 2, h: BEAST_BOX * 2 },
   stalls: { cols: 6, w: STALL_W, h: STALL_H },
+  stallsTall: { cols: 6, w: STALL_W, h: STALL_TALL_H },
 };
 
 interface Placed {
@@ -211,7 +305,7 @@ interface Placed {
 /** Transparent pixels round every sprite (both grid and shelf atlases): neighbours never bleed in under linear sampling. */
 const PAD = 2;
 
-function layout(kind: AtlasKind, density: number): { placed: Placed[]; width: number; height: number } {
+function layout(kind: BakeKind, density: number): { placed: Placed[]; width: number; height: number } {
   const defs = atlasDefs(kind);
   const grid = GRID[kind];
   if (grid) {
@@ -248,7 +342,7 @@ function layout(kind: AtlasKind, density: number): { placed: Placed[]; width: nu
  * asked one (default the spec's), capped at the spec's and lowered in steps of 0.25 until the
  * image fits MAX_SIDE x MAX_SIDE.
  */
-export function atlasSize(kind: AtlasKind, density: number = SPEC_DENSITY[kind]): { density: number; width: number; height: number } {
+export function atlasSize(kind: BakeKind, density: number = SPEC_DENSITY[kind]): { density: number; width: number; height: number } {
   let d = Math.max(1, Math.min(SPEC_DENSITY[kind], density));
   let l = layout(kind, d);
   while ((l.width > MAX_SIDE || l.height > MAX_SIDE) && d > 1) {
@@ -259,7 +353,7 @@ export function atlasSize(kind: AtlasKind, density: number = SPEC_DENSITY[kind])
 }
 
 /** Bakes one atlas (null if no surface could be made). Consumers call `mergeAtlas`, which caches; this bakes anew every call (sheets, tests). */
-export function bakeAtlas(kind: AtlasKind, density: number = SPEC_DENSITY[kind]): MergeAtlas | null {
+export function bakeAtlas(kind: BakeKind, density: number = SPEC_DENSITY[kind]): MergeAtlas | null {
   const { density: dd } = atlasSize(kind, density);
   const { placed, width, height } = layout(kind, dd);
   const surface = Skia.Surface.Make(width, height) ?? Skia.Surface.MakeOffscreen(width, height);
@@ -292,7 +386,7 @@ const baked = new Map<string, MergeAtlas>();
  * spokes and the firefly share one copy and a remount bakes nothing. Call it outside render
  * (useMemo or module scope); null only if no surface could be made (nothing is cached then).
  */
-export function mergeAtlas(kind: AtlasKind, density: number = SPEC_DENSITY[kind]): MergeAtlas | null {
+export function mergeAtlas(kind: BakeKind, density: number = SPEC_DENSITY[kind]): MergeAtlas | null {
   const d = atlasSize(kind, density).density;
   const key = `${kind}@${d}`;
   const hit = baked.get(key);
@@ -303,7 +397,7 @@ export function mergeAtlas(kind: AtlasKind, density: number = SPEC_DENSITY[kind]
 }
 
 /** The sprite ids of an atlas, in its order (tests and the README). */
-export function spriteIds(kind: AtlasKind): string[] {
+export function spriteIds(kind: BakeKind): string[] {
   return atlasDefs(kind).map((d) => d.name);
 }
 

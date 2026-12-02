@@ -50,21 +50,29 @@ export function releasesOf(id: string): ReleasesFile {
 
 /**
  * A merge game's gift boxes (game.json merge.gift, opaque to the shared schema): earned one every
- * `every` filled tickets, `slots` slots each; null for every other mode. The merge mode has no
- * daily reward and draws a cast of cartoon animals in code (no `cast` block).
+ * `every` filled tickets, `slots` slots each; null for every other mode. The merge mode draws a cast
+ * of cartoon animals in code (no `cast` block). Since docs/design/market-monetization.md its `shop`
+ * block holds the premium currency's rules: `daily` (a daily gift: true when some row gives
+ * something) and `spends` (the currency buys things in the game: coin pouches, Lucky Sparks, an ad's
+ * reward). A game.json written before that has no `shop` block: both are then false.
  */
-function mergeGift(g: GameConfig): { every: number; slots: number; lanternSlots: { n: number; slots: number } | null } | null {
+function mergeGift(g: GameConfig): { every: number; slots: number; lanternSlots: { n: number; slots: number } | null; daily: boolean; spends: boolean } | null {
   if (g.mode !== 'merge') return null;
   type Lantern = { n?: unknown; effect?: { type?: unknown; value?: unknown } };
-  const m = (g as unknown as { merge?: { gift?: { every?: unknown; slots?: unknown }; lanterns?: unknown } }).merge ?? {};
+  type Shop = { daily?: unknown; pouches?: unknown; sparks?: unknown };
+  const m = (g as unknown as { merge?: { gift?: { every?: unknown; slots?: unknown }; lanterns?: unknown; shop?: Shop } }).merge ?? {};
   const gift = m.gift ?? {};
   // A lantern whose effect raises the slot count (decision M5: lantern 14 gives a fourth slot).
   const lanterns = (Array.isArray(m.lanterns) ? m.lanterns : []) as Lantern[];
   const more = lanterns.find((l) => l.effect?.type === 'giftSlots');
+  const shop = m.shop ?? {};
+  const rows = (Array.isArray(shop.daily) ? shop.daily : []) as { stones?: unknown; sparks?: unknown }[];
   return {
     every: Number(gift.every ?? 0),
     slots: Number(gift.slots ?? 0),
     lanternSlots: more ? { n: Number(more.n), slots: Number(more.effect?.value) } : null,
+    daily: rows.some((r) => Number(r.stones ?? 0) > 0 || Number(r.sparks ?? 0) > 0),
+    spends: (Array.isArray(shop.pouches) && shop.pouches.length > 0) || (Array.isArray(shop.sparks) && shop.sparks.length > 0),
   };
 }
 
@@ -134,7 +142,7 @@ function ratingNotes(g: GameConfig): string {
     `| Mode | ${g.mode} |`,
     `| Ads | Yes: Google AdMob, ${adFormats.join(', ')}. Highest ad content rating: ${contentRating} (monetization.ads.maxAdContentRating) |`,
     `| In-app purchases | ${products.length ? `Yes: ${products.length} products (${kinds.join(', ')})` : 'No'} |`,
-    `| Premium currency | ${products.some((p) => p.kind === 'gems' || p.kind === 'starterPack') ? `Yes: ${g.strings.gemName}, sold for money${gemPrices ? ' and spent in the game' : ''}; never expires` : 'Not sold'} |`,
+    `| Premium currency | ${products.some((p) => p.kind === 'gems' || p.kind === 'starterPack') ? `Yes: ${g.strings.gemName}, sold for money${gemPrices || gift?.spends ? ' and spent in the game' : ''}; never expires` : 'Not sold'} |`,
     ...(gift
       ? [
           `| Random items (chests) | 1 kind: gift boxes (a paper bag of ${gift.slots} slots${gift.lanternSlots ? `, ${gift.lanternSlots.slots} after lantern ${gift.lanternSlots.n}` : ''}) with random contents, earned one every ${gift.every} filled tickets (merge.gift.every); the odds and the coin amount are shown before a box is opened |`,
@@ -150,7 +158,7 @@ function ratingNotes(g: GameConfig): string {
           `| Random items SOLD (money or ${g.strings.gemName}) | ${sellsRandom ? `**Yes** (meta.chestsForSale; switched off in ${m.chestSalesBlockedIn.join(', ')})` : 'No: chests are only earned (timer, missions, rewarded ads)'} |`,
         ]),
     `| Time-limited offers | ${m.deals.some((d) => d.durationHours) ? 'Yes, with real end times of 48 h or more that never return' : 'No'} |`,
-    `| Daily rewards | ${gift || decree || salvage ? 'No' : 'Yes'} |`,
+    `| Daily rewards | ${gift ? (gift.daily ? 'Yes: a daily gift of the premium currency (merge.shop.daily), free, with no purchase' : 'No') : decree || salvage ? 'No' : 'Yes'} |`,
     `| Chat, user-generated content, web browsing, location | No |`,
     `| Simulated gambling (casino games) | No |`,
   );

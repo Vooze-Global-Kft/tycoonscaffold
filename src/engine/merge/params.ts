@@ -19,6 +19,7 @@ import type { GameConfig } from '../../config/schema';
 import { rngMix4 } from '../rng';
 import { freeCells, isGood } from './board';
 import { currentMods } from './lanterns';
+import { owns } from './perks';
 import { familiarFactor } from './season';
 import { CHAINS, SITE, type ChainParams, type MergeConfig, type MergeGame, type MergeParams, type MergeState, type Mods, type StreamSite, type Ticket, type TicketLine } from './types';
 
@@ -317,7 +318,8 @@ export function mergeParams(cfg: MergeConfig, g: MergeGame): MergeParams {
     if (opened >= grp.cells.length) return null;
     return { n, cell: grp.cells[opened], cost: roundCoins(cfg, k.board.shutterBase * Math.pow(k.board.shutterGrowth, n)), allowed: shutterAllowed(cfg, m, i) };
   });
-  const lateHours = g.entitlements.products.includes(k.products.lateHours);
+  // The one test of ownership (./perks.ts): Late Hours bought alone or held through the Night Owl Bundle.
+  const lateHours = owns(cfg, g, 'lateHours');
   return {
     mods,
     chains,

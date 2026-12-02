@@ -35,7 +35,7 @@ function ShutterBody({ group, onDone }: { group: number; onDone: () => void }) {
   if (!cfg || !v.exists) return null;
   const cond = v.condKind === 'tier' ? S.sheets.shutterCondTier(v.condName) : S.sheets.shutterCondOpen(v.condName);
   return (
-    <Card icon="art:shutter">
+    <Card icon="art:shutter" iconSize={52}>
       <Txt size={ty.body} bold>
         {S.sheets.shutterReady}
       </Txt>
@@ -52,6 +52,8 @@ function ShutterBody({ group, onDone }: { group: number; onDone: () => void }) {
         label={S.sheets.open}
         price={coins(cfg, v.cost)}
         enabled={v.allowed && v.cash >= v.cost}
+        short={v.allowed && v.cash < v.cost && coins(cfg, v.cost - v.cash)}
+        pulse={v.allowed && v.cash >= v.cost}
         target="confirm:shutter"
         onPress={() => {
           if (mergeActions.openShutter(group)) onDone();

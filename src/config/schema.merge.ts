@@ -340,6 +340,8 @@ export const MergeSchema = z.object({
     callDragonCooldown: pos.default(1200),
     /** The away report's ad adds this share (EngineMode.offlineAdMultiplier = 1 + awayBonus; Decision M8). */
     awayBonus: nonneg.default(0.5),
+    /** "Free Moonstones": the cooldown of the rewarded ad that gives `shop.freeStones`, s of play (rule; M10: the play clock). */
+    stonesCooldown: pos.default(600),
   }).prefault({}),
   away: z.object({
     /** The away cap, h (rule; +2 h with lantern 6, +4 h with Late Hours). */
@@ -363,6 +365,71 @@ export const MergeSchema = z.object({
     awnings: z.string().default('night_awnings'),
     lateHours: z.string().default('night_late_hours'),
     quietEvening: z.string().default('night_quiet_evening'),
+    /**
+     * docs/design/market-monetization.md: the Opening Night Pack (shared kind starterPack: its `contents`
+     * are Moonstones, and `entitle` adds `shop.welcomeSparks` Lucky Sparks), the Master's Seal (kind
+     * unlock: `shop.sealPay` on every good's value) and the Night Owl Bundle (kind unlock: owning it
+     * counts as owning Blue Silk Awnings, Late Hours, Quiet Evening and the Master's Seal;
+     * src/engine/merge/perks.ts `owns` is the one place that says so).
+     */
+    welcome: z.string().default('night_welcome'),
+    seal: z.string().default('night_masters_seal'),
+    bundle: z.string().default('night_owl_bundle'),
+  }).prefault({}),
+  /**
+   * Moonstones (docs/design/market-monetization.md): the premium currency, kept in the shared
+   * `gems`, bought in packs (products of the shared kind `gems`) or given by the game, and what it
+   * buys. Every number here is a rule of that document, not a (tune) knob of section 8: no bot buys,
+   * claims or watches any of it, so the pacing guards measure the game without it. Rules:
+   * src/engine/merge/shop.ts.
+   */
+  shop: z.object({
+    /** A new game's Moonstones. */
+    startStones: int.min(0).default(10),
+    /**
+     * Coin pouches: `stones` Moonstones buy roundCoins(`pace` × U) coins, U the pace unit of 2.3 (the
+     * same unit a gift box's coin slot is priced in). Paces from the measurement recorded in
+     * docs/design/market-monetization.md (`npx tsx scripts/content/merge-bot.ts --pouch`): the active
+     * bot earns a median of about 4 × U coins a minute, so 60, 240 and 960 × U are about 15 min, 1 h
+     * and 4 h of an active player's coins (fewer minutes early in a season, more late: U grows
+     * faster than the hand's income). A larger pouch pays more coins a Moonstone (lintMerge).
+     */
+    pouches: z.array(z.object({ stones: int.positive(), pace: pos })).min(1).max(4).default([
+      { stones: 30, pace: 60 },
+      { stones: 100, pace: 240 },
+      { stones: 320, pace: 960 },
+    ]),
+    /** Lucky Sparks for Moonstones. */
+    sparks: z.array(z.object({ stones: int.positive(), sparks: int.positive() })).min(1).max(4).default([
+      { stones: 15, sparks: 1 },
+      { stones: 60, sparks: 5 },
+    ]),
+    /** An ad's reward at once for Moonstones (no video, its cooldown untouched): only these three kinds. */
+    adStones: z.object({ fillLine: int.positive().default(4), gearRush: int.positive().default(6), callDragon: int.positive().default(10) }).prefault({}),
+    /** The rewarded ad "free Moonstones" gives this many (cooldown: `ads.stonesCooldown`). */
+    freeStones: int.min(0).default(2),
+    /** The daily gift: one row a UTC day; a claim the day after the last one takes the next row, a gap starts again at the first; after the last row it starts again at the first. */
+    daily: z.array(z.object({ stones: int.min(0), sparks: int.min(0).default(0) })).min(1).max(31).default([
+      { stones: 3, sparks: 0 },
+      { stones: 4, sparks: 0 },
+      { stones: 5, sparks: 0 },
+      { stones: 6, sparks: 0 },
+      { stones: 8, sparks: 0 },
+      { stones: 10, sparks: 0 },
+      { stones: 20, sparks: 2 },
+    ]),
+    /** Each lantern lit gives this many Moonstones, at the moment it is lit. */
+    lanternStones: int.min(0).default(5),
+    /** Each season closed gives this many. */
+    seasonStones: int.min(0).default(10),
+    /** The Opening Night Pack's Lucky Sparks (its Moonstones are the product's own `contents`). */
+    welcomeSparks: int.min(0).default(5),
+    /** The starter offer shows once by itself from this many paid tickets on (and the opening script done). */
+    welcomeAfterTickets: int.min(0).default(12),
+    /** The Master's Seal: every good's value × this, for good. */
+    sealPay: z.number().min(1).default(1.5),
+    /** After this many rewarded ads watched, the ad buttons name the ad skip (while it is not owned). */
+    adSkipHintAfter: int.min(0).default(3),
   }).prefault({}),
   // --- META (rules package META: lanterns, seasons, gift boxes, advice; added, nothing above changed) ---
   /** Rules numbers only the META files read (src/engine/merge/{lanterns,season,gift,advice,hints}.ts). */
@@ -483,7 +550,76 @@ export function lintMerge(m: MergeContent): string[] {
   if (m.costs.stallBase !== undefined || m.costs.stallRatio !== undefined) out.push('costs.stallBase / costs.stallRatio are ignored: stall-opening costs are the table costs.stallOpen (Decision M23)');
   if (m.festival[0] && (m.festival[0].length < 4 || m.festival[0].length > 6)) out.push(`festival[0] has ${m.festival[0].length} lines: season 1's Festival is a row of 4 to 6 lines (Decision M25)`);
   if (m.seasons.openingGoods !== 6) out.push(`seasons.openingGoods = ${m.seasons.openingGoods}: the opening board holds 6 Pepper Skewers (Decision M18)`);
+  // docs/design/market-monetization.md: the Moonstone prices are rules, checked for sense, not tuned.
+  for (let i = 1; i < m.shop.pouches.length; i++) {
+    const a = m.shop.pouches[i - 1];
+    const b = m.shop.pouches[i];
+    if (b.stones <= a.stones) out.push(`shop.pouches[${i}] costs ${b.stones} Moonstones, not more than the pouch before it (${a.stones})`);
+    if (b.pace / b.stones < a.pace / a.stones - 1e-9) out.push(`shop.pouches[${i}] pays fewer coins a Moonstone than the pouch before it: a larger pouch is never the worse buy`);
+  }
+  for (let i = 1; i < m.shop.sparks.length; i++) {
+    const a = m.shop.sparks[i - 1];
+    const b = m.shop.sparks[i];
+    if (b.sparks <= a.sparks || b.stones / b.sparks > a.stones / a.sparks + 1e-9) out.push(`shop.sparks[${i}] must hold more Lucky Sparks than the pack before it, at no more Moonstones a Spark`);
+  }
+  if (!m.shop.daily.some((d) => d.stones > 0)) out.push('shop.daily gives no Moonstones on any day');
+  if (new Set([m.products.awnings, m.products.lateHours, m.products.quietEvening, m.products.welcome, m.products.seal, m.products.bundle]).size !== 6) out.push('products: the six product ids the rules read must differ');
   const l19 = m.lanterns.find((l) => l.effect.type === 'giftEvery');
   if (l19) out.push(`lantern ${l19.n}: the effect giftEvery (an absolute N) is replaced by giftEveryMult 0.8 (Decision M24: a fifth sooner)`);
   return out;
 }
+
+/** A sold product as the merge lint reads it (the shared IapProduct's fields it needs). */
+export interface MergeSoldProduct {
+  id: string;
+  kind: string;
+  value?: number;
+  contents?: readonly { type: string; amount?: number }[];
+}
+
+/**
+ * Cross-field checks between the block's `products` and what the game really sells
+ * (`monetization.iap.products`; docs/design/market-monetization.md), for the game-data lint. A merge
+ * game's rules read only what is checked here, so anything else on sale would take money for
+ * nothing:
+ * - only the kinds the merge rules honour may be sold: cosmetic, unlock, skipAds, gems, starterPack
+ *   (a `multiplier`, `timeWarp`, `noAds`, `deal`, `clearance` or `hoursOfIncome` product is read by
+ *   no merge rule);
+ * - each product the block names, when it is sold, has the kind its rule expects;
+ * - a sold `unlock` or `cosmetic` is one the block names (else it changes nothing);
+ * - the starter pack's contents are Moonstones only (a cash reward would enter the purse outside
+ *   the coin sources, 2.3; cards and chests do not exist here), and some;
+ * - a pack of Moonstones holds a whole number of them, and with packs on sale there is something
+ *   to spend them on.
+ */
+export function lintMergeProducts(m: MergeContent, sold: readonly MergeSoldProduct[]): string[] {
+  const out: string[] = [];
+  const ALLOWED = ['cosmetic', 'unlock', 'skipAds', 'gems', 'starterPack'];
+  const expect: Record<string, string> = {
+    [m.products.awnings]: 'cosmetic',
+    [m.products.lateHours]: 'unlock',
+    [m.products.quietEvening]: 'skipAds',
+    [m.products.welcome]: 'starterPack',
+    [m.products.seal]: 'unlock',
+    [m.products.bundle]: 'unlock',
+  };
+  for (const p of sold) {
+    if (!ALLOWED.includes(p.kind)) out.push(`product "${p.id}" is of kind ${p.kind}, which no merge rule reads: a merge game sells only ${ALLOWED.join(', ')}`);
+    const want = expect[p.id];
+    if (want && p.kind !== want) out.push(`product "${p.id}" must be of kind ${want} (it is ${p.kind}): the rules read it as merge.products names it`);
+    if (!want && (p.kind === 'unlock' || p.kind === 'cosmetic')) out.push(`product "${p.id}" (${p.kind}) is named by no field of merge.products: it would change nothing`);
+    if (p.kind === 'starterPack') {
+      if (p.id !== m.products.welcome) out.push(`product "${p.id}" is a starterPack but merge.products.welcome is "${m.products.welcome}"`);
+      const contents = p.contents ?? [];
+      if (!contents.length) out.push(`product "${p.id}": a merge game's starter pack lists its Moonstones in "contents" (the shared default would also sell "no ads", which this game never shows)`);
+      for (const c of contents) if (c.type !== 'gems' || !((c.amount ?? 0) > 0)) out.push(`product "${p.id}": a starter pack's contents are Moonstones only ({ "type": "gems", "amount": n }), not ${c.type}`);
+    }
+    if (p.kind === 'gems' && !(Number.isInteger(p.value) && (p.value as number) > 0)) out.push(`product "${p.id}": a pack of Moonstones needs a whole positive "value"`);
+  }
+  const sellsStones = sold.some((p) => p.kind === 'gems' || p.kind === 'starterPack');
+  if (sellsStones && m.shop.pouches.length + m.shop.sparks.length === 0) out.push('Moonstones are sold but merge.shop lists nothing to spend them on');
+  const ids = sold.map((p) => p.id);
+  if (new Set(ids).size !== ids.length) out.push('monetization.iap.products lists a product id twice');
+  return out;
+}
+

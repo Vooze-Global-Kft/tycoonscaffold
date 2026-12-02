@@ -13,7 +13,7 @@ import * as R from '../../engine/merge';
 import { grantCash } from '../../engine/economy';
 import type { GameState } from '../../engine/types';
 import { ads } from '../../services/ads';
-import { crash } from '../../services/firebase';
+import { analytics, crash } from '../../services/firebase';
 import { fx } from '../../services/fx';
 import type { MergeFxName } from '../../services/fx/catalog.merge';
 import { modeEvents } from '../../state/modeEvents';
@@ -107,6 +107,55 @@ function payPendingAway(cfg: R.MergeConfig, g: R.MergeGame): void {
 /** A rewarded ad is open (double taps). */
 let adOpen = false;
 
+/**
+ * The fx key of an ad's reward (a video's or one taken for Moonstones): only what no event of the
+ * reward already sounds (src/modes/merge/fx.ts: drop, paradeArrive).
+ */
+function adRewardKey(kind: R.MergeAdKind, ev: readonly R.MergeEvent[]): MergeFxName | null {
+  switch (kind) {
+    case 'fillLine':
+      return 'line_fill';
+    case 'gearRush':
+      return ev.some((e) => e.type === 'drop') ? null : 'upgrade';
+    case 'callDragon':
+      return ev.some((e) => e.type === 'paradeArrive') ? null : 'parade_arrive';
+    default:
+      // Free Moonstones, and the bag's coins once more: the pouch sound.
+      return 'coins';
+  }
+}
+
+/** Moonstones are the player's for good: the game saves at once after every action that moves them (as after a gift box, 5.5). */
+function saved(ok: boolean): boolean {
+  if (ok) useGame.getState().save();
+  return ok;
+}
+
+/** The Moonstones held now (0 outside a merge game). */
+const stonesNow = (): number => {
+  const now = mergeNow();
+  return now ? R.stonesOf(now.g) : 0;
+};
+
+/** The Moonstones spent so far by the mode's own ledger (a positive number; 0 outside a merge game). */
+const stonesSpent = (): number => {
+  const now = mergeNow();
+  return now ? -(now.g.merge.mstats.stones?.spend ?? 0) : 0;
+};
+
+/**
+ * One action that spends Moonstones: the rules call, then (when it went through) the save and one
+ * analytics event, `stones_spend` { what, item, stones }, so the share of Moonstones that goes to
+ * pouches, Lucky Sparks and ad rewards can be read after launch (docs/design/market-monetization.md 5).
+ */
+function spend(what: 'pouch' | 'sparks' | 'ad_reward', item: string | number, run: () => boolean): boolean {
+  // Read from the ledger, not from the holding: a reward that lit a lantern also gave Moonstones in the same step.
+  const before = stonesSpent();
+  const ok = saved(run());
+  if (ok) analytics.log('stones_spend', { what, item, stones: stonesSpent() - before });
+  return ok;
+}
+
 export const mergeActions = {
   /**
    * A drag or a tap-tap ends: the good of `fromCell` dropped on the target the hit test found
@@ -162,9 +211,10 @@ export const mergeActions = {
     return !!after && after.g.merge.season > before.g.merge.season;
   },
   /**
-   * A rewarded ad (5.7): "Fill one line" on `counter`'s ticket, "Gear rush" or "Call the dragon"
-   * (M14). With Quiet Evening (kind skipAds, M13) the shared ads service returns at once with no
-   * video (`ads.skipRewarded`, set by the shared store from the entitlement); nothing here checks it.
+   * A rewarded ad (5.7): "Fill one line" on `counter`'s ticket, "Gear rush", "Call the dragon"
+   * (M14), "free Moonstones" (`stones`) or "the bag's coins once more" (`giftDouble`). With Quiet
+   * Evening (kind skipAds, M13) or the Night Owl Bundle the shared ads service returns at once with
+   * no video (`ads.skipRewarded`, set by the shared store from the entitlement); nothing here checks it.
    */
   watchAd: async (kind: R.MergeAdKind, counter?: number): Promise<boolean> => {
     if (adOpen) return false;
@@ -184,14 +234,74 @@ export const mergeActions = {
       if (!(await ads.showRewarded(`merge_${kind}`))) return false;
       // The ad took a while: granted against the latest state (the rules check the cooldown again).
       // The events' own sounds play once (src/modes/merge/fx.ts: drop, paradeArrive); the key covers only what no event sounds.
-      return act('grantAd', (cfg, g, ev) => R.grantAd(cfg, g, kind, counter, ev), (_b, _a, ev) => {
-        if (kind === 'fillLine') return 'line_fill';
-        if (kind === 'gearRush') return ev.some((e) => e.type === 'drop') ? null : 'upgrade';
-        return ev.some((e) => e.type === 'paradeArrive') ? null : 'parade_arrive';
-      });
+      const before = stonesNow();
+      const ok = act('grantAd', (cfg, g, ev) => R.grantAd(cfg, g, kind, counter, ev), (_b, _a, ev) => adRewardKey(kind, ev));
+      if (ok && kind === 'stones') analytics.log('stones_earn', { from: 'ad', stones: stonesNow() - before });
+      // Free Moonstones and the bag's coins are saved at once, like every Moonstone and gift-box change.
+      return kind === 'stones' || kind === 'giftDouble' ? saved(ok) : ok;
     } finally {
       adOpen = false;
     }
+  },
+  /**
+   * docs/design/market-monetization.md: Moonstones (the shared `gems`) and what they buy. Each is
+   * one rules call; refused (no Moonstones, nothing to buy) plays `ui_denied` and returns false.
+   */
+  /** A coin pouch for Moonstones: its coins join the purse (the card showed `R.pouchCoins`, the same figure). */
+  buyPouch: (index: number): boolean => spend('pouch', index, () => act('buyPouch', (cfg, g, ev) => R.buyPouch(cfg, g, index, ev), 'coins')),
+  /** Lucky Sparks for Moonstones. */
+  buySparks: (index: number): boolean => spend('sparks', index, () => act('buySparks', (cfg, g, ev) => R.buySparks(cfg, g, index, ev), 'upgrade')),
+  /** An ad's reward at once for Moonstones: no video, the ad's cooldown untouched ("Fill one line" on `counter`'s ticket). */
+  takeAdWithStones: (kind: R.MergeAdKind, counter?: number): boolean =>
+    spend('ad_reward', kind, () => act('takeAdWithStones', (cfg, g, ev) => R.takeAdWithStones(cfg, g, kind, counter, ev), (_b, _a, ev) => adRewardKey(kind, ev))),
+  /**
+   * Claims the daily gift; `withAd`: a rewarded ad first, then twice the row (with the ad skip owned
+   * the shared ads service returns at once). A video that did not finish claims nothing: the plain
+   * claim is still there. The day is the device's wall clock in UTC (`Date.now()`), read here, never
+   * in the rules.
+   */
+  claimDaily: async (withAd: boolean): Promise<boolean> => {
+    const before = mergeNow();
+    let ready = false;
+    try {
+      ready = !!before && R.dailyGift(before.cfg, before.g, Date.now()).ready;
+    } catch (e) {
+      crash.record(e, 'merge.dailyGift');
+    }
+    if (!ready) {
+      fx.play('ui_denied');
+      return false;
+    }
+    if (withAd) {
+      if (adOpen) return false;
+      adOpen = true;
+      try {
+        if (!(await ads.showRewarded('merge_daily'))) return false;
+      } finally {
+        adOpen = false;
+      }
+    }
+    const held = stonesNow();
+    const ok = saved(act('claimDaily', (cfg, g, ev) => R.claimDaily(cfg, g, Date.now(), withAd, ev), 'coins'));
+    if (ok) analytics.log('stones_earn', { from: 'daily', stones: stonesNow() - held, doubled: withAd });
+    return ok;
+  },
+  /** The starter offer was shown by itself once: it lives in the shop from now on. Silent; false when it was marked already. */
+  markWelcomeShown: (): boolean => {
+    const now = mergeNow();
+    if (!now) return false;
+    let next = now.g;
+    try {
+      next = R.markWelcomeShown(now.cfg, now.g);
+    } catch (e) {
+      crash.record(e, 'merge.markWelcomeShown');
+    }
+    if (next === now.g) return false;
+    useGame.setState({ game: next as GameState });
+    // Saved at once: an app closed right after the offer must not show it again.
+    useGame.getState().save();
+    analytics.log('welcome_offer_shown', { tickets: next.merge.feats.tickets });
+    return true;
   },
   /** Collect the away report (+50 % with the ad, Decision M8): the shared offline collect. */
   collectAway: async (withAd: boolean): Promise<void> => {

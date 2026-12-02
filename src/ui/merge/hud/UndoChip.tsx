@@ -7,7 +7,6 @@
  */
 import { Pressable, StyleSheet, Text } from 'react-native';
 import { mergeActions } from '../../../modes/merge/actions';
-import { NIGHT, alpha } from '../art/palette';
 import { MergeIcon } from '../art/MergeIcon';
 import type { Rect } from '../layout';
 import { coins } from '../sheets/views';
@@ -16,9 +15,11 @@ import { useMergeUi } from '../uiState';
 import { useMerge } from '../useMerge';
 import { barScale } from './barMetrics';
 import { useFontScale } from './fontScale';
+import { pressIn } from '../pop/feel';
+import { EDGE, POP } from '../pop/tokens';
 import { NO_SELECT } from '../sheets/parts';
 
-const CHIP_H = 28;
+const CHIP_H = 30;
 
 export function UndoChip({ basket }: { basket: Rect }) {
   const fontScale = useFontScale();
@@ -33,6 +34,7 @@ export function UndoChip({ basket }: { basket: Rect }) {
   const w = basket.w + 8;
   return (
     <Pressable
+      onPressIn={pressIn}
       onPress={() => mergeActions.undoBasket()}
       accessibilityRole="button"
       accessibilityLabel={S.hud.undoLabel(refund)}
@@ -50,6 +52,7 @@ export function UndoChip({ basket }: { basket: Rect }) {
 }
 
 const styles = StyleSheet.create({
+  // A paper tag of the kit: the ink edge all round, thicker underneath (its lip), no soft shadow.
   chip: {
     position: 'absolute',
     ...NO_SELECT,
@@ -59,15 +62,11 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: 8,
     borderRadius: CHIP_H / 2,
-    backgroundColor: NIGHT.paper,
-    borderWidth: 1,
-    borderColor: NIGHT.brass,
-    shadowColor: '#000',
-    shadowOpacity: 0.35,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 4,
+    backgroundColor: POP.paper,
+    borderWidth: EDGE,
+    borderBottomWidth: EDGE + 2,
+    borderColor: POP.ink,
   },
-  pressed: { backgroundColor: alpha(NIGHT.paper, 0.8) },
-  text: { color: NIGHT.ink, fontWeight: '800' },
+  pressed: { backgroundColor: POP.paperSoft, borderBottomWidth: EDGE, marginTop: 2 },
+  text: { color: POP.ink, fontWeight: '800' },
 });

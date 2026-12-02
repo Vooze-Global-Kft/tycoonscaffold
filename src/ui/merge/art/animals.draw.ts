@@ -40,8 +40,24 @@ export const MINDERS: readonly Minder[] = [
 
 type Coat = [string, string, string, string];
 
-function eyes(c: SkCanvas, dx: number, y: number, r = 1.9, color: string = INK): void {
+/** A customer's (or the dragon's) mood: 'calm' is the bust as it waits; 'happy' the one a paid ticket shows (eyes closed in arcs, an open smile, lifted cheeks). */
+export type Mood = 'calm' | 'happy';
+export const MOODS: readonly Mood[] = ['calm', 'happy'];
+
+/** The mood the face helpers draw: set by `drawCustomer` and `drawDragon` for the length of one drawing, 'calm' otherwise (minders are always calm). */
+let MOOD: Mood = 'calm';
+const happy = () => MOOD === 'happy';
+const BLUSH = '#E07A7A';
+const MOUTH = '#6A2B33';
+const TONGUE = '#EE8E96';
+
+/** Two eyes at (±dx, y). Happy: each a thick upward arc (closed, smiling), in `closed` (ink unless the eye sits on dark fur). */
+function eyes(c: SkCanvas, dx: number, y: number, r = 1.9, color: string = INK, closed: string = INK): void {
   for (const s of [-1, 1]) {
+    if (happy()) {
+      c.drawPath(arc(s * dx, y + r * 0.75, r * 1.25, 205, 130), stroke(closed, Math.max(0.95, r * 0.6)));
+      continue;
+    }
     c.drawPath(oval(s * dx, y, r * 0.9, r * 1.1), fill(color));
     c.drawPath(circle(s * dx - r * 0.3, y - r * 0.4, r * 0.38), fill(NIGHT.white));
   }
@@ -51,12 +67,33 @@ function nose(c: SkCanvas, y: number, w = 2.4, color: string = INK): void {
   c.drawPath(blob([[-w, y - 0.6], [w, y - 0.6], [0, y + w * 0.7]], 1), fill(color));
 }
 
+/** An open, laughing mouth hanging from (±w, y): dark inside, a tongue at the bottom, an ink edge. */
+function laugh(c: SkCanvas, y: number, w: number, depth = w * 1.15): void {
+  const m = builder().moveTo(-w, y).quadTo(0, y + 0.5, w, y).quadTo(w * 0.9, y + depth, 0, y + depth).quadTo(-w * 0.9, y + depth, -w, y).close().build();
+  c.drawPath(m, fill(MOUTH));
+  c.save();
+  clip(c, m);
+  c.drawPath(oval(0, y + depth, w * 0.7, depth * 0.5), fill(TONGUE));
+  c.restore();
+  c.drawPath(m, stroke(INK, 0.85));
+}
+
 function smile(c: SkCanvas, y: number, w = 2.2): void {
+  if (happy()) {
+    laugh(c, y - 0.2, w * 1.15);
+    return;
+  }
   c.drawPath(curve([[-w, y], [-w / 2, y + 1.2], [0, y + 0.2], [w / 2, y + 1.2], [w, y]]), stroke(INK, 0.9));
 }
 
 function cheeks(c: SkCanvas, dx: number, y: number): void {
-  for (const s of [-1, 1]) c.drawPath(oval(s * dx, y, 2, 1.2), fill(alpha('#E07A7A', 0.35)));
+  for (const s of [-1, 1]) c.drawPath(oval(s * dx, y, 2, 1.2), fill(alpha(BLUSH, 0.35)));
+}
+
+/** The lifted, rosy cheeks of a happy face at (±dx, y); nothing when calm. */
+function glad(c: SkCanvas, dx: number, y: number, rx = 2.5, ry = 1.5): void {
+  if (!happy()) return;
+  for (const s of [-1, 1]) c.drawPath(oval(s * dx, y, rx, ry), fill(alpha(BLUSH, 0.6)));
 }
 
 /** The shoulders of the bust in the coat colour; their top (y = 1) sits under the head's base. */
@@ -98,6 +135,7 @@ function fox(c: SkCanvas, col: Coat): void {
   c.restore();
   c.drawPath(head, stroke(INK, 1.25));
   eyes(c, 5.6, -4.4);
+  glad(c, 8.6, -0.6);
   nose(c, 3.2, 2.2);
   smile(c, 5.4, 1.8);
 }
@@ -129,9 +167,10 @@ function hedgehog(c: SkCanvas, col: Coat): void {
   const face = blob([[-11, -3.4], [0, -10], [11, -3.4], [9, 4.4], [0, 8.6], [-9, 4.4]], 1);
   lit(c, face, shade(col[2], -0.12), col[2], -0.8, -1);
   eyes(c, 4.6, -2.8, 1.8);
-  shape(c, circle(0, 3.6, 1.9), INK, 0);
-  cheeks(c, 7, 2);
-  smile(c, 5.6, 1.5);
+  shape(c, circle(0, 3.6 - (happy() ? 1.3 : 0), 1.9), INK, 0);
+  if (happy()) glad(c, 7, 1.2);
+  else cheeks(c, 7, 2);
+  smile(c, 5.6 - (happy() ? 0.5 : 0), 1.5);
 }
 
 function badger(c: SkCanvas, col: Coat): void {
@@ -145,8 +184,10 @@ function badger(c: SkCanvas, col: Coat): void {
   for (const s of [-1, 1]) c.drawPath(oval(s * 13.4, 0, 3.4, 7), fill(col[0]));
   c.restore();
   c.drawPath(head, stroke(INK, 1.25));
-  eyes(c, 5.4, -4, 1.6, NIGHT.white);
-  for (const s of [-1, 1]) c.drawPath(circle(s * 5.4, -3.8, 1.05), fill(INK));
+  // The eyes sit on the dark stripes: closed in a smile they are pale arcs.
+  eyes(c, 5.4, -4, 1.6, NIGHT.white, NIGHT.white);
+  if (!happy()) for (const s of [-1, 1]) c.drawPath(circle(s * 5.4, -3.8, 1.05), fill(INK));
+  glad(c, 9.2, 0.4, 2.3, 1.4);
   nose(c, 3, 2.4);
   smile(c, 5.2, 1.7);
 }
@@ -163,11 +204,13 @@ function otter(c: SkCanvas, col: Coat): void {
   c.restore();
   c.drawPath(head, stroke(INK, 1.25));
   eyes(c, 6.6, -4.6, 1.6);
+  glad(c, 10.4, -1.4, 2.4, 1.4);
   // Whisker pads and a wide, flat nose.
   for (const s of [-1, 1]) c.drawPath(oval(s * 2.6, 3, 3, 2.2), fill(shade(col[2], 0.25)));
   c.drawPath(rrect(-3, -1.4, 6, 2.8, 1.4), fill(INK));
   for (const s of [-1, 1]) for (const dy of [0, 1.8]) c.drawPath(line(s * 5, 2.4 + dy, s * 12.4, 1.2 + dy * 1.7), stroke(alpha(INK, 0.6), 0.6));
-  c.drawPath(curve([[-2, 4.6], [0, 5.8], [2, 4.6]]), stroke(INK, 0.9));
+  if (happy()) laugh(c, 3.4, 2.3, 2.9);
+  else c.drawPath(curve([[-2, 4.6], [0, 5.8], [2, 4.6]]), stroke(INK, 0.9));
 }
 
 /** Bat: big pointed ribbed ears, an upturned pug nose, two tiny fangs. Its folded wings sit on the shoulders (batWings). */
@@ -186,9 +229,16 @@ function bat(c: SkCanvas, col: Coat): void {
   c.restore();
   c.drawPath(head, stroke(INK, 1.25));
   eyes(c, 4.8, -3.6, 1.8);
+  glad(c, 7.6, 0.2, 2.2, 1.3);
   // The pug nose: a small dark upturned leaf with a notch at its top.
   c.drawPath(builder().moveTo(-2, 1.4).quadTo(-2.2, -1.4, -0.6, -1.2).lineTo(0, -0.2).lineTo(0.6, -1.2).quadTo(2.2, -1.4, 2, 1.4).quadTo(0, 2.6, -2, 1.4).close().build(), fill(col[3]));
   for (const s of [-1, 1]) c.drawPath(circle(s * 0.9, 0.9, 0.4), fill(alpha(NIGHT.white, 0.35)));
+  if (happy()) {
+    // A wide open grin, the two fangs at its top corners.
+    laugh(c, 3.2, 2.9, 3.1);
+    for (const s of [-1, 1]) c.drawPath(poly([s * 1.1, 3.3, s * 2.3, 3.3, s * 1.7, 4.9]), fill(NIGHT.white));
+    return;
+  }
   c.drawPath(curve([[-2.6, 3.8], [0, 5.2], [2.6, 3.8]]), stroke(INK, 0.9));
   for (const s of [-1, 1]) c.drawPath(poly([s * 0.9, 4.4, s * 2.1, 4.3, s * 1.5, 5.9]), fill(NIGHT.white));
 }
@@ -228,13 +278,20 @@ function owl(c: SkCanvas, col: Coat): void {
   }
   c.restore();
   for (const s of [-1, 1]) {
+    if (happy()) {
+      // Closed in a smile: the big round eyes become two wide lids.
+      c.drawPath(arc(s * 5.4, -0.2, 3.3, 200, 140), stroke(INK, 1.5));
+      c.drawPath(oval(s * 7.4, 2.6, 2.4, 1.4), fill(alpha(BLUSH, 0.55)));
+      continue;
+    }
     c.drawPath(circle(s * 5.4, -1.8, 3.2), fill(NIGHT.amber));
     c.drawPath(circle(s * 5.4, -1.8, 3.2), stroke(alpha(INK, 0.7), 0.7));
     c.drawPath(circle(s * 5.4, -1.6, 1.9), fill(INK));
     c.drawPath(circle(s * 5.4 - 0.9, -2.6, 0.7), fill(NIGHT.white));
   }
-  // Hooked beak.
-  shape(c, builder().moveTo(-1.8, 1.8).quadTo(0, 0.6, 1.8, 1.8).quadTo(1.4, 4.8, 0, 6).quadTo(-1.4, 4.8, -1.8, 1.8).close().build(), NIGHT.brass, 0.9);
+  // Hooked beak (open a little when happy: the lower half drops).
+  if (happy()) shape(c, builder().moveTo(-1.5, 3.6).quadTo(0, 7.4, 1.5, 3.6).close().build(), mix(NIGHT.brassDeep, MOUTH, 0.4), 0.8);
+  shape(c, builder().moveTo(-1.8, 1.8).quadTo(0, 0.6, 1.8, 1.8).quadTo(1.4, 4.8, 0, happy() ? 5 : 6).quadTo(-1.4, 4.8, -1.8, 1.8).close().build(), NIGHT.brass, 0.9);
   c.drawPath(head, stroke(INK, 1.25));
 }
 
@@ -317,14 +374,25 @@ function body(c: SkCanvas, species: Species, col: Coat, wide = 20): void {
   }
 }
 
-/** A customer bust: species, coat colour 0..2, with a scarf over the head's base. */
-export function drawCustomer(c: SkCanvas, species: Species, coat: number): void {
+/**
+ * A customer bust: species, coat colour 0..2, with a scarf over the head's base. `mood` 'happy' is
+ * the same bust laughing (eyes closed in arcs, an open mouth, lifted rosy cheeks; the owl closes its
+ * lids and opens its beak), its head tilted a little: what the play canvas shows when a ticket pays.
+ */
+export function drawCustomer(c: SkCanvas, species: Species, coat: number, mood: Mood = 'calm'): void {
   const col = COAT[species][((coat % 3) + 3) % 3];
-  if (species === 'fox') foxTail(c, col);
-  body(c, species, col);
-  at(c, 0, HEAD_Y, 1, 0, (k) => HEADS[species](k, col));
-  const i = (['fox', 'hedgehog', 'badger', 'otter', 'bat', 'owl', 'hare'] as const).indexOf(species);
-  scarf(c, SCARVES[(i * 2 + coat * 3) % SCARVES.length]);
+  const before = MOOD;
+  MOOD = mood;
+  try {
+    if (species === 'fox') foxTail(c, col);
+    body(c, species, col);
+    // Happy: the head tilts a little (and sits 0.6 pt lower, so the tilted ears stay inside the box).
+    at(c, 0, HEAD_Y + (mood === 'happy' ? 0.6 : 0), 1, mood === 'happy' ? -3 : 0, (k) => HEADS[species](k, col));
+    const i = (['fox', 'hedgehog', 'badger', 'otter', 'bat', 'owl', 'hare'] as const).indexOf(species);
+    scarf(c, SCARVES[(i * 2 + coat * 3) % SCARVES.length]);
+  } finally {
+    MOOD = before;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -484,7 +552,7 @@ function drawPinLantern(c: SkCanvas): void {
  * amber, an accordion body curling behind its head, round soft eyes and a small smile. No mane,
  * whiskers, horns or mask face (nothing of a real festival costume, spec 7.2).
  */
-export function drawDragon(c: SkCanvas): void {
+export function drawDragon(c: SkCanvas, mood: Mood = 'calm'): void {
   // The accordion body: pleats along an S curve from behind the head down to a pointed tail.
   const n = 9;
   const pts: [number, number][] = [];
@@ -534,13 +602,22 @@ export function drawDragon(c: SkCanvas): void {
   c.drawPath(poly(rim.flat()), stroke(INK, 1.3));
   // An amber fold along the jaw.
   c.drawPath(poly([2, 1.6, 15, 0.6, 24.6, -4.6, 13, -2.6]), fill(alpha(NIGHT.amber, 0.9)));
-  // Round soft eyes, a blush, a small smile, a nostril.
+  // Round soft eyes, a blush, a small smile, a nostril. Happy: the eyes closed in arcs, a wider blush, the jaw open in a laugh.
   for (const [x, y] of [[4.4, -10.4], [12.2, -10.6]] as const) {
+    if (mood === 'happy') {
+      c.drawPath(arc(x, y + 1.6, 2.7, 205, 130), stroke(INK, 1.4));
+      continue;
+    }
     c.drawPath(circle(x, y, 2.4), fill(INK));
     c.drawPath(circle(x - 0.8, y - 0.9, 0.85), fill(NIGHT.white));
   }
-  c.drawPath(oval(16.4, -6.4, 2, 1.1), fill(alpha('#E07A7A', 0.5)));
-  c.drawPath(curve([[17.6, -3.6], [20, -2.4], [22.4, -4]]), stroke(INK, 0.9));
+  c.drawPath(oval(16.4, -6.4, mood === 'happy' ? 2.7 : 2, mood === 'happy' ? 1.5 : 1.1), fill(alpha(BLUSH, mood === 'happy' ? 0.7 : 0.5)));
+  if (mood === 'happy') {
+    const jaw = builder().moveTo(16.6, -3.4).quadTo(20, -2.4, 23, -4.2).quadTo(22.4, 0.4, 19.4, 0.2).quadTo(17.2, -0.4, 16.6, -3.4).close().build();
+    c.drawPath(jaw, fill(MOUTH));
+    c.drawPath(oval(19.8, -0.6, 1.5, 0.8), fill(TONGUE));
+    c.drawPath(jaw, stroke(INK, 0.85));
+  } else c.drawPath(curve([[17.6, -3.6], [20, -2.4], [22.4, -4]]), stroke(INK, 0.9));
   c.drawPath(circle(22.4, -8.4, 0.7), fill(INK));
 }
 

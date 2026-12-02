@@ -11,20 +11,22 @@
  * Pure: no React, no Skia.
  */
 import { TARGET_BASKET, TARGET_COUNTER, TARGET_FESTIVAL, TARGET_NONE } from '../../../engine/merge';
-import { COLS, ROWS, rectToPlay, type MergeLayout, type Rect } from '../layout';
+import { COLS, ROWS, rectToPlay, ticketHeight, type MergeLayout, type Rect } from '../layout';
 
-/** A paper ticket is 96 pt tall (4.2) on a column 4 pt wider than it. */
-export const TICKET_H = 96;
-/** The bust above a ticket is drawn at this share of its atlas size (art README: "about 0.82"), its centre this far above the ticket's top. */
-export const BUST_SCALE = 0.82;
-export const BUST_LIFT = 6;
+/** A ticket's widest height (three lines at the roomy line height): the fold's frames are drawn for a ticket about this tall. */
+export const TICKET_H = 105;
+/** A customer's bust is drawn in a square of this half size (the art kit's BEAST_BOX, animals.draw.ts), its head's centre this far above the square's centre. */
+export const BUST_HALF = 80 / 3;
+export const BUST_HEAD = 7;
+/** How much of the bust's lower edge stays behind the ticket (the bust is cut flat there on purpose), as a share of its half size. */
+export const BUST_TUCK = 0.1;
 /** The counter board's height (art kit drawCounter). */
 export const COUNTER_BOARD_H = 10;
 /** The floating good is drawn this far above the finger (Decision M9). */
 export const FLOAT_LIFT = 40;
 /** The floating good is drawn a little larger than a cell, as if lifted. */
 export const FLOAT_SCALE = 1.12;
-/** Least touch target (AGENTS.md): a stall front 40 pt tall is tapped with slop up to this. */
+/** Least touch target (AGENTS.md): a classic stall front (about 38 pt tall) is tapped with slop up to this. */
 export const TOUCH_MIN = 44;
 /** Tap codes that are not drop targets: a stall front is FRONT_BASE + its chain. */
 export const FRONT_BASE = 300;
@@ -125,9 +127,9 @@ export function targetRect(code: number, g: HitGeo): Rect | null {
 export function tapTest(x: number, y: number, L: MergeLayout, g: HitGeo): number {
   const code = hitTest(x, y, g);
   if (code !== TARGET_NONE) return code;
-  const slop = Math.max(0, (TOUCH_MIN - L.backdrop.h) / 2);
   for (let c = 0; c < L.fronts.length; c++) {
     const r = L.fronts[c];
+    const slop = Math.max(0, (TOUCH_MIN - r.h) / 2);
     const gap = Math.max(0, (TOUCH_MIN - r.w) / 2);
     if (x >= r.x - gap && x < r.x + r.w + gap && y >= r.y - slop && y < r.y + r.h + slop) return FRONT_BASE + c;
   }
@@ -140,19 +142,31 @@ export function cellCentre(L: MergeLayout, i: number): { x: number; y: number } 
   return { x: L.board.x + (i % COLS) * c + c / 2, y: L.board.y + Math.floor(i / COLS) * c + c / 2 };
 }
 
-/** Where a counter column's parts are drawn: the ticket, the bust's centre above it, the counter board. */
+/** Where a counter column's parts are drawn: the ticket, the bust's centre behind it, the counter board. */
 export interface CounterParts {
   ticket: Rect;
   bust: { x: number; y: number; scale: number };
   board: { x: number; y: number; w: number };
 }
 
-export function counterParts(r: Rect): CounterParts {
+/**
+ * Counter column `r` with a ticket of `lines` lines (1 to 3; the ticket is as tall as its lines
+ * need, layout.ts `ticketHeight`), drawn as `customer` says (mergeLayout's: the bust's scale, the
+ * line height, how far a bust may rise over the stall fronts). The ticket stands on the counter at
+ * the column's foot. The bust stands as high as it can: in full view when the ticket is short
+ * (only its cut lower edge tucked behind the ticket), and no higher than the lane's top plus
+ * `over` when a long ticket leaves it no room (then the ticket covers its shoulders, never its face).
+ */
+export function counterParts(r: Rect, customer: MergeLayout['customer'], lines = 3): CounterParts {
   const tw = r.w - 4;
-  const ty = r.y + r.h - TICKET_H - 2;
+  const th = ticketHeight(lines, customer.row);
+  const ty = r.y + r.h - th - 2;
+  const half = BUST_HALF * customer.scale;
+  const full = ty - half * (1 - BUST_TUCK);
+  const least = r.y - customer.over + half;
   return {
-    ticket: { x: r.x + 2, y: ty, w: tw, h: TICKET_H },
-    bust: { x: r.x + r.w / 2, y: ty - BUST_LIFT, scale: BUST_SCALE },
+    ticket: { x: r.x + 2, y: ty, w: tw, h: th },
+    bust: { x: r.x + r.w / 2, y: Math.max(least, full), scale: customer.scale },
     board: { x: r.x, y: r.y + r.h - COUNTER_BOARD_H, w: r.w },
   };
 }

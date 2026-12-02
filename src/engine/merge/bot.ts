@@ -485,7 +485,9 @@ export function emptyTrace(kind: BotKind, seed: number, act: number, sheet: numb
   };
 }
 
-const SOURCES: R.CoinSource[] = ['ticket', 'gift', 'till', 'basket', 'away', 'undo', 'spend'];
+// 'pouch' (a coin pouch bought with Moonstones, docs/design/market-monetization.md) is listed so that such a purchase
+// would be booked, not read as an unbooked change; no bot buys one (build-night.py refuses a trace that holds it).
+const SOURCES: R.CoinSource[] = ['ticket', 'gift', 'till', 'basket', 'away', 'pouch', 'undo', 'spend'];
 
 /** One bot run's machinery: the game, the wall clock, the trace and the bookkeeping. */
 class Runner {

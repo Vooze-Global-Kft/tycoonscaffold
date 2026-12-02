@@ -20,6 +20,7 @@ import { freeCells, isGood, placeGood, roomFor } from './board';
 import { noteMade } from './drop';
 import { paradeDue, paradeOut, seatTicket } from './events';
 import { checkLanterns, currentMods, settleScript } from './lanterns';
+import { giveStones, perksFor } from './perks';
 import { baseTier, EPS, MAX_CASH, maxPopAt, mergeParams, minderLevelBlock, restartParade, saleInterval, streamValue, value } from './params';
 import { CHAINS, TIERS, type CoinSource, type Good, type MergeAdKind, type MergeConfig, type MergeEvent, type MergeGame, type MergeState } from './types';
 
@@ -28,7 +29,8 @@ import { CHAINS, TIERS, type CoinSource, type Good, type MergeAdKind, type Merge
  * under `source` in `mstats.coins`; income also counts in `runEarnings` and `lifetimeEarnings`.
  * Returns the same object for a zero or non-finite delta, and for a spend the purse cannot cover.
  *
- * The five sources (2.3, M37: the Festival pays no coins) are 'ticket', 'gift', 'till', 'basket' and 'away'; 'undo'
+ * The five sources (2.3, M37: the Festival pays no coins) are 'ticket', 'gift', 'till', 'basket' and 'away', and a
+ * sixth no bot uses: 'pouch', a coin pouch bought with Moonstones (./shop.ts); 'undo'
  * (a Basket sale taken back) and 'spend' (purchases) are the two ways coins leave. The away
  * earnings are the exception: the shared store grants them (`E.grantCash`, × 1.5 with the ad), so
  * `mstats.coins.away` stays 0 in the app and a trace books them from `mergeOffline`'s result
@@ -280,10 +282,21 @@ export function undoBasket(cfg: MergeConfig, g: MergeGame, events?: MergeEvent[]
 
 // ----------------------------------------------------------------------------- rewarded ads (5.7)
 
-/** The cooldown of each rewarded ad, s of play (M10). */
+/** The cooldown of each rewarded ad, s of play (M10); "double the bag's coins" has none. */
 function cooldown(cfg: MergeConfig, kind: MergeAdKind): number {
   const a = cfg.merge.ads;
-  return kind === 'fillLine' ? a.fillLineCooldown : kind === 'gearRush' ? a.gearRushCooldown : a.callDragonCooldown;
+  switch (kind) {
+    case 'fillLine':
+      return a.fillLineCooldown;
+    case 'gearRush':
+      return a.gearRushCooldown;
+    case 'callDragon':
+      return a.callDragonCooldown;
+    case 'stones':
+      return a.stonesCooldown;
+    default:
+      return 0;
+  }
 }
 
 /** The counter "Fill one line" would act on: `counter` when given, else the first with 2 or more unfilled lines; −1 when none. */
@@ -299,25 +312,111 @@ function dragonCounter(g: MergeGame): number {
 }
 
 /**
- * Whether the rewarded ad `kind` can be offered now: its cooldown on the play clock (M10) is over,
- * and its reward would do what its button says: "Fill one line" needs a ticket with 2 or more
- * unfilled lines (at `counter` when given); "Gear rush" an open gear and a free cell; "Call the
- * dragon" no Parade out or already due, and the opening script over (M14, M46).
+ * Whether the reward of `kind` would do what its button says now, its cooldown aside: "Fill one
+ * line" needs a ticket with 2 or more unfilled lines (at `counter` when given); "Gear rush" an open
+ * gear and a free cell; "Call the dragon" the opening script over and no Parade out or already due
+ * (M14, M46), or, with `bank` (how many banked dragons are allowed), a Parade out or due and fewer
+ * than `bank` banked: the reward is then banked (M52); "free Moonstones" some to give; "double the
+ * bag's coins" coins of the last opened box still standing.
  */
-export function canWatchAd(cfg: MergeConfig, g: MergeGame, kind: MergeAdKind, counter?: number): boolean {
+function rewardPossible(cfg: MergeConfig, g: MergeGame, kind: MergeAdKind, counter: number | undefined, bank: number): boolean {
   const m = g.merge;
-  if (clockOf(g) + EPS < (m.ads[kind] ?? 0)) return false;
   switch (kind) {
     case 'fillLine':
       return fillLineCounter(g, counter) >= 0;
     case 'gearRush':
       return m.chains.some((ch) => ch.open) && freeCells(m).length > 0;
-    case 'callDragon':
+    case 'callDragon': {
       // Decision M46: the reward is "the Parade is due from this moment", so it can always be given:
       // offered unless a Parade is out or already due, or the opening script still holds the counters.
-      return m.script === 'done' && !paradeOut(m) && !paradeDue(m, clockOf(g));
+      if (m.script !== 'done') return false;
+      if (!paradeOut(m) && !paradeDue(m, clockOf(g))) return true;
+      return (m.paradeBanked ?? 0) < bank;
+    }
+    case 'stones':
+      return cfg.merge.shop.freeStones > 0;
+    case 'giftDouble':
+      return (m.gift.bonus ?? 0) > 0;
     default:
       return false;
+  }
+}
+
+/**
+ * Whether the rewarded ad `kind` can be offered now: its cooldown on the play clock (M10) is over,
+ * and its reward would do what its button says: "Fill one line" needs a ticket with 2 or more
+ * unfilled lines (at `counter` when given); "Gear rush" an open gear and a free cell; "Call the
+ * dragon" no Parade out or already due, and the opening script over (M14, M46); "free Moonstones"
+ * only its cooldown; "double the bag's coins" the coins of the box just opened (no cooldown).
+ */
+export function canWatchAd(cfg: MergeConfig, g: MergeGame, kind: MergeAdKind, counter?: number): boolean {
+  if (clockOf(g) + EPS < (g.merge.ads[kind] ?? 0)) return false;
+  return rewardPossible(cfg, g, kind, counter, 0);
+}
+
+/**
+ * Whether the reward of `kind` would do something now, its cooldown aside: what the Moonstone
+ * button beside an ad button asks (./shop.ts `takeAdWithStones`). The same conditions as
+ * `canWatchAd` without the cooldown, and "Call the dragon" also while a Parade is out or due and
+ * none is banked yet: the next Parade is then due the moment this one is paid or sent off (M52), so
+ * Moonstones are never paid for nothing.
+ */
+export function canTakeAd(cfg: MergeConfig, g: MergeGame, kind: MergeAdKind, counter?: number): boolean {
+  return rewardPossible(cfg, g, kind, counter, 1);
+}
+
+/**
+ * The reward of `kind` itself, with no cooldown and no bookkeeping (the seam of `grantAd` and of
+ * ./shop.ts `takeAdWithStones`); the SAME object when it would change nothing. `bank`: how many
+ * banked dragons "Call the dragon" may hold when a Parade is out or due (M52).
+ */
+export function adReward(cfg: MergeConfig, g: MergeGame, kind: MergeAdKind, counter: number | undefined, bank: number, events?: MergeEvent[]): MergeGame {
+  if (!rewardPossible(cfg, g, kind, counter, bank)) return g;
+  const t = clockOf(g);
+  switch (kind) {
+    case 'fillLine': {
+      const j = fillLineCounter(g, counter);
+      const ticket = g.merge.counters[j].ticket!;
+      let line = -1;
+      ticket.lines.forEach((l, i) => !l.filled && (line < 0 || value(cfg, g, l.c, l.k) < value(cfg, g, ticket.lines[line].c, ticket.lines[line].k)) && (line = i));
+      const lines = ticket.lines.map((l, i) => (i === line ? { ...l, filled: true } : l));
+      events?.push({ type: 'lineFill', counter: j, line });
+      return withM(g, { ...g.merge, counters: g.merge.counters.map((ct, i) => (i === j ? { ...ct, ticket: { ...ticket, lines } } : ct)) });
+    }
+    case 'gearRush': {
+      const per = cfg.merge.ads.gearRushGoods;
+      let x = g;
+      for (let c = CHAINS - 1; c >= 0; c--) {
+        const ch = x.merge.chains[c];
+        if (!ch.open) continue;
+        const good = { c, k: baseTier(cfg, ch.gear) };
+        for (let n = 0; n < per; n++) {
+          const placed = placeGood(x.merge, good, t);
+          if (!placed) break;
+          x = noteMade(cfg, withM(x, { ...placed.m, mstats: { ...placed.m.mstats, drops: placed.m.mstats.drops + 1 } }), good, events, true);
+          events?.push({ type: 'drop', c, k: good.k, cell: placed.cell });
+        }
+      }
+      return x;
+    }
+    case 'callDragon': {
+      // A Parade out or already due (a video it overtook, M52; or Moonstones paid while one is here): banked,
+      // the next Parade due at once after this one (`restartParade`).
+      if (paradeOut(g.merge) || paradeDue(g.merge, t)) return withM(g, { ...g.merge, paradeBanked: (g.merge.paradeBanked ?? 0) + 1 });
+      const j = dragonCounter(g);
+      const seated = j >= 0 ? seatTicket(cfg, g, j, t, events, true) : g;
+      // M46: no counter to seat it now (or no Parade fits its bounds on this board): due from this moment.
+      return seated !== g && seated.merge.counters[j]?.ticket?.gold ? seated : withM(g, { ...g.merge, paradeAt: t - g.merge.seasonStartedAt });
+    }
+    case 'stones':
+      return giveStones(g, cfg.merge.shop.freeStones, 'ad', events);
+    case 'giftDouble': {
+      const coins = g.merge.gift.bonus ?? 0;
+      const paid = commitCash(g, coins, 'gift');
+      return paid === g ? g : withM(paid, { ...paid.merge, gift: { ...paid.merge.gift, bonus: 0 } });
+    }
+    default:
+      return g;
   }
 }
 
@@ -334,58 +433,19 @@ export function canWatchAd(cfg: MergeConfig, g: MergeGame, kind: MergeAdKind, co
  * never gets nothing: when a Parade fell due or came out while the video played (so `canWatchAd` is
  * false now), the reward is banked (`paradeBanked`): the next Parade is due at once when this one is
  * paid or sent off. The Parade clock restarts when it is filled or sent off, as after any Parade.
- * Starts the cooldown (play clock, M10). Otherwise refused (same object) whenever `canWatchAd` is false.
+ * "Free Moonstones" gives `shop.freeStones`; "double the bag's coins" pays the coins of the gift
+ * box just opened once more (`gift.bonus`, booked as 'gift') and clears them.
+ * Starts the cooldown (play clock, M10) and counts the video (`mstats.adsWatched`). Refused (the
+ * same object) while the cooldown runs or the reward would change nothing.
  */
 export function grantAd(cfg: MergeConfig, g: MergeGame, kind: MergeAdKind, counter?: number, events?: MergeEvent[]): MergeGame {
   const t = clockOf(g);
-  // "Call the dragon" when a Parade fell due or came out while the video played (its cooldown over, the
-  // script done): the reward is banked, the next Parade due at once after this one (`restartParade`).
-  if (kind === 'callDragon' && !canWatchAd(cfg, g, kind, counter) && t + EPS >= (g.merge.ads.callDragon ?? 0) && g.merge.script === 'done' && (paradeOut(g.merge) || paradeDue(g.merge, t))) {
-    events?.push({ type: 'adGranted', kind });
-    return withM(g, { ...g.merge, paradeBanked: (g.merge.paradeBanked ?? 0) + 1, ads: { ...g.merge.ads, callDragon: t + cooldown(cfg, kind) } });
-  }
-  if (!canWatchAd(cfg, g, kind, counter)) return g;
-  const ready = (x: MergeGame): MergeGame => withM(x, { ...x.merge, ads: { ...x.merge.ads, [kind]: t + cooldown(cfg, kind) } });
-  let x = g;
-  switch (kind) {
-    case 'fillLine': {
-      const j = fillLineCounter(g, counter);
-      const ticket = g.merge.counters[j].ticket!;
-      let line = -1;
-      ticket.lines.forEach((l, i) => !l.filled && (line < 0 || value(cfg, g, l.c, l.k) < value(cfg, g, ticket.lines[line].c, ticket.lines[line].k)) && (line = i));
-      const lines = ticket.lines.map((l, i) => (i === line ? { ...l, filled: true } : l));
-      x = withM(g, { ...g.merge, counters: g.merge.counters.map((ct, i) => (i === j ? { ...ct, ticket: { ...ticket, lines } } : ct)) });
-      events?.push({ type: 'lineFill', counter: j, line });
-      break;
-    }
-    case 'gearRush': {
-      const per = cfg.merge.ads.gearRushGoods;
-      for (let c = CHAINS - 1; c >= 0; c--) {
-        const ch = x.merge.chains[c];
-        if (!ch.open) continue;
-        const good = { c, k: baseTier(cfg, ch.gear) };
-        for (let n = 0; n < per; n++) {
-          const placed = placeGood(x.merge, good, t);
-          if (!placed) break;
-          x = noteMade(cfg, withM(x, { ...placed.m, mstats: { ...placed.m.mstats, drops: placed.m.mstats.drops + 1 } }), good, events, true);
-          events?.push({ type: 'drop', c, k: good.k, cell: placed.cell });
-        }
-      }
-      if (x === g) return g;
-      break;
-    }
-    case 'callDragon': {
-      const j = dragonCounter(g);
-      const seated = j >= 0 ? seatTicket(cfg, g, j, t, events, true) : g;
-      // M46: no counter to seat it now (or no Parade fits its bounds on this board): due from this moment.
-      x = seated !== g && seated.merge.counters[j]?.ticket?.gold ? seated : withM(g, { ...g.merge, paradeAt: t - g.merge.seasonStartedAt });
-      break;
-    }
-    default:
-      return g;
-  }
+  if (t + EPS < (g.merge.ads[kind] ?? 0)) return g;
+  // A video is never lost to a Parade that overtook it (M52): the dragon may always be banked here.
+  const x = adReward(cfg, g, kind, counter, Infinity, events);
+  if (x === g) return g;
   events?.push({ type: 'adGranted', kind });
-  return ready(x);
+  return withM(x, { ...x.merge, ads: { ...x.merge.ads, [kind]: t + cooldown(cfg, kind) }, mstats: { ...x.merge.mstats, adsWatched: (x.merge.mstats.adsWatched ?? 0) + 1 } });
 }
 
 /**
@@ -420,13 +480,25 @@ export function applyLantern(cfg: MergeConfig, g: MergeGame, n: number, clock: n
 }
 
 /**
- * EngineMode.entitle: a product just recorded (5.7, M13). Late Hours (unlock): the away cap grows
- * now, because `mergeParams().awayCap` reads the product, so nothing in the state changes.
- * Blue Silk Awnings (cosmetic): looks only. Quiet Evening (skipAds): the shared store and ads
- * service honour it. All three return the same object.
+ * EngineMode.entitle: a product just recorded in `entitlements.products` (5.7, M13;
+ * docs/design/market-monetization.md), called once per product (the shared store calls it only for a
+ * product that was not owned before). Late Hours (unlock): the away cap grows now, because
+ * `mergeParams().awayCap` reads the product, so nothing in the state changes. Blue Silk Awnings
+ * (cosmetic): looks only. Quiet Evening (skipAds): the shared store and ads service honour it.
+ * These three return the same object. The Master's Seal (unlock): `perks.pay` becomes
+ * `shop.sealPay`, so every good's value, and with it every ticket's price, the till, the Basket and
+ * a pouch, rises at once (a shown price never falls). The Opening Night Pack (starterPack): its
+ * Moonstones are the product's own contents, granted by the shared store; here its Lucky Sparks.
+ * The Night Owl Bundle (unlock): the four permanent purchases in one, so the Seal's pay, and the ad
+ * skip as the shared flag `entitlements.skipRewarded` (the shared store copies it to the ads
+ * service after every transition).
  */
 export function entitleMerge(cfg: MergeConfig, g: MergeGame, productId: string): MergeGame {
-  void cfg;
-  void productId;
-  return g;
+  const p = cfg.merge.products;
+  let x = g;
+  const perks = perksFor(cfg, g.entitlements?.products);
+  if (perks.pay !== (g.merge.perks?.pay ?? 1)) x = withM(x, { ...x.merge, perks });
+  if (productId === p.welcome && cfg.merge.shop.welcomeSparks > 0) x = withM(x, { ...x.merge, luckySparks: x.merge.luckySparks + cfg.merge.shop.welcomeSparks });
+  if (productId === p.bundle && !x.entitlements.skipRewarded) x = { ...x, entitlements: { ...x.entitlements, skipRewarded: true } };
+  return x;
 }

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { decodeTarget, TARGET_BASKET, TARGET_COUNTER, TARGET_FESTIVAL, TARGET_NONE } from '../../../engine/merge';
 import { cellRect, mergeLayout } from '../layout';
 import { E_BACK, E_LINEAR, ease, sprite, tweenAt, TweenQueue, type Tween } from './effects';
-import { FRONT_BASE, hitGeo, hitTest, tapTest, targetRect } from './geometry';
+import { FRONT_BASE, TOUCH_MIN, hitGeo, hitTest, tapTest, targetRect } from './geometry';
 
 const phones = [mergeLayout(375, 667, { top: 20, bottom: 0 }), mergeLayout(390, 844, { top: 47, bottom: 34 })];
 
@@ -42,7 +42,11 @@ describe('hitTest (the finger point, M9)', () => {
       L.fronts.forEach((f, c) => {
         expect(hitTest(f.x + f.w / 2, f.y + f.h / 2, g)).toBe(TARGET_NONE);
         expect(tapTest(f.x + f.w / 2, f.y + f.h / 2, L, g)).toBe(FRONT_BASE + c);
-        expect(tapTest(f.x + f.w / 2, f.y - 1, L, g)).toBe(FRONT_BASE + c);
+        // A short front (the compact street's) is padded to 44 pt tall; a tall one (M56: the roomy street's) is its own target, edge to edge.
+        if (f.h < TOUCH_MIN) expect(tapTest(f.x + f.w / 2, f.y - 1, L, g)).toBe(FRONT_BASE + c);
+        else expect(f.h).toBeGreaterThanOrEqual(TOUCH_MIN);
+        expect(tapTest(f.x + f.w / 2, f.y + 1, L, g)).toBe(FRONT_BASE + c);
+        expect(tapTest(f.x + f.w / 2, f.y + f.h - 1, L, g)).toBe(FRONT_BASE + c);
       });
     }
   });

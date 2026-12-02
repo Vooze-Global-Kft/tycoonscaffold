@@ -9,14 +9,14 @@
  * All coordinates are the screen's points (mergeLayout's rectangles). Pure Skia, no React.
  */
 import { FilterMode, MipmapMode, Skia, type SkCanvas, type SkPaint, type SkPicture } from '@shopify/react-native-skia';
-import { customerSprite, goodSprite, minderHeadSprite, stallSprite, type MergeAtlas } from '../art/atlas';
+import { customerSprite, dragonSprite, goodSprite, minderBustSprite, minderHeadSprite, stallCounterSprite, stallSprite, type MergeAtlas } from '../art/atlas';
 import { drawShelfBadge, drawGearRail, RAIL_H } from '../art/gear.draw';
 import { drawGood, drawTierPip, GOOD_BOX, tierPipWidth } from '../art/goods.draw';
 import { drawLetters, lettersWidth } from '../art/letters';
 import { NIGHT, alpha } from '../art/palette';
 import { INK, at, fill, glow, picture, rrect, stroke } from '../art/pen';
-import { STALL_BADGE, STALL_H, STALL_MINDER, STALL_PIP, STALL_TILL, STALL_W, type Awning } from '../art/stalls.draw';
-import { bannerGrid, drawBoardBase, drawCounter, drawFestivalBanner, drawNewTag, drawStreet, drawTargetOutline, drawTick, drawTicket, ticketLayout } from '../art/street.draw';
+import { STALL_KITS, type Awning } from '../art/stalls.draw';
+import { bannerGrid, drawBoardBase, drawCounter, drawFestivalBanner, drawNewTag, drawStreet, drawTargetOutline, drawTick, drawTicket, ticketLayout, type TicketLayout } from '../art/street.draw';
 import { COLS, ROWS, type MergeLayout, type Rect } from '../layout';
 import type { PlayAtlases } from './atlases';
 import { cellCentre, counterParts, FLOAT_SCALE } from './geometry';
@@ -59,6 +59,11 @@ export function letterText(s: string): string {
 
 const R = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
 
+/** A ticket's rows and price box for its number of lines (the art kit's ticketLayout: the rows share the room above the price). */
+export function ticketRows(w: number, h: number, lines: number): TicketLayout {
+  return ticketLayout(w, h, Math.min(3, Math.max(1, lines)));
+}
+
 // ----------------------------------------------------------------------------- the backdrop
 
 /**
@@ -91,27 +96,45 @@ export interface FrontVM {
   till: number;
   shelf: number;
   waiting: boolean;
+  /** Something of this stall is affordable now (its badge is a standing mark, drawn by the frame). */
+  up: boolean;
 }
 
-export function frontsPicture(L: MergeLayout, A: PlayAtlases | null, fronts: FrontVM[]): SkPicture {
-  return picture(R(L.backdrop.x, L.backdrop.y, L.backdrop.w, L.backdrop.h + 6), (c) => {
-    if (!A) return;
-    fronts.forEach((f, ch) => {
-      const r = L.fronts[ch];
-      if (!r) return;
-      const s = r.w / STALL_W;
-      const cx = r.x + r.w / 2;
-      const cy = r.y + r.h - (STALL_H * s) / 2;
-      blit(c, A.stalls, stallSprite(ch, f.awning, f.silk, !f.open), cx, cy, s);
-      if (!f.open) return;
-      if (f.minder) {
-        blit(c, A.fx, minderHeadSprite(ch), cx + STALL_MINDER.x * s, cy + STALL_MINDER.y * s, s);
-        blit(c, A.fx, `till-${Math.max(0, Math.min(4, f.till))}`, cx + STALL_TILL.x * s, cy + STALL_TILL.y * s, 0.8 * s);
-      }
-      if (f.shelf > 0) at(c, cx + STALL_BADGE.x * s, cy + STALL_BADGE.y * s, s, 0, (q) => drawShelfBadge(q, f.shelf));
-      if (f.waiting) blit(c, A.fx, 'waiting', cx + STALL_PIP.x * s, cy + STALL_PIP.y * s, s);
-    });
+/**
+ * One stall front (chain `ch`) in its own picture, so one stall's change re-records one front and
+ * each can squash and stretch by itself (usePlayAnim `front`). The classic kit draws the minder's
+ * head over the front; the tall kit draws the minder's bust and lays the counter strip over it, so
+ * the minder stands behind the counter (art kit STALL_KITS).
+ */
+export function frontPicture(L: MergeLayout, A: PlayAtlases | null, ch: number, f: FrontVM | undefined): SkPicture {
+  const r = L.fronts[ch] ?? { x: 0, y: 0, w: 1, h: 1 };
+  return picture(R(r.x - 6, r.y - 8, r.w + 12, r.h + 16), (c) => {
+    if (!A || !f) return;
+    const kit = STALL_KITS[A.kit];
+    const s = r.w / kit.w;
+    const cx = r.x + r.w / 2;
+    const cy = r.y + r.h - (kit.h * s) / 2;
+    blit(c, A.stalls, stallSprite(ch, f.awning, f.silk, !f.open), cx, cy, s);
+    if (!f.open) return;
+    if (f.minder) {
+      if (kit.counter) {
+        blit(c, A.fx, minderBustSprite(ch), cx + kit.minder.x * s, cy + kit.minder.y * s, s);
+        blit(c, A.fx, stallCounterSprite(ch), cx + kit.counter.x * s, cy + kit.counter.y * s, s);
+      } else blit(c, A.fx, minderHeadSprite(ch), cx + kit.minder.x * s, cy + kit.minder.y * s, s);
+      blit(c, A.fx, `till-${Math.max(0, Math.min(4, f.till))}`, cx + kit.till.x * s, cy + kit.till.y * s, kit.till.scale * s);
+    }
+    if (f.shelf > 0) at(c, cx + kit.badge.x * s, cy + kit.badge.y * s, s * (kit.counter ? 1.15 : 1), 0, (q) => drawShelfBadge(q, f.shelf));
+    if (f.waiting) blit(c, A.fx, 'waiting', cx + kit.pip.x * s, cy + kit.pip.y * s, s * (kit.counter ? 1.25 : 1));
   });
+}
+
+/** Where a front's "upgrade affordable" badge stands (a standing mark: the frame draws it bobbing). */
+export function frontBadge(L: MergeLayout, kit: 'classic' | 'tall', ch: number): { x: number; y: number; a: number } | null {
+  const r = L.fronts[ch];
+  if (!r) return null;
+  const k = STALL_KITS[kit];
+  const s = r.w / k.w;
+  return { x: r.x + r.w / 2 + k.up.x * s, y: r.y + r.h - (k.h * s) / 2 + k.up.y * s, a: s * (kit === 'tall' ? 1.05 : 0.9) };
 }
 
 // ----------------------------------------------------------------------------- the Festival banner and counter boards
@@ -128,7 +151,7 @@ export interface BannerVM {
 export function boardsPicture(L: MergeLayout, columns: Rect[]): SkPicture {
   return picture(R(0, L.street.y, L.width, Math.max(L.street.h, L.board.y - L.street.y) + 4), (c) => {
     for (const r of columns) {
-      const p = counterParts(r);
+      const p = counterParts(r, L.customer);
       at(c, p.board.x, p.board.y, 1, 0, (q) => drawCounter(q, p.board.w));
     }
   });
@@ -174,13 +197,19 @@ export interface TicketVM {
 
 export const EMPTY_TICKET: TicketVM = { kind: 'empty', gold: false, lines: [], price: '', species: '', coat: 0 };
 
-/** The customer (or the paper dragon) above counter column r. */
-export function bustPicture(r: Rect, A: PlayAtlases | null, v: TicketVM): SkPicture {
-  const p = counterParts(r);
-  return picture(R(r.x - 8, r.y - 30, r.w + 16, r.h + 30), (c) => {
+/** The customer (or the paper dragon) behind counter column r's ticket. */
+export function bustPicture(r: Rect, K: MergeLayout['customer'], A: PlayAtlases | null, v: TicketVM): SkPicture {
+  const p = counterParts(r, K, v.lines.length);
+  return picture(R(r.x - 20, r.y - 44, r.w + 40, r.h + 44), (c) => {
     if (!A || v.kind !== 'ticket') return;
-    blit(c, A.animals, v.gold ? 'dragon' : customerSprite(v.species, v.coat), p.bust.x, p.bust.y, p.bust.scale);
+    blit(c, A.animals, v.gold ? dragonSprite() : customerSprite(v.species, v.coat), p.bust.x, p.bust.y, p.bust.scale);
   });
+}
+
+/** A paid customer's happy face, centred on the origin at the bust's scale (the frame places it: its send-off). */
+export function happyPicture(A: PlayAtlases, K: MergeLayout['customer'], v: Pick<TicketVM, 'gold' | 'species' | 'coat'>): SkPicture {
+  const half = 30 * K.scale;
+  return picture(R(-half, -half, half * 2, half * 2), (c) => blit(c, A.animals, v.gold ? dragonSprite(true) : customerSprite(v.species, v.coat, true), 0, 0, K.scale));
 }
 
 const pipless = new Map<string, SkPicture>();
@@ -231,13 +260,14 @@ export function drawSmallPip(c: SkCanvas, k: number, left: number, cy: number, s
 
 /** A ticket's rows: the icon of each line (24 pt), its tier pip, a tick when filled, NEW on a stretch line; the price in its box. */
 export function drawTicketBody(c: SkCanvas, t: Rect, v: TicketVM, newWord: string): void {
-  at(c, t.x, t.y, 1, 0, (q) => drawTicket(q, t.w, t.h, { gold: v.gold, rows: Math.max(1, v.lines.length) }));
-  const TL = ticketLayout(t.w, t.h);
+  const rows = Math.min(3, Math.max(1, v.lines.length));
+  at(c, t.x, t.y, 1, 0, (q) => drawTicket(q, t.w, t.h, { gold: v.gold, rows }));
+  const TL = ticketRows(t.w, t.h, rows);
   v.lines.slice(0, 3).forEach((l, i) => {
     const row = TL.rows[i];
     const ix = t.x + row.x + 13;
     const iy = t.y + row.y + row.h / 2;
-    drawPicAt(c, goodNoPip(l.c, l.k), ix, iy, 24 / DESIGN, l.filled ? 0.45 : 1);
+    drawPicAt(c, goodNoPip(l.c, l.k), ix, iy, Math.min(24, row.h + 1) / DESIGN, l.filled ? 0.45 : 1);
     // The pip at the goods' own size (scale 1, dots of 3.5 pt; it was 0.72), in the room right of the icon.
     const room = row.w - 27;
     drawSmallPip(c, l.k, t.x + row.x + 27, iy, Math.min(1, room / tierPipWidth(Math.min(4, l.k))));
@@ -253,8 +283,8 @@ export function drawTicketBody(c: SkCanvas, t: Rect, v: TicketVM, newWord: strin
 }
 
 /** Counter column r's ticket, or "Setting up…", or nothing. */
-export function ticketPicture(r: Rect, v: TicketVM, words: { settingUp: string; newLine: string }): SkPicture {
-  const p = counterParts(r);
+export function ticketPicture(r: Rect, K: MergeLayout['customer'], v: TicketVM, words: { settingUp: string; newLine: string }): SkPicture {
+  const p = counterParts(r, K, v.kind === 'ticket' ? v.lines.length : 2);
   const t = p.ticket;
   return picture(R(t.x - 4, t.y - 6, t.w + 8, t.h + 10), (c) => {
     if (v.kind === 'ticket') drawTicketBody(c, t, v, letterText(words.newLine));
@@ -268,9 +298,9 @@ export function ticketPicture(r: Rect, v: TicketVM, words: { settingUp: string; 
 }
 
 /** The highlight laid over a ticket's line rows while it shakes (a wrong good, 2.5: "its lines highlighted"). */
-export function ticketLitPicture(r: Rect, lines: number): SkPicture {
-  const t = counterParts(r).ticket;
-  const TL = ticketLayout(t.w, t.h);
+export function ticketLitPicture(r: Rect, K: MergeLayout['customer'], lines: number): SkPicture {
+  const t = counterParts(r, K, lines).ticket;
+  const TL = ticketRows(t.w, t.h, lines);
   return picture(R(t.x, t.y, t.w, t.h), (c) => {
     for (let i = 0; i < Math.min(3, lines); i++) {
       const row = TL.rows[i];
@@ -304,8 +334,10 @@ export function cellsPicture(L: MergeLayout, A: PlayAtlases | null, kinds: CellK
     const s = b.cell / DESIGN;
     kinds.forEach((k, i) => {
       const { x, y } = cellCentre(L, i);
-      const id = k === 'open' ? 'cell' : k === 'shutter' ? 'shutter' : k === 'next' ? 'shutter-next' : k === 'gateTop' ? 'block-gate-top' : k === 'gateBottom' ? 'block-gate-bottom' : 'block-brazier';
-      if (k === 'gateTop' || k === 'gateBottom' || k === 'brazier') blit(c, A.items, 'cell', x, y, s);
+      // A checker of two teals (the board reads as a board); the season's blocks stand on a tile of their own colour.
+      const tile = (Math.floor(i / COLS) + (i % COLS)) % 2 ? 'cell-alt' : 'cell';
+      const id = k === 'open' ? tile : k === 'shutter' ? 'shutter' : k === 'next' ? 'shutter-next' : k === 'gateTop' ? 'block-gate-top' : k === 'gateBottom' ? 'block-gate-bottom' : 'block-brazier';
+      if (k === 'gateTop' || k === 'gateBottom' || k === 'brazier') blit(c, A.items, tile, x, y, s);
       blit(c, A.items, id, x, y, s);
     });
     for (const t of tags) drawShutterTag(c, L, A, t);
@@ -370,7 +402,7 @@ export function goodsPicture(L: MergeLayout, A: PlayAtlases | null, board: reado
 }
 
 /** What would take the held good (4.2 "matches glow"): cells, counters, the banner; and the armed ring. */
-export function glowPicture(L: MergeLayout, A: PlayAtlases | null, cells: number[], columns: Rect[], banner: boolean): SkPicture {
+export function glowPicture(L: MergeLayout, A: PlayAtlases | null, cells: number[], columns: { r: Rect; lines: number }[], banner: boolean): SkPicture {
   return picture(R(0, L.street.y - 10, L.width, L.board.y + L.board.h - L.street.y + 20), (c) => {
     if (!A) return;
     const s = L.board.cell / DESIGN;
@@ -382,7 +414,7 @@ export function glowPicture(L: MergeLayout, A: PlayAtlases | null, cells: number
       glow(c, r.x + r.w / 2, r.y + r.h / 2, Math.max(r.w, r.h) * 0.6, NIGHT.amber, 0.35);
       c.drawPath(rrect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 6), stroke(alpha(NIGHT.amberSoft, 0.95), 2));
     };
-    for (const r of columns) ring(counterParts(r).ticket);
+    for (const col of columns) ring(counterParts(col.r, L.customer, col.lines).ticket);
     if (banner) ring(L.banner);
   });
 }
@@ -412,7 +444,7 @@ export function floatingPicture(A: PlayAtlases, c: number, k: number, cell: numb
 }
 
 /** A paid ticket as it was when its last line landed (the FILLED stamp falls on it, then it folds). */
-export function paidTicketPicture(r: Rect, v: TicketVM, newWord: string): SkPicture {
-  const t = counterParts(r).ticket;
+export function paidTicketPicture(r: Rect, K: MergeLayout['customer'], v: TicketVM, newWord: string): SkPicture {
+  const t = counterParts(r, K, v.lines.length).ticket;
   return picture(R(t.x - 4, t.y - 6, t.w + 8, t.h + 10), (c) => drawTicketBody(c, t, v, letterText(newWord)));
 }

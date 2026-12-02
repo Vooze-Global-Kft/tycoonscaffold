@@ -14,14 +14,17 @@ import { Canvas, Picture, Skia, type SkPicture } from '@shopify/react-native-ski
 import { useMemo } from 'react';
 import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import * as R from '../../../engine/merge';
-import { Sheet } from '../../kit';
 import { MergeIcon } from '../art/MergeIcon';
 import { drawGood } from '../art/goods.draw';
 import { NIGHT, alpha } from '../art/palette';
 import { at } from '../art/pen';
 import { drawBambooPole, drawRung } from '../art/spokes.draw';
+import { pressIn } from '../pop/feel';
+import { Plate } from '../pop/PopPanel';
+import { PopText } from '../pop/PopText';
+import { POP, TONES } from '../pop/tokens';
+import { MergeSheet } from '../sheets/parts';
 import { S } from '../strings';
-import { useMergeUi } from '../uiState';
 import { C, Card, GUTTER, Head, PaperButton, T, useFs, useSpokeView } from './kit';
 import { useSpokeLocal } from './local';
 import { SpokeFrame, Subtitle } from './SpokeFrame';
@@ -86,17 +89,19 @@ export function LadderBook() {
               accessibilityRole="tab"
               accessibilityState={{ selected: on }}
               accessibilityLabel={W.ladderLabel(l.name, l.found, R.TIERS)}
-              onPressIn={() => useMergeUi.getState().touched()}
+              onPressIn={pressIn}
               onPress={() => useSpokeLocal.getState().setLadder(l.c)}
-              style={[styles.tab, { width: tabW }, on && styles.tabOn]}
+              style={{ width: tabW }}
             >
-              <MergeIcon icon={gearIcon(l.c)} size={30} />
-              <T size={11} weight="700" color={l.complete ? C.amber : on ? C.text : C.dim} lines={1}>
-                {W.ladderCount(l.found, R.TIERS)}
-              </T>
+              <Plate color={on ? TONES.gold.face : POP.card} lip={on ? TONES.gold.lip : POP.cardDeep} depth={on ? 2 : 4} radius={12} style={on ? styles.tabDown : null} inner={styles.tab}>
+                <MergeIcon icon={gearIcon(l.c)} size={30} />
+                <PopText size={11.5} color={on ? POP.white : l.complete ? POP.gold : POP.paperSoft} edge={on ? TONES.gold.textEdge : POP.ink} stroke={1} drop={1}>
+                  {W.ladderCount(l.found, R.TIERS)}
+                </PopText>
+              </Plate>
               {l.complete ? (
                 <View style={styles.tabLantern}>
-                  <MergeIcon icon="art:lantern-lit" size={14} />
+                  <MergeIcon icon="art:lantern-lit" size={16} />
                 </View>
               ) : null}
             </Pressable>
@@ -104,9 +109,9 @@ export function LadderBook() {
         })}
       </View>
       <Card style={styles.page} glow={ladder.complete}>
-        <T size={17} weight="700" lines={1} style={{ marginBottom: 6 }}>
+        <PopText size={Math.round(18 * Math.min(fs, 1.2))} align="left" style={styles.ladderName}>
           {ladder.name}
-        </T>
+        </PopText>
         <View style={styles.ladderRow}>
           <Canvas style={{ width: LADDER_W, height: rowH * 8 }}>
             <Picture picture={pic} />
@@ -154,9 +159,9 @@ function OddsPage({ odds }: { odds: ReturnType<typeof oddsView> }) {
   const open = useSpokeLocal((s) => s.odds);
   const close = () => useSpokeLocal.getState().setOdds(false);
   return (
-    <Sheet visible={open} onClose={close} title={W.oddsTitle} footer={<PaperButton label={W.oddsClose} onPress={close} />}>
+    <MergeSheet visible={open} onClose={close} title={W.oddsTitle} icon="art:spark" footer={<PaperButton label={W.oddsClose} onPress={close} />}>
       <Head>{W.luckyHead}</Head>
-      <T size={15} color={NIGHT.paperLight}>
+      <T size={15} color={C.text}>
         {odds.lucky}
       </T>
       {odds.luckyWhy ? (
@@ -171,30 +176,32 @@ function OddsPage({ odds }: { odds: ReturnType<typeof oddsView> }) {
         </T>
       </View>
       <Head>{W.giftHead}</Head>
-      <T size={14} color={NIGHT.paperLight}>
+      <T size={14} color={C.text}>
         {odds.giftEvery}
       </T>
-      <T size={14} color={NIGHT.paperLight} style={{ marginTop: 2 }}>
+      <T size={14} color={C.text} style={{ marginTop: 2 }}>
         {odds.giftSlots}
       </T>
       {odds.giftRows.map((r) => (
         <View key={r.icon} style={styles.oddsRow}>
           <MergeIcon icon={r.icon} size={26} />
-          <T size={14} color={NIGHT.paperLight} style={{ flex: 1 }}>
+          <T size={14} color={C.text} style={{ flex: 1 }}>
             {r.text}
           </T>
         </View>
       ))}
-    </Sheet>
+    </MergeSheet>
   );
 }
 
 const styles = StyleSheet.create({
   tabs: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8, marginBottom: 10 },
-  tab: { minHeight: 56, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingVertical: 4, backgroundColor: alpha(NIGHT.indigoLift, 0.85), borderWidth: 1, borderColor: alpha(NIGHT.brass, 0.25) },
-  tabOn: { borderColor: NIGHT.amber, backgroundColor: alpha(NIGHT.indigoMid, 0.95) },
-  tabLantern: { position: 'absolute', top: 2, right: 2 },
-  page: { paddingTop: 10 },
+  tab: { minHeight: 56, alignItems: 'center', justifyContent: 'center', paddingVertical: 4, gap: 1 },
+  // The chosen tab is pressed in: its face sits lower on a thinner lip.
+  tabDown: { marginTop: 2 },
+  tabLantern: { position: 'absolute', top: -4, right: -3 },
+  page: {},
+  ladderName: { marginBottom: 6 },
   ladderRow: { flexDirection: 'row', gap: 10 },
   names: { flex: 1 },
   rungText: { justifyContent: 'center' },

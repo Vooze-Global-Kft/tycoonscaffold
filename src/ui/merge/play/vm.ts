@@ -40,11 +40,34 @@ export function tillLevel(cfg: R.MergeConfig, g: R.MergeGame): number {
   return Math.max(1, Math.min(4, 1 + Math.floor((1 - left / roll) * 4)));
 }
 
+/**
+ * The cheapest thing each stall sells right now (a gear, stall or minder level, the hire, the
+ * opening), or Infinity when it sells nothing: read from the rules' own prices, and cached on what
+ * those prices depend on (the chains, the lanterns, the season, the seasons closed), so the fronts'
+ * signature costs six comparisons a tick, not a pass through mergeParams.
+ */
+let cheapKey: { chains: unknown; lanterns: unknown; season: number; closed: number; cfg: unknown } | null = null;
+let cheapVal: number[] = [];
+function cheapest(cfg: R.MergeConfig, g: R.MergeGame): number[] {
+  const m = g.merge;
+  const k = cheapKey;
+  if (k && k.chains === m.chains && k.lanterns === m.lanterns && k.season === m.season && k.closed === m.feats.seasonsClosed && k.cfg === cfg) return cheapVal;
+  const p = R.mergeParams(cfg, g);
+  cheapVal = p.chains.map((ch, c) => {
+    const minder = ch.minderCost !== null && (m.chains[c].minder === 0 || R.minderLevelBlock(cfg, g, c) === null) ? ch.minderCost : null;
+    const costs = [ch.gearCost, ch.stallCost, minder, ch.openCost].filter((x): x is number => x !== null && x > 0);
+    return costs.length ? Math.min(...costs) : Infinity;
+  });
+  cheapKey = { chains: m.chains, lanterns: m.lanterns, season: m.season, closed: m.feats.seasonsClosed, cfg };
+  return cheapVal;
+}
+
 export function frontsVM(cfg: R.MergeConfig, g: R.MergeGame): FrontVM[] {
   const m = g.merge;
-  const silk = g.entitlements.products.includes(cfg.merge.products.awnings);
+  const silk = R.owns(cfg, g, 'awnings');
   const till = tillLevel(cfg, g);
-  return m.chains.map((ch) => ({
+  const cheap = cheapest(cfg, g);
+  return m.chains.map((ch, c) => ({
     open: ch.open,
     awning: awningLook(cfg, ch.stall),
     silk,
@@ -52,13 +75,18 @@ export function frontsVM(cfg: R.MergeConfig, g: R.MergeGame): FrontVM[] {
     till: ch.minder > 0 ? till : 0,
     shelf: ch.shelf.length,
     waiting: ch.open && ch.waiting,
+    // Something of this stall can be bought with the purse as it stands (M56: seen without opening its sheet).
+    up: g.cash + 1e-9 >= (cheap[c] ?? Infinity),
   }));
 }
 
+/** One front's signature (what its picture shows). */
+export function frontSig(f: FrontVM): string {
+  return `${f.open ? 1 : 0}${f.awning}${f.silk ? 1 : 0}${f.minder ? 1 : 0}${f.till}.${f.shelf}${f.waiting ? 1 : 0}${f.up ? 1 : 0}`;
+}
+
 export function frontsSig(cfg: R.MergeConfig, g: R.MergeGame): string {
-  return frontsVM(cfg, g)
-    .map((f) => `${f.open ? 1 : 0}${f.awning}${f.silk ? 1 : 0}${f.minder ? 1 : 0}${f.till}.${f.shelf}${f.waiting ? 1 : 0}`)
-    .join('|');
+  return frontsVM(cfg, g).map(frontSig).join('|');
 }
 
 /** The chain whose opening shows the banner's line icons (4.2: "until the Steamer opens"). */

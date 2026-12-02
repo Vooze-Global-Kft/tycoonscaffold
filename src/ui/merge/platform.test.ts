@@ -63,7 +63,7 @@ describe('Android back (4.5)', () => {
     const clock = g0.stats.playSeconds;
     const g = { ...g0, merge: { ...g0.merge, basketUndo: { cell: 20, good: { c: 0, k: 1 }, refund: 1, until: clock + 3 } } } as R.MergeGame;
     const { useMergeUi, back, useGame } = await storeWith(g);
-    useMergeUi.setState({ armed: 17, chip: 18, sheet: { type: 'shop' }, spoke: 'book' });
+    useMergeUi.setState({ armed: 17, chip: 18, sheet: { type: 'settings' }, spoke: 'book' });
     const order: (string | null)[] = [];
     for (let i = 0; i < 6; i++) {
       order.push(useMergeUi.getState().topLayer(back.undoShowing(useGame.getState().game as R.MergeGame)));

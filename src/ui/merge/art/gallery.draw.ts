@@ -4,26 +4,48 @@
  * labels in the kit's own letters; the goods as each chain's eight tiers in a row on the real board
  * colour at 47 and 51 pt cells; every section can be drawn in greyscale.
  */
-import type { SkCanvas, SkPicture } from '@shopify/react-native-skia';
-import { FIREFLY_WINGS, MINDERS, drawCustomer, drawDragon, drawFirefly, drawMinder, drawMinderHead, drawTrailPiece } from './animals.draw';
+import { BlendMode, ClipOp, Skia, type SkCanvas, type SkPicture } from '@shopify/react-native-skia';
+import { BEAST_BOX, FIREFLY_WINGS, MINDERS, drawCustomer, drawDragon, drawFirefly, drawMinder, drawMinderHead, drawTrailPiece } from './animals.draw';
 import { drawGear, drawGearRail, drawShelfBadge, drawTill, drawWaitingPip } from './gear.draw';
 import { GOOD_BOX, drawGood, drawTierPip } from './goods.draw';
 import { drawLantern } from './lantern.draw';
 import { drawLetters } from './letters';
 import { LOADING_LANTERNS, drawLoadingScreen } from './loading.draw';
-import { CHAIN_IDS, COATS, CUSTOMER_SPECIES, NIGHT, alpha } from './palette';
+import { CHAIN, CHAIN_IDS, COATS, CUSTOMER_SPECIES, NIGHT, alpha, type Species } from './palette';
 import { at, fill, grey, picture, rrect, stroke } from './pen';
+import {
+  drawBundle,
+  drawCog,
+  drawDailyGift,
+  drawMoonstone,
+  drawPouchFull,
+  drawPouchHeap,
+  drawPouchSmall,
+  drawSeal,
+  drawStonesBowl,
+  drawStonesCart,
+  drawStonesHandful,
+  drawStonesJar,
+  drawStonesLantern,
+  drawVideoMark,
+  drawWelcomePack,
+} from './shop.draw';
 import { PARTICLES, archHooks, drawGateLantern, drawLadder, drawLanternArch, drawParticle, drawRung, drawScroll, drawSeasonBoard, drawSeasonPiece } from './spokes.draw';
-import { STALL_H, STALL_MINDER, STALL_W, drawStallFront } from './stalls.draw';
+import { STALL_H, STALL_KITS, STALL_MINDER, STALL_TALL_H, STALL_W, drawStallCounter, drawStallFront, type StallOptions } from './stalls.draw';
 import {
   FOLD_FRAMES,
   drawArmedRing,
+  drawBadgeDot,
+  drawBadgeUp,
   drawBasket,
+  drawBit,
   drawBoardBase,
   drawBrazier,
   drawCellTile,
   drawCoin,
+  drawCoinBig,
   drawCounter,
+  drawDot,
   drawEffect,
   drawNewTag,
   EFFECTS,
@@ -31,16 +53,22 @@ import {
   drawFilledStamp,
   drawFlyingLantern,
   drawGiftBag,
+  drawGlint,
+  drawHeart,
   drawLuckySpark,
   drawMatchGlow,
   drawPurse,
+  drawRing,
   drawShutter,
   drawMoonGate,
+  drawStar,
   drawStreet,
   drawTargetOutline,
+  drawTick,
   drawTicket,
   drawTicketFold,
   drawUndoChip,
+  ticketLayout,
 } from './street.draw';
 
 export interface Cell {
@@ -139,7 +167,7 @@ export function drawGoodsBoard(c: SkCanvas, cell: number, o: SheetOptions & { pi
 
 /** Every section of the kit, in order. */
 export function gallerySections(): Section[] {
-  return [goods(), gear(), stalls(), animals(), street(), board(), spokes(), loading()];
+  return [goods(), gear(), stalls(), tallStalls(), animals(), street(), board(), moments(), shop(), spokes(), loading()];
 }
 
 function goods(): Section {
@@ -185,11 +213,78 @@ function stalls(): Section {
   return { title: 'Stall fronts: 3 awnings, silk, closed', cells };
 }
 
+/**
+ * A TALL front with everything the play canvas lays on it, in the canvas's own order: the front,
+ * the minder's bust (cut flat along its box), the counter strip over the bust, the till, then the
+ * badges (`STALL_KITS.tall`). For the sheets and the previews; the app draws these from the atlases.
+ */
+export function drawTallStallDressed(c: SkCanvas, chain: number, o: StallOptions & { till?: number; shelf?: number; waiting?: boolean; up?: boolean; minder?: boolean } = {}): void {
+  const K = STALL_KITS.tall;
+  drawStallFront(c, chain, { awning: o.awning, silk: o.silk, closed: o.closed, tall: true });
+  if (o.closed) return;
+  if (o.minder !== false) {
+    at(c, K.minder.x, K.minder.y, K.minder.size / (BEAST_BOX * 2), 0, (q) => {
+      q.save();
+      q.clipRect({ x: -BEAST_BOX, y: -BEAST_BOX, width: BEAST_BOX * 2, height: BEAST_BOX * 2 }, ClipOp.Intersect, true);
+      drawMinder(q, chain);
+      q.restore();
+    });
+    drawStallCounter(c, chain);
+    at(c, K.till.x, K.till.y, K.till.scale, 0, (q) => drawTill(q, o.till ?? 2));
+  }
+  if (o.shelf) at(c, K.badge.x, K.badge.y, 1, 0, (q) => drawShelfBadge(q, o.shelf ?? 0));
+  if (o.waiting) at(c, K.pip.x, K.pip.y, 1, 0, (q) => drawWaitingPip(q));
+  if (o.up) at(c, K.up.x, K.up.y, 1, 0, (q) => drawBadgeUp(q));
+}
+
+function tallStalls(): Section {
+  const cells: Cell[] = [];
+  const W = STALL_W;
+  const H = STALL_TALL_H;
+  for (let ch = 0; ch < 6; ch++)
+    for (const a of [0, 1, 2] as const) cells.push({ label: `${CHAIN_IDS[ch]} ${a}`, w: W, h: H, zoom: ch === 0 ? 2 : 0, draw: (c) => drawStallFront(c, ch, { awning: a, tall: true }) });
+  for (let ch = 0; ch < 6; ch++) cells.push({ label: `${CHAIN_IDS[ch]} SILK ${ch % 3}`, w: W, h: H, zoom: ch === 0 ? 2 : 0, draw: (c) => drawStallFront(c, ch, { awning: (ch % 3) as 0 | 1 | 2, silk: true, tall: true }) });
+  for (let ch = 0; ch < 6; ch++) cells.push({ label: `${CHAIN_IDS[ch]} CLOSED`, w: W, h: H, zoom: ch === 0 ? 2 : 0, draw: (c) => drawStallFront(c, ch, { closed: true, tall: true }) });
+  cells.push({ label: 'DRESSED: MINDER, COUNTER, TILL, BADGES', w: W + 4, h: H + 4, zoom: 3, draw: (c) => drawTallStallDressed(c, 1, { awning: 1, till: 3, shelf: 6, waiting: true, up: true }) });
+  for (let ch = 0; ch < 6; ch++) cells.push({ label: `COUNTER ${CHAIN_IDS[ch]}`, w: W, h: 20, zoom: 0, draw: (c) => at(c, 0, -(STALL_KITS.tall.counter?.y ?? 0), 1, 0, (q) => drawStallCounter(q, ch)) });
+  for (const [w, silk] of [[60, false], [66, false], [60, true]] as const)
+    cells.push({
+      label: `TALL STREET AT ${w} PT${silk ? ', SILK' : ''}`,
+      w: 6 * (w + 4),
+      h: (H * w) / 60 + 4,
+      zoom: 0,
+      draw: (c) =>
+        CHAIN_IDS.forEach((_, ch) =>
+          at(c, -3 * (w + 4) + (w + 4) / 2 + ch * (w + 4), 0, w / 60, 0, (q) =>
+            drawTallStallDressed(q, ch, { awning: (ch % 3) as 0 | 1 | 2, silk, closed: ch >= 5, till: ch + 1, shelf: ch === 1 ? 6 : 0, waiting: ch === 0, up: ch === 2 || ch === 3, minder: ch !== 4 }),
+          ),
+        ),
+    });
+  return { title: 'Tall stall fronts: 60 x 66, three awnings, silk, closed, dressed', cells };
+}
+
 function animals(): Section {
   const cells: Cell[] = [];
   for (const sp of CUSTOMER_SPECIES) for (let k = 0; k < COATS; k++) cells.push({ label: `${sp} ${k}`, w: 54, h: 54, zoom: k === 0 ? 1.5 : 0, draw: (c) => drawCustomer(c, sp, k) });
+  for (const sp of CUSTOMER_SPECIES) for (let k = 0; k < COATS; k++) cells.push({ label: `${sp} ${k} HAPPY`, w: 54, h: 54, zoom: k === 0 ? 1.5 : 0, draw: (c) => drawCustomer(c, sp, k, 'happy') });
   for (const m of MINDERS) cells.push({ label: m.name, w: 54, h: 54, zoom: 1.5, draw: (c) => drawMinder(c, m.chain) });
   cells.push({ label: 'PAPER DRAGON', w: 54, h: 54, zoom: 2, draw: (c) => drawDragon(c) });
+  cells.push({ label: 'DRAGON HAPPY', w: 54, h: 54, zoom: 2, draw: (c) => drawDragon(c, 'happy') });
+  const bust = STALL_KITS.tall.minder.size;
+  for (const m of MINDERS)
+    cells.push({
+      label: `BUST ${m.name.split(' ').pop()}`,
+      w: bust,
+      h: bust,
+      zoom: 2,
+      draw: (c) => {
+        c.save();
+        c.clipRect({ x: -bust / 2, y: -bust / 2, width: bust, height: bust }, ClipOp.Intersect, true);
+        c.scale(bust / (BEAST_BOX * 2), bust / (BEAST_BOX * 2));
+        drawMinder(c, m.chain);
+        c.restore();
+      },
+    });
   for (const m of MINDERS) cells.push({ label: `HEAD ${m.name.split(' ').pop()}`, w: 22, h: 22, zoom: 2, draw: (c) => drawMinderHead(c, m.chain, 20) });
   for (let wg = 0; wg < FIREFLY_WINGS; wg++) cells.push({ label: `FIREFLY ${wg}`, w: 38, h: 38, zoom: wg === 1 ? 2 : 0, draw: (c) => drawFirefly(c, 1, wg / (FIREFLY_WINGS - 1)) });
   cells.push({ label: 'TRAIL', w: 12, h: 12, zoom: 3, draw: (c) => drawTrailPiece(c) });
@@ -202,8 +297,23 @@ function street(): Section {
   cells.push({ label: 'COUNTER', w: 68, h: 12, zoom: 2, draw: (c) => at(c, -34, -5, 1, 0, (q) => drawCounter(q, 68)) });
   cells.push({ label: 'TICKET', w: 66, h: 100, zoom: 2, draw: (c) => at(c, -32, -48, 1, 0, (q) => drawTicket(q, 64, 96)) });
   cells.push({ label: 'PARADE TICKET', w: 66, h: 100, zoom: 0, draw: (c) => at(c, -32, -48, 1, 0, (q) => drawTicket(q, 64, 96, { gold: true })) });
+  for (const [n, tight] of [[1, false], [2, false], [3, false], [1, true], [2, true], [3, true]] as const) {
+    const h = tight ? 30 + 21 * n : 33 + 24 * n;
+    cells.push({ label: `${n} ROW${n > 1 ? 'S' : ''} ${h}`, w: 68, h: h + 8, zoom: n === 2 && !tight ? 2 : 0, draw: (c) => at(c, -32, -h / 2 + 1, 1, 0, (q) => drawFilledTicket(q, 64, h, n, n === 3)) });
+  }
   cells.push({ label: 'STAMP', w: 44, h: 44, zoom: 2, draw: (c) => drawFilledStamp(c, 18, 'FILLED') });
   cells.push({ label: 'STAMP PLAIN', w: 44, h: 44, zoom: 0, draw: (c) => drawFilledStamp(c, 18) });
+  cells.push({
+    label: 'STAMP GOLD',
+    w: 66,
+    h: 60,
+    zoom: 2,
+    draw: (c) => {
+      at(c, -32, -28, 1, 0, (q) => drawTicket(q, 64, 57, { rows: 1 }));
+      drawFilledStamp(c, 18, 'FILLED', 1, true);
+    },
+  });
+  cells.push({ label: 'STAMP GOLD PLAIN', w: 44, h: 44, zoom: 0, draw: (c) => drawFilledStamp(c, 18, '', 1, true) });
   for (let f = 0; f < FOLD_FRAMES; f++) cells.push({ label: `FOLD ${f}`, w: 70, h: 100, zoom: 0, draw: (c) => drawTicketFold(c, f) });
   cells.push({ label: 'FLYING LANTERN', w: 30, h: 36, zoom: 2, draw: (c) => drawFlyingLantern(c) });
   cells.push({ label: 'BANNER', w: 52, h: 116, zoom: 1.5, draw: (c) => at(c, -26, -58, 1, 0, (q) => drawFestivalBanner(q, 52, 116)) });
@@ -214,9 +324,72 @@ function street(): Section {
   return { title: 'Street: backdrop and wire, counter, ticket, stamp, fold, banner', cells };
 }
 
+/** A ticket of `n` rows with goods, pips' room, a tick and a price, as the play canvas fills it (for the sheets). */
+function drawFilledTicket(c: SkCanvas, w: number, h: number, n: number, gold = false): void {
+  drawTicket(c, w, h, { rows: n, gold });
+  const L = ticketLayout(w, h, n);
+  const lines: [number, number][] = [[0, 3], [1, 4], [2, 2]];
+  for (let i = 0; i < n; i++) {
+    const row = L.rows[i];
+    const s = Math.min(24, row.h + 3) / (GOOD_BOX * 2);
+    at(c, row.x + 13, row.y + row.h / 2, s, 0, (q) => drawGood(q, lines[i][0], lines[i][1], { pip: false }));
+    drawTierPip(c, Math.min(4, lines[i][1]), row.x + 40, row.y + row.h / 2, 0.9);
+    if (i === 0 && n > 1) at(c, row.x + 20, row.y + row.h / 2 + 4, 1, 0, (q) => drawTick(q, 10));
+  }
+  const p = L.price;
+  drawLetters(c, ['12', '316', '4.67K'][n - 1], p.x + p.w / 2, p.y + (p.h - 8) / 2, { size: 8, color: NIGHT.ink, align: 'center', weight: 0.22 });
+}
+
+/**
+ * The tall street as a 390 pt phone shows it, from the kit alone (no layout): the street with a
+ * 66 pt band, six tall fronts at 60 pt, and four customers at 1.35 times their box holding tickets
+ * of one to three rows on their counters, the third just paid. A preview for the sheets.
+ */
+export function drawTallStreetPreview(c: SkCanvas, w = 390, h = 236): void {
+  const band = STALL_TALL_H;
+  drawStreet(c, w, h, { band, lanterns: Math.round(w / 48), lit: 5 });
+  const fw = 60;
+  const gap = (w - 6 * fw) / 7;
+  CHAIN_IDS.forEach((_, ch) =>
+    at(c, gap + fw / 2 + ch * (fw + gap), band / 2 + 1, 1, 0, (q) =>
+      drawTallStallDressed(q, ch, { awning: ([0, 1, 2, 1, 0, 0] as const)[ch], closed: ch >= 4, till: ch + 1, shelf: ch === 1 ? 4 : 0, waiting: ch === 0, up: ch === 2 }),
+    ),
+  );
+  const cw = 72;
+  const x0 = 70;
+  const who: [Species, number, number, boolean][] = [['fox', 0, 1, false], ['hedgehog', 1, 2, false], ['otter', 0, 1, true], ['owl', 2, 3, false]];
+  who.forEach(([sp, coat, n, paid], j) => {
+    const x = x0 + j * (cw + 4);
+    const th = 33 + 24 * n;
+    const ty = h - th - 2;
+    at(c, x + cw / 2, ty - 16, 1.35, 0, (q) => drawCustomer(q, sp, coat, paid ? 'happy' : 'calm'));
+    at(c, x, h - 10, 1, 0, (q) => drawCounter(q, cw));
+    at(c, x + 4, ty, 1, 0, (q) => drawFilledTicket(q, cw - 8, th, n));
+    if (paid) at(c, x + cw / 2, ty + th / 2 - 4, 1, 0, (q) => drawFilledStamp(q, 18, 'FILLED', 1, true));
+  });
+  at(c, 10, h - 122, 1, 0, (q) => drawFestivalBanner(q, 52, 116));
+}
+
 function board(): Section {
   const cells: Cell[] = [];
   cells.push({ label: 'CELL', w: 48, h: 48, zoom: 2, draw: (c) => drawCellTile(c, 48) });
+  cells.push({ label: 'CELL ALT', w: 48, h: 48, zoom: 2, draw: (c) => drawCellTile(c, 48, true) });
+  cells.push({
+    label: 'BOARD: CHECKER ON THE TRAY, 51 PT',
+    w: 5 * 51 + 10,
+    h: 3 * 51 + 10,
+    zoom: 0,
+    draw: (c) =>
+      at(c, -2.5 * 51, -1.5 * 51, 1, 0, (q) => {
+        drawBoardBase(q, 5, 3, 51);
+        for (let r = 0; r < 3; r++)
+          for (let col = 0; col < 5; col++)
+            at(q, col * 51 + 25.5, r * 51 + 25.5, 1, 0, (z) => {
+              drawCellTile(z, 51, (r + col) % 2 === 1);
+              if ((r * 5 + col) % 4 !== 3) at(z, 0, 0, 51 / 48, 0, (g) => drawGood(g, (r * 5 + col) % 6, 1 + ((r * 2 + col) % 8)));
+            });
+      }),
+  });
   cells.push({ label: 'SHUTTER', w: 48, h: 48, zoom: 2, draw: (c) => drawShutter(c, 48) });
   cells.push({ label: 'NEXT SHUTTER', w: 48, h: 48, zoom: 2, draw: (c) => drawShutter(c, 48, { next: true }) });
   cells.push({ label: 'MOON GATE (2 CELLS)', w: 48, h: 96, zoom: 1, draw: (c) => drawMoonGate(c, 48) });
@@ -232,6 +405,67 @@ function board(): Section {
   cells.push({ label: 'TARGET', w: 48, h: 48, zoom: 0, draw: (c) => { drawCellTile(c, 47); drawTargetOutline(c, 47); } });
   cells.push({ label: 'ARMED', w: 48, h: 48, zoom: 0, draw: (c) => { drawCellTile(c, 47); drawGood(c, 1, 3); drawArmedRing(c, 47); } });
   return { title: 'Board: tiles, shutters, blocks, basket, undo, gift bag, spark, coin, purse, marks', cells };
+}
+
+function moments(): Section {
+  const cells: Cell[] = [];
+  cells.push({ label: 'RING', w: 52, h: 52, zoom: 0, draw: (c) => drawRing(c) });
+  cells.push({ label: 'STAR', w: 16, h: 16, zoom: 3, draw: (c) => drawStar(c) });
+  cells.push({ label: 'DOT', w: 8, h: 8, zoom: 3, draw: (c) => drawDot(c) });
+  cells.push({ label: 'BIT', w: 10, h: 10, zoom: 3, draw: (c) => drawBit(c) });
+  cells.push({ label: 'GLINT', w: 12, h: 12, zoom: 3, draw: (c) => drawGlint(c) });
+  cells.push({ label: 'HEART', w: 14, h: 14, zoom: 3, draw: (c) => drawHeart(c, 5.6) });
+  cells.push({ label: 'COIN', w: 15, h: 15, zoom: 3, draw: (c) => drawCoin(c) });
+  cells.push({ label: 'COIN BIG', w: 20, h: 20, zoom: 3, draw: (c) => drawCoinBig(c) });
+  cells.push({ label: 'MOONSTONE', w: 18, h: 18, zoom: 3, draw: (c) => drawMoonstone(c, 6.4) });
+  cells.push({ label: 'BADGE UP', w: 18, h: 18, zoom: 3, draw: (c) => drawBadgeUp(c) });
+  cells.push({ label: 'BADGE DOT', w: 10, h: 10, zoom: 3, draw: (c) => drawBadgeDot(c) });
+  // The white pieces as the play canvas tints them: a burst in three chains' colours.
+  cells.push({
+    label: 'TINTED AS IN PLAY (THE CANVAS MODULATES)',
+    w: 150,
+    h: 56,
+    zoom: 0,
+    draw: (c) => {
+      const tints = [CHAIN.grill.main, CHAIN.tea.main, CHAIN.sweets.main];
+      tints.forEach((t, i) => {
+        const x = -50 + i * 50;
+        const paint = stroke(t, 1);
+        paint.setColorFilter(Skia.ColorFilter.MakeBlend(Skia.Color(t), BlendMode.Modulate));
+        c.saveLayer(paint);
+        at(c, x, 0, 0.9, 0, (q) => drawRing(q));
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2 + i;
+          at(c, x + Math.cos(a) * 15, Math.sin(a) * 15, 0.9, k * 30, (q) => (k % 3 === 0 ? drawStar(q) : k % 3 === 1 ? drawBit(q) : drawDot(q)));
+        }
+        c.restore();
+      });
+    },
+  });
+  return { title: 'Moments and badges: ring, star, dot, bit, glint, heart, coins, moonstone, badges', cells };
+}
+
+function shop(): Section {
+  const cells: Cell[] = [];
+  cells.push({ label: 'MOONSTONE', w: 24, h: 24, zoom: 3, draw: (c) => drawMoonstone(c, 9) });
+  const packs: [string, (c: SkCanvas) => void][] = [
+    ['STONES 1', drawStonesHandful],
+    ['STONES 2', drawStonesBowl],
+    ['STONES 3', drawStonesJar],
+    ['STONES 4', drawStonesLantern],
+    ['STONES 5', drawStonesCart],
+    ['POUCH 1', drawPouchSmall],
+    ['POUCH 2', drawPouchFull],
+    ['POUCH 3', drawPouchHeap],
+    ['WELCOME', drawWelcomePack],
+    ['SEAL', drawSeal],
+    ['BUNDLE', drawBundle],
+    ['DAILY', drawDailyGift],
+    ['VIDEO', drawVideoMark],
+    ['COG', drawCog],
+  ];
+  for (const [label, draw] of packs) cells.push({ label, w: 48, h: 48, zoom: 2, draw });
+  return { title: 'Shop: the Moonstone and its packs, coin pouches, the pack, the seal, the bundle, daily, video, cog', cells };
 }
 
 function spokes(): Section {

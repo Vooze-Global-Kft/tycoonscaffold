@@ -17,7 +17,7 @@
  * Who calls what (docs/design/market-build-plan.md):
  * - the play canvas: `arm`, `disarm`, `showChip`, `hideChip`, `setFingerDown` (true when a pan or
  *   a press begins, false when it ends or is cancelled); `touched()` on every tap;
- * - the bars, sheets and spokes: `openSheet`, `closeSheet`, `openSpoke`, `closeSpoke`, `hideUndo`;
+ * - the bars, sheets and spokes: `openSheet`, `closeSheet`, `openSpoke`, `openShop`, `setShopTab`, `closeSpoke`, `hideUndo`;
  *   `touched()` on every press (a Pressable's onPressIn);
  * - the platform package (./platform.tsx): Android back over `closeTop`; the away report.
  * Owned by the hints and platform package. Written first by the skeleton (spec 9.2 hour 0).
@@ -32,10 +32,13 @@ export type MergeSheet =
   | { type: 'gift' }
   | { type: 'away' }
   | { type: 'seasonClose' }
-  | { type: 'shop' }
+  /** The Opening Night Pack, shown once by itself at a calm moment (market-monetization.md) and from the shop. */
+  | { type: 'welcome' }
   | { type: 'settings' };
-/** The spokes of 4.4 (full screen, opened only by a tap). */
-export type MergeSpoke = 'book' | 'lanterns' | 'season';
+/** The spokes of 4.4 (full screen, opened only by a tap), and the Shop (M57: a full screen of its own, with tabs). */
+export type MergeSpoke = 'book' | 'lanterns' | 'season' | 'shop';
+/** The Shop's tabs: offers and the daily gift; Moonstones and what they buy; rewarded ads; what is bought for good. */
+export type ShopTab = 'offers' | 'stones' | 'boosts' | 'forGood';
 
 /** What Android back closed (closeTop), or null when the board was bare. */
 export type ClosedLayer = 'armed' | 'chip' | 'undo' | 'sheet' | 'spoke';
@@ -46,6 +49,8 @@ interface MergeUi {
   undoHidden: number | null;
   sheet: MergeSheet | null;
   spoke: MergeSpoke | null;
+  /** The Shop's open tab (kept while it is closed, so it reopens where it was unless a caller names a tab). */
+  shopTab: ShopTab;
   fingerDown: boolean;
   touchedAt: number;
   arm(cell: number): void;
@@ -56,6 +61,9 @@ interface MergeUi {
   openSheet(sheet: MergeSheet): void;
   closeSheet(): void;
   openSpoke(spoke: MergeSpoke): void;
+  /** Opens the Shop, at `tab` when given (a plus on the purse opens Moonstones' coin pouches, say). */
+  openShop(tab?: ShopTab): void;
+  setShopTab(tab: ShopTab): void;
   closeSpoke(): void;
   setFingerDown(down: boolean): void;
   touched(): void;
@@ -84,6 +92,7 @@ export const useMergeUi = create<MergeUi>((set, get) => ({
   undoHidden: null,
   sheet: null,
   spoke: null,
+  shopTab: 'offers',
   fingerDown: false,
   touchedAt: 0,
   arm: (cell) => set({ armed: cell, chip: null, touchedAt: wall() }),
@@ -101,6 +110,10 @@ export const useMergeUi = create<MergeUi>((set, get) => ({
     if (get().sheet !== null) set({ sheet: null, touchedAt: wall() });
   },
   openSpoke: (spoke) => set({ spoke, sheet: null, armed: null, chip: null, touchedAt: wall() }),
+  openShop: (tab) => set({ spoke: 'shop', shopTab: tab ?? get().shopTab, sheet: null, armed: null, chip: null, touchedAt: wall() }),
+  setShopTab: (tab) => {
+    if (get().shopTab !== tab) set({ shopTab: tab, touchedAt: wall() });
+  },
   closeSpoke: () => {
     if (get().spoke !== null) set({ spoke: null, touchedAt: wall() });
   },

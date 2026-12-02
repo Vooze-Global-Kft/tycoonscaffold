@@ -122,7 +122,13 @@ const GEAR: Record<ChainId, (c: SkCanvas) => void> = {
 };
 
 /** The gear drawings are made about 50 pt across; this fits them inside the 48 pt square with a margin. */
-const GEAR_FIT = 0.88;
+export const GEAR_FIT = 0.88;
+/**
+ * Where each gear's drawing ends at the bottom, in its own points below the centre (before
+ * `GEAR_FIT` and the scale): a front that stands the gear on its counter puts this line on the
+ * counter top (stalls.draw.ts, the tall front).
+ */
+export const GEAR_FOOT: Record<ChainId, number> = { grill: 17.6, tea: 17.5, steamer: 13.6, sweets: 10.6, noodles: 17.5, puffs: 12.6 };
 
 /** A chain's gear, centred in the 48 pt square (about 40 pt across at s = 1, steam and handles inside the square). */
 export function drawGear(c: SkCanvas, chain: ChainId | number, s = 1): void {
@@ -190,7 +196,9 @@ export function drawTill(c: SkCanvas, level: number): void {
   const count = [0, 2, 3, 5, 6][k];
   for (let i = 0; i < count; i++) {
     const [x, y] = heaps[i];
-    shape(c, oval(x, y, 2.1, 1.3), NIGHT.brass, 0.7);
+    // The coins are the coin's gold (palette `gold`), with a lit top: the till is read at a glance on the tall front.
+    shape(c, oval(x, y, 2.1, 1.3), NIGHT.gold, 0.7);
+    c.drawPath(oval(x - 0.3, y - 0.35, 1.1, 0.5), fill(alpha(NIGHT.goldLight, 0.9)));
   }
 }
 

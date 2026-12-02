@@ -1,25 +1,32 @@
 /**
- * The bottom row (spec 4.1, 4.2), 48 pt: the Basket at the rectangle mergeLayout gives it (the play
- * canvas's hit test drops onto that rectangle; a tap here with a good armed sells it, tap-tap 2.5),
- * the 4 s undo chip floating above it, and the Book, Lanterns, Season and Shop buttons (the spokes
- * are the spokes package's: they open through uiState; the Shop is a sheet of this package). Icon
- * over label, sized by hand (barMetrics.ts `buttonMetrics`); every button registers its hint key.
- * Owned by the bars package (BARS, 7a).
+ * The bottom row (spec 4.1, 4.2, M56), 48 pt on a compact phone and 58 on a roomy one: five tiles of
+ * the tactile kit (a face with a lip that goes down under the finger): the Basket at the rectangle
+ * mergeLayout gives it (the play canvas's hit test drops onto that rectangle; a tap here with a good
+ * armed sells it, tap-tap 2.5; it turns gold while a good is armed, so "this sells" is seen), the
+ * 4 s undo chip floating above it, and the Book, Lanterns, Season and Shop tiles (the three spokes
+ * and the Shop open through uiState). The Shop's tile is gold and wears a badge while something free
+ * waits there (the daily gift). An icon over its label, sized by hand (barMetrics.ts
+ * `buttonMetrics`); every tile registers its hint key. Owned by the bars package (BARS, 7a).
  */
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import * as R from '../../../engine/merge';
-import { fx } from '../../../services/fx';
 import { useTarget } from '../../hints/targets';
 import { MergeIcon } from '../art/MergeIcon';
-import { NIGHT, alpha } from '../art/palette';
+import { NIGHT } from '../art/palette';
 import type { MergeLayout, Rect } from '../layout';
+import { pressIn, usePulse, type PulseKey } from '../pop/feel';
+import { Badge } from '../pop/PopPanel';
+import { PopText, displayWidth } from '../pop/PopText';
+import { EDGE, POP, TONES, fade, type Tone } from '../pop/tokens';
+import { NO_SELECT } from '../sheets/parts';
+import { dropArmedOn } from '../play/input';
 import { S } from '../strings';
 import { useMergeUi, type MergeSpoke } from '../uiState';
+import { useShopBadge } from '../useMerge';
 import { buttonMetrics } from './barMetrics';
 import { useFontScale } from './fontScale';
-import { NO_SELECT } from '../sheets/parts';
 import { UndoChip } from './UndoChip';
-import { dropArmedOn } from '../play/input';
 
 type Slot = { key: 'book' | 'lanterns' | 'season' | 'shop'; icon: string; label: string };
 
@@ -30,41 +37,62 @@ const SLOTS: readonly Slot[] = [
   { key: 'shop', icon: 'art:shop', label: S.hud.shop },
 ];
 
-/** Every label of the row, measured at the narrowest button: one font and one baseline for all five. */
-/** The narrower button width of the row (4.2: the Basket 68, the others 64). */
-const ROW_W = 64;
+/** Every label of the row, measured at the narrowest tile: one font and one baseline for all five. */
 const ROW_LABELS: readonly string[] = [S.hud.basket, ...SLOTS.map((s) => s.label)];
 
-function RowButton({ rect, icon, label, target, onPress, armed }: { rect: Rect; icon: string; label: string; target: string; onPress: () => void; armed?: boolean }) {
+function Tile({ rect, narrow, icon, label, target, onPress, tone = 'night', badge, pulseKey = 'none' }: { rect: Rect; narrow: number; icon: string; label: string; target: string; onPress: () => void; tone?: Tone; badge?: number; pulseKey?: PulseKey }) {
   const fontScale = useFontScale();
-  const m = buttonMetrics(Math.min(rect.w, ROW_W), fontScale, ROW_LABELS);
+  // A tile bumps when something lands on it (the Shop's: a purchase's thanks, the daily gift coming due).
+  const bump = usePulse(pulseKey);
+  const m = buttonMetrics(narrow, rect.h, fontScale, ROW_LABELS, displayWidth);
   const ref = useTarget(target);
+  const t = TONES[tone];
+  const p = useSharedValue(0);
+  const faceStyle = useAnimatedStyle(() => ({ transform: [{ translateY: p.value * m.lip }] }));
+  const iconStyle = useAnimatedStyle(() => ({ transform: [{ scale: 1 - 0.08 * p.value }] }));
+  const w = rect.w - 2;
   return (
     <Pressable
       {...ref}
-      onPressIn={() => useMergeUi.getState().touched()}
+      onPressIn={() => {
+        pressIn();
+        p.value = withTiming(1, { duration: 55 });
+      }}
+      onPressOut={() => {
+        p.value = withSpring(0, { damping: 8, stiffness: 520, mass: 0.5 });
+      }}
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={label}
-      style={({ pressed }) => [styles.button, { left: rect.x, top: rect.y, width: rect.w, height: rect.h }, armed ? styles.armed : null, pressed ? styles.pressed : null]}
+      style={[styles.button, { left: rect.x, top: rect.y, width: rect.w, height: rect.h }]}
     >
-      <View style={{ position: 'absolute', top: m.iconTop, left: (rect.w - m.iconSize) / 2 }}>
-        <MergeIcon icon={icon} size={m.iconSize} />
-      </View>
-      <Text allowFontScaling={false} numberOfLines={1} style={[styles.label, { top: m.labelTop, height: m.labelH, lineHeight: m.labelH, fontSize: m.labelFont }]}>
-        {label}
-      </Text>
+      <Animated.View pointerEvents="none" style={[styles.fill, bump]}>
+      <View pointerEvents="none" style={[styles.lip, { left: 1, width: w, top: m.tileTop + m.lip, height: m.tileH, backgroundColor: t.lip }]} />
+      <Animated.View style={[styles.face, { left: 1, width: w, top: m.tileTop, height: m.tileH, backgroundColor: t.face }, faceStyle]}>
+        <View pointerEvents="none" style={[styles.gloss, { backgroundColor: fade(t.lift, 0.55) }]} />
+        <Animated.View style={[styles.abs, { top: m.iconTop, left: (w - 2 * EDGE - m.iconSize) / 2 }, iconStyle]}>
+          <MergeIcon icon={icon} size={m.iconSize} />
+        </Animated.View>
+        <View style={[styles.abs, styles.labelBox, { top: m.labelTop, height: m.labelH }]}>
+          <PopText size={m.labelFont} color={t.text} edge={t.textEdge} stroke={1} drop={1}>
+            {label}
+          </PopText>
+        </View>
+      </Animated.View>
+      {badge ? <Badge count={badge > 9 ? '9+' : badge} style={styles.badge} /> : null}
+      </Animated.View>
     </Pressable>
   );
 }
 
 export function BottomRow({ layout }: { layout: MergeLayout }) {
   const armed = useMergeUi((s) => s.armed);
+  const shopBadge = useShopBadge();
   const row = layout.bottomRow;
+  const narrow = Math.min(layout.basket.w, ...layout.buttons.map((b) => b.w));
   const open = (key: Slot['key']) => () => {
-    fx.play('ui_tap');
     const ui = useMergeUi.getState();
-    if (key === 'shop') ui.openSheet({ type: 'shop' });
+    if (key === 'shop') ui.openShop();
     else ui.openSpoke(key as MergeSpoke);
   };
   const basket = () => {
@@ -74,10 +102,12 @@ export function BottomRow({ layout }: { layout: MergeLayout }) {
   return (
     <>
       <View style={[styles.ground, { top: row.y, height: layout.height - row.y }]} pointerEvents="none" />
-      <RowButton rect={layout.basket} icon="art:basket" label={S.hud.basket} target="basket" onPress={basket} armed={armed !== null} />
+      <Tile rect={layout.basket} narrow={narrow} icon="art:basket" label={S.hud.basket} target="basket" onPress={basket} tone={armed !== null ? 'gold' : 'night'} />
       {layout.buttons.map((r, i) => {
         const s = SLOTS[i];
-        return s ? <RowButton key={s.key} rect={r} icon={s.icon} label={s.label} target={`button:${s.key}`} onPress={open(s.key)} /> : null;
+        if (!s) return null;
+        const shop = s.key === 'shop';
+        return <Tile key={s.key} rect={r} narrow={narrow} icon={s.icon} label={s.label} target={`button:${s.key}`} onPress={open(s.key)} tone={shop ? 'gold' : 'night'} badge={shop ? shopBadge : 0} pulseKey={shop ? 'shop' : 'none'} />;
       })}
       <UndoChip basket={layout.basket} />
     </>
@@ -85,9 +115,13 @@ export function BottomRow({ layout }: { layout: MergeLayout }) {
 }
 
 const styles = StyleSheet.create({
-  ground: { position: 'absolute', left: 0, right: 0, backgroundColor: NIGHT.indigoDeep, borderTopWidth: StyleSheet.hairlineWidth, borderColor: alpha(NIGHT.brass, 0.45) },
-  button: { position: 'absolute', borderRadius: 10, ...NO_SELECT },
-  armed: { backgroundColor: alpha(NIGHT.amber, 0.18), borderWidth: 1, borderColor: alpha(NIGHT.amber, 0.7) },
-  pressed: { backgroundColor: alpha(NIGHT.paper, 0.08) },
-  label: { position: 'absolute', left: 0, right: 0, textAlign: 'center', color: NIGHT.paper, fontWeight: '600' },
+  ground: { position: 'absolute', left: 0, right: 0, backgroundColor: NIGHT.indigoDeep, borderTopWidth: EDGE, borderColor: POP.ink },
+  button: { position: 'absolute', ...NO_SELECT },
+  abs: { position: 'absolute' },
+  fill: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 },
+  lip: { position: 'absolute', borderRadius: 12, borderWidth: EDGE, borderColor: POP.ink },
+  face: { position: 'absolute', borderRadius: 12, borderWidth: EDGE, borderColor: POP.ink, overflow: 'hidden' },
+  gloss: { position: 'absolute', left: 0, right: 0, top: 0, height: '42%' },
+  labelBox: { left: 0, right: 0, alignItems: 'center', justifyContent: 'center' },
+  badge: { position: 'absolute', right: 0, top: 0 },
 });

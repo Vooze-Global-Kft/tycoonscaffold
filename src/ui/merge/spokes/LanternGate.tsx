@@ -11,9 +11,12 @@ import { Canvas, Picture, Skia, type SkPicture } from '@shopify/react-native-ski
 import { useMemo } from 'react';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { MergeIcon } from '../art/MergeIcon';
-import { NIGHT, alpha } from '../art/palette';
+import { NIGHT } from '../art/palette';
 import { at, glow } from '../art/pen';
 import { archHooks, drawGateLantern, drawLanternArch } from '../art/spokes.draw';
+import { Badge } from '../pop/PopPanel';
+import { PopText } from '../pop/PopText';
+import { POP } from '../pop/tokens';
 import { S } from '../strings';
 import { C, Card, Cord, GUTTER, Head, T, useSpokeView } from './kit';
 import { SpokeFrame, Subtitle } from './SpokeFrame';
@@ -96,37 +99,39 @@ function Row({ r }: { r: LanternRow }) {
   const dark = !r.lit && !r.bar;
   return (
     <Card style={styles.row} glow={r.lit}>
-      <View style={styles.icon}>
-        <MergeIcon icon={r.lit ? 'art:lantern-lit' : 'art:lantern-unlit'} size={30} />
-        <T size={11} weight="700" color={r.lit ? C.amber : C.faint} lines={1}>
-          {W.lanternNo(r.n)}
-        </T>
-      </View>
-      <View style={styles.text}>
-        <T size={15} weight="700" color={dark ? C.dim : C.text}>
-          {r.feat}
-        </T>
-        <T size={13} color={r.lit ? C.amberSoft : C.faint} style={{ marginTop: 1 }}>
-          {r.lit ? r.effect : W.gives(r.effect)}
-        </T>
-        {r.bar ? (
-          <View style={styles.bar}>
-            <View style={{ flex: 1 }}>
-              <Cord have={r.bar.have} need={r.bar.need} />
+      <View style={styles.rowIn}>
+        <View style={styles.icon}>
+          <MergeIcon icon={r.lit ? 'art:lantern-lit' : 'art:lantern-unlit'} size={34} />
+          <Badge count={r.n} tone={r.lit ? 'gold' : 'slate'} size={18} style={styles.no} />
+        </View>
+        <View style={styles.text}>
+          <T size={15} weight="700" color={dark ? C.dim : C.text}>
+            {r.feat}
+          </T>
+          <T size={13} color={r.lit ? C.amberSoft : C.dim} style={{ marginTop: 1 }}>
+            {r.lit ? r.effect : W.gives(r.effect)}
+          </T>
+          {r.bar ? (
+            <View style={styles.bar}>
+              <View style={{ flex: 1 }}>
+                <Cord have={r.bar.have} need={r.bar.need} />
+              </View>
+              <PopText size={12.5} color={POP.paper} stroke={1} drop={1}>
+                {r.bar.text}
+              </PopText>
             </View>
-            <T size={12} weight="700" color={C.dim} lines={1}>
-              {r.bar.text}
-            </T>
-          </View>
-        ) : null}
+          ) : null}
+        </View>
       </View>
     </Card>
   );
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', gap: 10, marginBottom: 8, paddingVertical: 10, backgroundColor: alpha(NIGHT.indigoLift, 0.9) },
-  icon: { width: 34, alignItems: 'center' },
+  row: { marginBottom: 8 },
+  rowIn: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  icon: { width: 40, alignItems: 'center' },
+  no: { marginTop: -6 },
   text: { flex: 1 },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 7 },
 });

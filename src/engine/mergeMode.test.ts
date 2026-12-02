@@ -436,9 +436,11 @@ describe('the merge schema (src/config/schema.merge.ts)', () => {
   it('follows Decisions M13 to M15: three products, a third rewarded ad, Family Bowl', () => {
     expect(parsed.chains[4].tiers[5]).toBe('Family Bowl');
     expect(JSON.stringify(parsed)).not.toMatch(/Feast|Lamplighter/i);
-    expect(parsed.products).toEqual({ awnings: 'night_awnings', lateHours: 'night_late_hours', quietEvening: 'night_quiet_evening' });
+    // The three products of M13, and the three of docs/design/market-monetization.md (the starter pack, the Seal, the bundle).
+    expect(parsed.products).toEqual({ awnings: 'night_awnings', lateHours: 'night_late_hours', quietEvening: 'night_quiet_evening', welcome: 'night_welcome', seal: 'night_masters_seal', bundle: 'night_owl_bundle' });
     expect(parsed.ads.callDragonCooldown).toBe(1200);
-    expect(freshState(cfg).merge.ads).toEqual({ fillLine: 0, gearRush: 0, callDragon: 0 });
+    expect(parsed.ads.stonesCooldown).toBe(600);
+    expect(freshState(cfg).merge.ads).toEqual({ fillLine: 0, gearRush: 0, callDragon: 0, stones: 0, giftDouble: 0 });
   });
 
   it('a range breach is a lint problem, never silently accepted', () => {

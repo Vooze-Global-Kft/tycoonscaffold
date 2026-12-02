@@ -18,6 +18,7 @@ import { mergeLayout } from './layout';
 import { Overlays } from './overlays/Overlays';
 import { PH } from './Placeholder';
 import { PlayCanvas } from './play/PlayCanvas';
+import { PopFlyLayer } from './pop/FlyLayer';
 
 export function MergeShell() {
   const { width, height, fontScale } = useWindowDimensions();
@@ -33,6 +34,8 @@ export function MergeShell() {
       <GoalLine layout={layout} />
       <BottomRow layout={layout} />
       <Overlays layout={layout} />
+      {/* Above every sheet and spoke: what flies to the purse and the Moonstones from outside the canvas. */}
+      <PopFlyLayer />
     </View>
   );
 }

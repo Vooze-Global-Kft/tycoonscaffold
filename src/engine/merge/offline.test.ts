@@ -160,7 +160,7 @@ describe('mergeOffline (2.9)', () => {
   });
 
   it('the board, refills, the Parade, ad cooldowns, the till, releaseAt and the undo chip keep their times', () => {
-    const chip = { ...g, merge: { ...g.merge, board: g.merge.board.map((x, i) => (i === 40 ? null : x)), basketUndo: { cell: 40, good: { c: 0, k: 1 }, refund: 2, until: 602 }, ads: { fillLine: 700, gearRush: 900, callDragon: 1500 } } };
+    const chip = { ...g, merge: { ...g.merge, board: g.merge.board.map((x, i) => (i === 40 ? null : x)), basketUndo: { cell: 40, good: { c: 0, k: 1 }, refund: 2, until: 602 }, ads: { ...g.merge.ads, fillLine: 700, gearRush: 900, callDragon: 1500, stones: 1100 } } };
     const r = R.mergeOffline(cfg, chip, FIXTURE_NOW + 3 * H * 1000);
     const m = r.game.merge;
     expect(m.board).toEqual(chip.merge.board);
@@ -254,9 +254,10 @@ describe('the device clock moved: forward 4 h, back, forward again pays once (th
 
   it('ad cooldowns are on the play clock: moving the device clock does not move them', () => {
     const g0 = { ...mergeFixtures(cfg).minute10, lastSavedAt: FIXTURE_NOW } as R.MergeGame;
-    const cooled = { ...g0, merge: { ...g0.merge, ads: { fillLine: 900, gearRush: 1500, callDragon: 1800 } } } as GameState;
+    const cooled = { ...g0, merge: { ...g0.merge, ads: { fillLine: 900, gearRush: 1500, callDragon: 1800, stones: 1200, giftDouble: 0 } } } as GameState;
     const fwd = resume(cooled, FIXTURE_NOW + 15 * 60 * 1000);
-    expect((fwd.game as R.MergeGame).merge.ads).toEqual({ fillLine: 900, gearRush: 1500, callDragon: 1800 });
+    expect((fwd.game as R.MergeGame).merge.ads).toEqual({ fillLine: 900, gearRush: 1500, callDragon: 1800, stones: 1200, giftDouble: 0 });
+    expect(R.canWatchAd(cfg, fwd.game as R.MergeGame, 'stones')).toBe(false);
     expect(fwd.game.stats.playSeconds).toBe(g0.stats.playSeconds);
     expect(R.canWatchAd(cfg, fwd.game as R.MergeGame, 'gearRush')).toBe(false);
   });
