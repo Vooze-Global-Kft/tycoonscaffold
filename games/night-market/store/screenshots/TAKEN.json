@@ -1,0 +1,30 @@
+{
+  "game": "night-market",
+  "takenAt": "2026-12-02T12:25:24.825Z",
+  "by": "npx tsx scripts/store/shots.ts --game night-market --write",
+  "sources": {
+    "games/night-market/game.json": "a78e49603d38bd67a94d6d2d8373da0ac0b85c0de1c241deb2950e95a001706a",
+    "src/ui/merge/strings.ts": "04bc55dec552344288ac5c2f23636c126c9eb0f0febf47b39b5f985370efdc7d"
+  },
+  "images": [
+    "ios-6.5/01-two-of-a-kind.png",
+    "ios-6.5/02-ticket-folds.png",
+    "ios-6.5/03-paper-dragon.png",
+    "ios-6.5/04-ladder-book.png",
+    "ios-6.5/05-lantern-gate.png",
+    "ios-6.5/06-autumn-moon.png",
+    "ios-6.9/01-two-of-a-kind.png",
+    "ios-6.9/02-ticket-folds.png",
+    "ios-6.9/03-paper-dragon.png",
+    "ios-6.9/04-ladder-book.png",
+    "ios-6.9/05-lantern-gate.png",
+    "ios-6.9/06-autumn-moon.png",
+    "play-feature-graphic.png",
+    "play-phone/01-two-of-a-kind.png",
+    "play-phone/02-ticket-folds.png",
+    "play-phone/03-paper-dragon.png",
+    "play-phone/04-ladder-book.png",
+    "play-phone/05-lantern-gate.png",
+    "play-phone/06-autumn-moon.png"
+  ]
+}

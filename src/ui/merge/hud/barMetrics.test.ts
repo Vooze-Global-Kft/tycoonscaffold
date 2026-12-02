@@ -78,6 +78,43 @@ describe('top bar', () => {
     expect(tight.purse.textW).toBeGreaterThanOrEqual(guessDisplay('000.00M', tight.purse.font));
   });
 
+  it('where the bar has room the chip names the season over the count, in two rows that add up inside the well; else it falls back', () => {
+    const full = S.hud.festivalCount(0, 5);
+    const count = S.hud.festivalShort(0, 5);
+    for (const h of TOPS)
+      for (const w of [...WIDTHS, 412, 440, 600])
+        for (const fs of SCALES)
+          for (const bag of [false, true])
+            for (const name of ['Autumn Moon', 'Summer Fireflies']) {
+              const m = topBarMetrics(w, h, fs, '00.00K', '00', full, count, bag, undefined, name);
+              const plain = topBarMetrics(w, h, fs, '00.00K', '00', full, count, bag);
+              const right = (m.bagX ?? m.menuX) - TOP_GAP;
+              if (m.chip.form === 'named') {
+                expect(m.chip.name).toBe(name);
+                expect(m.chip.text).toBe(count);
+                // Rows: the name's line and the count's box, inside the well.
+                expect(m.chip.nameH).toBeGreaterThanOrEqual(Math.ceil(m.chip.nameFont * 1.15));
+                expect(m.chip.nameH + Math.ceil(m.chip.font * DISPLAY_BOX)).toBeLessThanOrEqual(m.pillH);
+                expect(m.chip.font).toBeGreaterThanOrEqual(9);
+                // Width: the icon and the wider of the two rows; it never reaches the pills or the buttons.
+                expect(m.chip.icon + Math.max(textWidth(name, m.chip.nameFont, true), guessDisplay(count, m.chip.font))).toBeLessThanOrEqual(m.chip.w);
+                expect(m.stones.x + m.stones.w + TOP_GAP).toBeLessThanOrEqual(m.chip.x);
+                expect(m.chip.x + m.chip.w).toBeLessThanOrEqual(right);
+              } else {
+                // No room for the name: exactly what a bar without a name shows.
+                expect(m.chip.name).toBe('');
+                expect({ form: m.chip.form, x: m.chip.x, w: m.chip.w, text: m.chip.text }).toEqual({ form: plain.chip.form, x: plain.chip.x, w: plain.chip.w, text: plain.chip.text });
+              }
+              // The pills and the buttons never move for the chip.
+              expect(m.purse).toEqual(plain.purse);
+              expect(m.stones).toEqual(plain.stones);
+              expect(m.menuX).toBe(plain.menuX);
+            }
+    // A large phone without the gift bag names the season; the same phone at 320 pt never does.
+    expect(topBarMetrics(430, TOP_BAR_ROOMY, 1, '00.00K', '00', full, count, false, undefined, 'Summer Fireflies').chip.form).toBe('named');
+    expect(topBarMetrics(320, TOP_BAR, 1, '00.00K', '00', full, count, false, undefined, 'Autumn Moon').chip.form).not.toBe('named');
+  });
+
   it('the figures keep one size from 375 pt up at font scale 1 without the gift bag (a longer purse does not shrink them)', () => {
     for (const w of [375, 390, 430]) {
       const a = topBarMetrics(w, TOP_BAR_ROOMY, 1, '0', '10', 'Festival 0/5', '0/5', false);

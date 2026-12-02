@@ -180,7 +180,7 @@ function DailyCard() {
             <PopButton tone="jade" label={S.shop.dailyClaim} price={{ icon: 'art:moonstone', text: String(d.stones) }} onPress={claim(false)} enabled={!busy} pulse />
           </View>
           <View style={styles.flex}>
-            <PopButton tone="sky" icon={free ? undefined : 'art:video'} label={S.shop.times(2)} price={{ icon: 'art:moonstone', text: String(d.stones * 2) }} onPress={claim(true)} enabled={!busy && adReady} sub={!adReady ? S.sheets.adNotLoaded : undefined} accessibilityLabel={free ? S.shop.dailyDoubleFree : S.shop.dailyDouble} />
+            <PopButton tone="sky" icon={free ? undefined : 'art:video'} label={free ? S.shop.times(2) : S.shop.watch} price={{ icon: 'art:moonstone', text: String(d.stones * 2) }} onPress={claim(true)} enabled={!busy && adReady} sub={!adReady ? S.sheets.adNotLoaded : undefined} accessibilityLabel={free ? S.shop.dailyDoubleFree : S.shop.dailyDouble} />
           </View>
         </View>
       ) : (

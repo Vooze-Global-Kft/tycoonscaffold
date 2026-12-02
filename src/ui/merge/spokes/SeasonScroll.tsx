@@ -13,7 +13,6 @@
 import { Canvas, Picture, Skia, type SkCanvas, type SkPicture } from '@shopify/react-native-skia';
 import { useMemo, useState } from 'react';
 import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
-import { fx } from '../../../services/fx';
 import { MergeIcon } from '../art/MergeIcon';
 import { NIGHT, alpha } from '../art/palette';
 import { at } from '../art/pen';
@@ -80,10 +79,7 @@ export function SeasonScroll() {
       <PaperButton
         label={W.close}
         disabled={!view.canClose}
-        onPress={() => {
-          fx.play('ui_open');
-          useMergeUi.getState().openSheet({ type: 'seasonClose' });
-        }}
+        onPress={() => useMergeUi.getState().openSheet({ type: 'seasonClose' })}
       />
     </View>
   );

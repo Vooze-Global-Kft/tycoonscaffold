@@ -193,18 +193,26 @@ Unchanged: the three older ads, their waits, and the away report's +50 %.
 ### 2.4 Where each thing is offered (the screens)
 
 - A plus on the purse opens the coin pouches; a plus on the Moonstone pill opens the packs.
-- A "Level up" button that costs more than the purse holds shows a "get coins" path to the pouches.
-- Beside every ad button, a second button: "or N Moonstones" (`adStonesCost`, enabled by
-  `canTakeAd`).
+- A "Level up" button that costs more than the purse holds says how much is missing ("4.65K to
+  go"); a press on it opens the coin pouches.
+- Beside every ad button with a wait (the ticket's "Fill one line", the stall's "Gear rush", and the
+  three rows of the Shop's Boosts), a second button with the same reward's price in Moonstones
+  (`adStonesCost`, enabled by `canTakeAd`). Every spend of Moonstones takes two presses: the first
+  arms the button ("Tap again"), the second spends.
 - The starter offer shows once by itself after ticket 12 (`welcomeOffer` is `due`; the screens call
   `markWelcomeShown`), at a calm moment, never over a drag; from then on it is the shop's featured
   card until bought. It is never `due` in a game that does not sell the pack.
-- After three videos (`adSkipHint`), ad buttons carry a line that names the ad skip (only while an
-  ad skip is on sale and not owned).
+- After three videos (`adSkipHint`), the Shop's Boosts carry a line that names the ad skip, with a
+  button to it (only while an ad skip is on sale and not owned).
 - The daily gift lives in the shop, with a badge on the Shop button while a row is ready
-  (`dailyGift(…).ready`).
-- The Night Owl Bundle is worth showing while none or one of its four parts is owned; a player who
-  already owns two or more is better served by the parts (the rules sell it either way).
+  (`dailyGift(…).ready`); the badge waits until the scripted opening is over, so a new player's
+  first minute belongs to the fox's ticket.
+- The Night Owl Bundle is shown while it costs less than the parts the player still lacks, bought
+  apart at the listed prices (`bundleOffered`, `src/ui/merge/shop/views.ts`), and its "Save N %"
+  counts only those parts, rounded down. A player who already owns the dear parts is shown the rest
+  instead (the rules sell the bundle either way).
+- What a purchase gave, or why it did not go through, is said in a notice at the top of the screen
+  (`src/ui/merge/overlays/Notices.tsx`, the shared store's own messages).
 - The gold FILLED stamp (the Master's Seal) is the screens': `owns(cfg, g, 'seal')`.
 
 ## 3. What was deliberately not done
@@ -243,8 +251,9 @@ Named as the owner's next decisions, not built:
   pouch is 720 coins before the first stall opens, millions late in a season). The card always shows
   the exact coins, and the amount grows as stalls open and level up; the screens should let that
   figure be seen before the tap, and may say that coins start again with the season.
-- **Buying the bundle after some of its parts** pays for those parts twice. The shop should not lead
-  with the bundle once two or more parts are owned (2.4).
+- **Buying the bundle after some of its parts** pays for those parts twice. The Shop stops showing
+  the bundle once the missing parts are cheaper bought apart (2.4), and until then its saving is
+  counted against the missing parts only.
 - **Store prices are the stores' tiers.** The "Moonstones a dollar" column is in US prices; other
   currencies round each tier their own way.
 

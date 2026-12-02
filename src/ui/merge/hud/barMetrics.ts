@@ -86,8 +86,12 @@ export interface TopBarMetrics {
   pillTop: number;
   purse: PillMetrics;
   stones: PillMetrics;
-  /** The season chip: a small lantern and the Festival's count; `form` says what fits ('none': hidden). */
-  chip: { x: number; w: number; form: 'full' | 'count' | 'none'; text: string; font: number; icon: number };
+  /**
+   * The season chip: a small lantern and the Festival's count; `form` says what fits. 'named': the
+   * season's name in a small row (`name`, `nameFont`, `nameH`) over the count; 'full' and 'count':
+   * one row; 'none': hidden.
+   */
+  chip: { x: number; w: number; form: 'named' | 'full' | 'count' | 'none'; text: string; font: number; icon: number; name: string; nameFont: number; nameH: number };
   /** Square buttons from the right: the menu, then the gift bag (only while boxes wait, M35). */
   button: number;
   menuX: number;
@@ -110,9 +114,12 @@ function pill(x: number, h: number, pillH: number, text: string, minGlyphs: numb
 /**
  * The top bar at width `w` and height `h`: the purse, the Moonstones, the season chip, then (only
  * while boxes wait) the gift bag, then the menu. `purseText` and `stonesText` are what the two
- * figures show now; `chipFull` ("Festival 2/5") and `chipCount` ("2/5") the chip's two forms.
+ * figures show now; `chipFull` ("Festival 2/5") and `chipCount` ("2/5") the chip's one-row forms,
+ * `chipName` ("Autumn Moon") the season's name for its two-row form. The chip takes the richest
+ * form that fits beside the pills: the name over the count, else one row, else the count alone,
+ * else nothing (M35: it gives way before anything else does).
  */
-export function topBarMetrics(w: number, h: number, fontScale: number, purseText: string, stonesText: string, chipFull: string, chipCount: string, bag: boolean, measure: Measure = guessDisplay): TopBarMetrics {
+export function topBarMetrics(w: number, h: number, fontScale: number, purseText: string, stonesText: string, chipFull: string, chipCount: string, bag: boolean, measure: Measure = guessDisplay, chipName = ''): TopBarMetrics {
   const scale = barScale(fontScale);
   const pillH = h >= 44 ? h - 14 : h - 12;
   const pillTop = Math.floor((h - pillH) / 2);
@@ -133,11 +140,17 @@ export function topBarMetrics(w: number, h: number, fontScale: number, purseText
   const chipFont = Math.min(Math.round(12.5 * scale * 2) / 2, Math.floor(((pillH - 6) / DISPLAY_BOX) * 2) / 2);
   const room = right - (stones.x + stones.w + TOP_GAP);
   const need = (text: string) => chipIcon + 2 + measure(text, chipFont) + 10;
-  const form: 'full' | 'count' | 'none' = need(chipFull) <= room ? 'full' : need(chipCount) <= room ? 'count' : 'none';
-  const text = form === 'full' ? chipFull : form === 'count' ? chipCount : '';
-  const chipW = form === 'none' ? 0 : need(text);
+  // Two rows: the name (plain bold text, one line) over the count, their heights adding up inside the well.
+  const nameFont = Math.min(11, Math.round(9.5 * scale * 2) / 2);
+  const nameH = Math.ceil(nameFont * 1.2);
+  const countFont = Math.min(chipFont, Math.floor(((pillH - nameH - 3) / DISPLAY_BOX) * 2) / 2);
+  const needNamed = chipIcon + 2 + Math.max(textWidth(chipName, nameFont, true), measure(chipCount, countFont)) + 12;
+  const named = chipName !== '' && countFont >= 9 && needNamed <= room;
+  const form: 'named' | 'full' | 'count' | 'none' = named ? 'named' : need(chipFull) <= room ? 'full' : need(chipCount) <= room ? 'count' : 'none';
+  const text = form === 'full' ? chipFull : form === 'none' ? '' : chipCount;
+  const chipW = form === 'none' ? 0 : form === 'named' ? needNamed : need(text);
   // The chip sits against the buttons on the right, the room between it and the pills left empty.
-  const chip = { x: right - chipW, w: chipW, form, text, font: chipFont, icon: chipIcon };
+  const chip = { x: right - chipW, w: chipW, form, text, font: form === 'named' ? countFont : chipFont, icon: chipIcon, name: form === 'named' ? chipName : '', nameFont, nameH };
   const badgeFont = Math.min(12, Math.round(10 * scale));
   return { scale, h, pillH, pillTop, purse, stones, chip, button, menuX, bagX, badgeFont };
 }

@@ -45,10 +45,9 @@ const wholeScreen = (v: View): BandSpec => ({ y0: -20, y1: v.h + 20, anchor: 'ce
  */
 const closeBand = (v: View, zoom: number, cx?: number): BandSpec => {
   const L = layout(v);
-  const counterFoot = L.counters[2][0].y + L.counters[2][0].h;
   return {
-    // The customers' heads stand about 140 pt above the counter's foot whatever the cell size.
-    y0: Math.max(L.street.y + 10, counterFoot - Math.max(145, Math.round(L.board.cell * 2.5))),
+    // The lane is where the customers stand (Decision M56: its height is the tallest customer's), so its top is just above their heads.
+    y0: Math.max(L.street.y + 10, L.lane.y - 6),
     y1: L.board.y + 4 * L.board.cell,
     anchor: 'top',
     maxZoom: zoom,
@@ -73,11 +72,14 @@ const streetBand = (v: View): BandSpec => {
 
 /**
  * Milliseconds from dropping the Twin Skewer on the fox's ticket to the picture, with the beats twenty
- * times slower (fxSlow=20): measured on the 6.9" capture, 12 s shows the FILLED stamp, 18 s the paper
- * folding, 24 s the lit lantern just risen above the counter (it then flies to the purse for 14 s).
- * The slow beat makes the window wide enough that the machine's load does not move the picture out of it.
+ * times slower (fxSlow=20). The paid beat of Decision M58 (src/ui/merge/play/beats.ts `ticketPaid`), in
+ * slowed seconds: the FILLED stamp has landed by 5, what it paid rises from 5 to 19, the ticket draws
+ * itself in from 13 and is a folded paper lantern from 15 to 21, the coins leap out from 17, the lantern
+ * flies to the purse from 21, and the fox, glad, steps away from 17 to 26. At 19 s the picture holds
+ * the folded lantern, the first coins in the air, the figure and the fox still at its counter; a
+ * second either way (the machine's load) shows the same things.
  */
-const FOLD_WAIT = Number(process.env.NIGHT_FOLD_WAIT ?? 25000);
+const FOLD_WAIT = Number(process.env.NIGHT_FOLD_WAIT ?? 19000);
 
 // The opening board (src/engine/merge/create.ts): six Pepper Skewers in the third row, cells 14 to 19.
 const SKEWERS = [14, 15, 16, 17, 18, 19];
@@ -110,13 +112,13 @@ const scenes: GameScenes = {
       // Close on the fox's ticket and the skewers (store review: the drag and the ticket must read at thumbnail size).
       frame: (v) => closeBand(v, 1.6),
       caption: 'Two of a kind make one finer snack',
-      shows: 'The first seconds of a new game: the fox at its counter holding a paper ticket for a Twin Skewer with the printed price 12, the Grill stall front above, the gear rail along the board, the six opening Pepper Skewers, one held mid-drag over its twin.',
+      shows: 'The first seconds of a new game: the fox at its counter holding a paper ticket for a Twin Skewer with the printed price 12, the gear rail along the board, the six opening Pepper Skewers, one held mid-drag over its twin.',
     },
     {
       slug: 'ticket-folds',
       // Two skewers merged into a Twin Skewer, dragged onto the fox's ticket: the FILLED stamp
-      // falls and the ticket folds into a paper lantern that floats to the purse (play/beats.ts,
-      // played twenty times slower so the picture can catch the lantern).
+      // falls, the ticket folds into a paper lantern and its coins leap to the purse (play/beats.ts,
+      // played twenty times slower so the picture can catch the fold).
       query: 'preset=fresh&fxSlow=20',
       settle: 9000,
       steps: (v) => [
@@ -126,7 +128,8 @@ const scenes: GameScenes = {
         { move: cell(v, SKEWERS[1]), steps: 12 },
         { wait: 400 },
         { up: true },
-        { wait: 2000 },
+        // The merge's own beat and the new good's name over the board (twenty times slower too) are gone before the ticket is paid.
+        { wait: 30000 },
         { down: cell(v, SKEWERS[1]) },
         { move: ticket(v, 0), steps: 14 },
         { wait: 400 },
@@ -136,13 +139,13 @@ const scenes: GameScenes = {
       shotFrames: 1,
       frame: (v) => closeBand(v, 1.6),
       caption: 'A full ticket folds into a paper lantern',
-      shows: "The fox's ticket paid: the lit paper lantern it folded into rising from its counter towards the purse, the hedgehog's ticket beside it, the board's top rows with the remaining skewers.",
+      shows: "The fox's ticket paid: the paper lantern it folded into at its counter, the first coins leaping from it, what it paid rising above, the glad fox, the hedgehog's ticket beside it, the board's top rows with the remaining skewers.",
     },
     {
       slug: 'paper-dragon',
       // The late preset (the bot's first season, one Festival line left) has a Parade out: the
       // paper dragon at a counter with its gold ticket of lines from several stalls.
-      query: 'preset=late',
+      query: 'preset=late&offer=0',
       settle: 12000,
       // The preset's Parade is not always still out when the picture is taken: the gold ticket is
       // looked for in the game's state (the preview's test hook, src/ui/merge/play/devSlow.web.ts).
@@ -155,7 +158,7 @@ const scenes: GameScenes = {
     },
     {
       slug: 'ladder-book',
-      query: 'preset=mid&spoke=book',
+      query: 'preset=mid&spoke=book&offer=0',
       settle: 12000,
       frame: () => ({ y0: 0, y1: { text: /^A good made for the first time/, edge: 'bottom', pad: 24 }, anchor: 'top' }),
       // The preset varies a little by run: retake when the open ladder shows more than one unknown
@@ -167,7 +170,7 @@ const scenes: GameScenes = {
     },
     {
       slug: 'lantern-gate',
-      query: 'preset=mid&spoke=lanterns',
+      query: 'preset=mid&spoke=lanterns&offer=0',
       settle: 12000,
       // Down to just above the LIT list (store review: one lit card under a count of four misleads): the
       // arch, its count and the next feats.
@@ -181,16 +184,18 @@ const scenes: GameScenes = {
       // filled by the preview's switch, the close itself the game's own), saved; on the next load the
       // second season's Festival filled and closed the same way; then the saved game opened as a
       // returning player would. Autumn Moon's shape sets a stone moon gate in the board.
-      query: 'preset=late&festival=filled&ceremony=1',
+      // `offer=0` on every load: the starter offer (market-monetization.md) would otherwise come up by itself over the board.
+      query: 'preset=late&festival=filled&ceremony=1&offer=0',
       settle: 15000,
-      steps: () => [{ goto: 'festival=filled&ceremony=1', settle: 15000 }, { goto: '', settle: 12000 }],
-      check: (t) => (/Autumn Moon/.test(t) ? null : 'not the Autumn Moon season'),
+      steps: () => [{ goto: 'festival=filled&ceremony=1&offer=0', settle: 15000 }, { goto: 'offer=0', settle: 12000 }],
+      // The third season (0-based 2), asked of the game itself: a narrow phone's top bar shows the Festival's count without the season's name.
+      pageCheck: "const g = globalThis.__lanternPlay?.game(); return g && g.merge.season === 2 ? null : 'not the third season';",
       tries: 2,
       // The whole screen with its bottom row (Book, Lanterns, Season, Shop): the one board shot that
       // shows how the other screens are reached (REVIEW-NOTES' tap path).
       frame: wholeScreen,
       caption: 'Autumn sets a moon gate in the board',
-      shows: 'The first seconds of Autumn Moon, the third season, the whole screen: the season chip "Autumn Moon", the moon gate standing in the board, the opening goods, four counters with new tickets, the bottom row (Basket, Book, Lanterns, Season, Shop).',
+      shows: 'The first seconds of Autumn Moon, the third season, the whole screen: the purse and the Moonstones, the season chip (with the name "Autumn Moon" on the larger phones), the moon gate standing in the board, the opening goods, four counters with new tickets, the bottom row (Basket, Book, Lanterns, Season, Shop).',
     },
   ],
 };

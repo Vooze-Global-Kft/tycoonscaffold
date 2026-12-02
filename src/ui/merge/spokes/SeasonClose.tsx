@@ -19,11 +19,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as R from '../../../engine/merge';
 import { mergeActions, mergeNow } from '../../../modes/merge/actions';
 import { fx } from '../../../services/fx';
-import { Sheet, useOverlay } from '../../kit';
+import { useOverlay } from '../../kit';
 import { MergeIcon } from '../art/MergeIcon';
 import { drawLantern } from '../art/lantern.draw';
 import { NIGHT, alpha } from '../art/palette';
 import { at, builder, stroke, INK } from '../art/pen';
+import { flyTo } from '../pop/FlyLayer';
+import { PopText } from '../pop/PopText';
+import { POP } from '../pop/tokens';
+import { MergeSheet } from '../sheets/parts';
 import { S } from '../strings';
 import { useMergeUi } from '../uiState';
 import { ceremonyMs } from './dev';
@@ -73,15 +77,14 @@ export function SeasonCloseConfirm() {
   useEffect(() => {
     if (!open) useSpokeLocal.getState().setRefusal(null);
   }, [open]);
-  const close = () => {
-    fx.play('ui_close');
-    useMergeUi.getState().closeSheet();
-  };
+  // The kit's sheet plays its own paper slide on the way out.
+  const close = () => useMergeUi.getState().closeSheet();
   return (
-    <Sheet
+    <MergeSheet
       visible={open && !!view}
       onClose={close}
       title={view ? W.confirmTitle(view.season) : ''}
+      icon="art:scroll"
       footer={
         <View style={styles.buttons}>
           <PaperButton label={W.confirmGo} onPress={() => void closeSeasonNow()} disabled={!view?.canClose} />
@@ -121,7 +124,7 @@ export function SeasonCloseConfirm() {
           ) : null}
         </>
       ) : null}
-    </Sheet>
+    </MergeSheet>
   );
 }
 
@@ -217,6 +220,11 @@ function finish(): void {
   useMergeUi.getState().closeSpoke();
 }
 
+/** The Moonstones a closed season gives (the rules' `shop.seasonStones`; the close has paid them already), or 0. */
+function seasonStones(): number {
+  return Math.max(0, mergeNow()?.cfg.merge.shop.seasonStones ?? 0);
+}
+
 function CeremonyView({ c }: { c: CeremonyState }) {
   useOverlay(true);
   const { width: w, height: h } = useWindowDimensions();
@@ -237,6 +245,7 @@ function CeremonyView({ c }: { c: CeremonyState }) {
       decoration: decorationOf(c.to),
       opening: opening >= 0 ? opening : null,
       newStall: opening >= 0 ? W.newStall(now.cfg.merge.chains[opening].gear) : null,
+      stones: seasonStones(),
     };
   }, [c]);
   const sky = useMemo(() => skyPicture(w, h, wireY), [w, h, wireY]);
@@ -268,6 +277,16 @@ function CeremonyView({ c }: { c: CeremonyState }) {
     cancelAnimation(p);
     finish();
   };
+  // As the street comes back, the season's Moonstones fly to their pill (they are in the purse of Moonstones already).
+  useEffect(
+    () => () => {
+      const n = seasonStones();
+      if (n > 0) flyTo({ icon: 'art:moonstone', from: { x: w / 2, y: h * 0.5 }, to: ['stones'], count: Math.min(8, n), pulse: 'stones' });
+    },
+    // once, when the ceremony leaves
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
   if (!info || !board || !oldBoard) return null;
   return (
     <Pressable style={StyleSheet.absoluteFill} onPress={skip} accessibilityRole="button" accessibilityLabel={W.ceremonyTap}>
@@ -288,14 +307,14 @@ function CeremonyView({ c }: { c: CeremonyState }) {
         </Group>
       </Canvas>
       <Fade p={p} a={0.3} b={0.42} out style={[styles.title, { top: boardY - 70 }]}>
-        <T size={22} weight="700" color={C.text} align="center" lines={1}>
+        <PopText size={22} color={POP.paper} fit={w - 40}>
           {W.ceremonyOut(info.from)}
-        </T>
+        </PopText>
       </Fade>
       <Fade p={p} a={0.5} b={0.64} style={[styles.title, { top: boardY - 70 }]}>
-        <T size={24} weight="700" color={C.amberSoft} align="center" lines={1}>
+        <PopText size={28} color={POP.gold} fit={w - 40}>
           {W.ceremonyIn(info.to)}
-        </T>
+        </PopText>
       </Fade>
       <Fade p={p} a={0.62} b={0.74} style={[styles.below, { top: boardY + bh + 16 }]}>
         <T size={15} color={C.text} align="center">
@@ -306,6 +325,14 @@ function CeremonyView({ c }: { c: CeremonyState }) {
         <View style={styles.piece}>
           <MergeIcon icon={`art:season-${c.from % 4}`} size={44} />
         </View>
+        {info.stones > 0 ? (
+          <View style={styles.stones}>
+            <MergeIcon icon="art:moonstone" size={32} />
+            <PopText size={20} color={POP.moon}>
+              {S.play.stonesGain(info.stones)}
+            </PopText>
+          </View>
+        ) : null}
         {info.opening !== null && info.newStall ? (
           <View style={styles.stall}>
             <MergeIcon icon={gearIcon(info.opening)} size={40} />
@@ -332,6 +359,7 @@ const styles = StyleSheet.create({
   below: { position: 'absolute', left: 32, right: 32 },
   pieces: { position: 'absolute', left: 24, right: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 18 },
   piece: { alignItems: 'center' },
+  stones: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   stall: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
   tap: { position: 'absolute', left: 16, right: 16 },
 });

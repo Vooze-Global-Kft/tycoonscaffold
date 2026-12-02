@@ -7,8 +7,9 @@
  *   they land (../pop/feel.ts `pulse`).
  * - The Moonstones: the same pill for the premium currency (the shared `gems`), its plus opening the
  *   Shop at the Moonstone packs (hint key `stones`).
- * - The season chip: a small lantern and "Festival 2/5" ("2/5" when the bar is narrow, hidden when
- *   there is no room: the banner on the street shows it too); a tap opens the Season scroll.
+ * - The season chip: a small lantern and, where the bar has room, the season's name over the
+ *   Festival's count ("Autumn Moon" over "2/5"); else "Festival 2/5", else "2/5", and hidden when
+ *   there is no room (the banner on the street shows the count too); a tap opens the Season scroll.
  * - The gift bag with its count (only while boxes wait, M35), swaying a little; a tap opens the box.
  * - The menu (Settings).
  * Every font and box comes from barMetrics.ts (sized by hand from the font scale,
@@ -16,7 +17,7 @@
  * Owned by the bars package (BARS, 7a).
  */
 import { useEffect, useMemo } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { RollingNumber } from '../../components/RollingNumber';
 import { rollNumber } from '../../components/rollFormat';
@@ -102,7 +103,7 @@ export function TopBar({ layout }: { layout: MergeLayout }) {
   const full = chip.done ? S.hud.festivalDone : S.hud.festivalCount(chip.filled, chip.lines);
   const count = S.hud.festivalShort(chip.filled, chip.lines);
   const r = layout.topBar;
-  const m = useMemo(() => topBarMetrics(r.w, r.h, fontScale, purseShape, stonesShape, full, count, gifts > 0, displayWidth), [r.w, r.h, fontScale, purseShape, stonesShape, full, count, gifts]);
+  const m = useMemo(() => topBarMetrics(r.w, r.h, fontScale, purseShape, stonesShape, full, count, gifts > 0, displayWidth, chip.season), [r.w, r.h, fontScale, purseShape, stonesShape, full, count, gifts, chip.season]);
   const ui = useMergeUi.getState;
   return (
     <View style={[styles.bar, { left: r.x, top: 0, width: r.w, height: r.y + r.h }]} pointerEvents="box-none">
@@ -119,9 +120,21 @@ export function TopBar({ layout }: { layout: MergeLayout }) {
             style={[styles.chip, { left: m.chip.x, top: m.pillTop, width: m.chip.w, height: m.pillH, borderRadius: m.pillH / 2 }]}
           >
             <MergeIcon icon={chip.done ? 'art:lantern-lit' : 'art:lantern-unlit'} size={m.chip.icon} />
-            <PopText size={m.chip.font} color={chip.done ? POP.gold : POP.paper} stroke={1} drop={1}>
-              {m.chip.text}
-            </PopText>
+            {m.chip.form === 'named' ? (
+              // The season's name over the Festival's count: two rows whose heights add up inside the well.
+              <View style={styles.chipRows}>
+                <Text allowFontScaling={false} numberOfLines={1} style={[styles.chipName, { fontSize: m.chip.nameFont, height: m.chip.nameH, lineHeight: m.chip.nameH }]}>
+                  {m.chip.name}
+                </Text>
+                <PopText size={m.chip.font} color={chip.done ? POP.gold : POP.paper} stroke={1} drop={1}>
+                  {m.chip.text}
+                </PopText>
+              </View>
+            ) : (
+              <PopText size={m.chip.font} color={chip.done ? POP.gold : POP.paper} stroke={1} drop={1}>
+                {m.chip.text}
+              </PopText>
+            )}
           </Pressable>
         ) : null}
         {m.bagX !== null ? <GiftBag x={m.bagX} size={m.button} barH={r.h} count={gifts} badgeFont={m.badgeFont} /> : null}
@@ -147,6 +160,8 @@ const styles = StyleSheet.create({
   plus: { position: 'absolute', alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: POP.ink, borderBottomWidth: 3 },
   plusBar: { position: 'absolute', borderRadius: 1.5, backgroundColor: POP.white },
   chip: { position: 'absolute', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2, backgroundColor: fade(POP.panel, 0.9), borderWidth: EDGE, borderColor: POP.ink },
+  chipRows: { alignItems: 'center' },
+  chipName: { color: POP.paperSoft, fontWeight: '700', textAlign: 'center' },
   badge: { position: 'absolute', right: -3, top: -3 },
   menuIcon: { width: 18, height: 14, justifyContent: 'space-between' },
   menuLine: { height: 3, borderRadius: 1.5, backgroundColor: POP.white, borderWidth: 0 },

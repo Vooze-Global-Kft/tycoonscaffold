@@ -200,7 +200,7 @@ export const S = {
     giftGoodWaits: 'to the board',
     giftNone: 'No gift box waits. One comes with filled tickets.',
     /** After a bag that held coins: a rewarded video pays those coins once more (the price beside it is that amount). */
-    giftDouble: 'Watch: once more',
+    giftDouble: 'Watch ad: once more',
     // --- the shop (4.4, 5.7) ---
     shopTitle: 'Shop',
     shopProducts: 'For good',
@@ -264,7 +264,7 @@ export const S = {
     dailyTitle: 'Daily gift',
     dailyDay: (n: number) => `Day ${n}`,
     dailyClaim: 'Claim',
-    dailyDouble: 'Watch: claim double',
+    dailyDouble: 'Watch ad: claim double',
     dailyDoubleFree: 'Claim double',
     dailyNext: (h: number, m: number) => (h > 0 ? `Next gift in ${h} h ${m} min` : `Next gift in ${m} min`),
     dailyNote: 'One gift a day. A missed day starts the row again.',
@@ -293,7 +293,8 @@ export const S = {
     confirm: 'Tap again',
     needStones: 'More Moonstones',
     videosTitle: 'Boosts',
-    watch: 'Watch',
+    /** Every button that plays a video says so in words, beside the film icon. */
+    watch: 'Watch ad',
     take: 'Take',
     freeStones: 'Free Moonstones',
     freeStonesWhat: (n: number) => (n === 1 ? 'A video gives 1 Moonstone.' : `A video gives ${n} Moonstones.`),

@@ -13,13 +13,15 @@
  * their own sounds). Owned by the bars package (BARS, 7a).
  */
 import { StyleSheet, View } from 'react-native';
+import * as R from '../../../engine/merge';
 import { mergeActions } from '../../../modes/merge/actions';
 import { useRewardedReady } from '../../kit';
 import { CHAIN_IDS } from '../art/palette';
 import { minderIcon } from '../art/icons';
 import { S } from '../strings';
 import { useMergeUi } from '../uiState';
-import { useAdFree, useMergeCfg, useStallView } from '../useMerge';
+import { StoneButton } from '../shop/parts';
+import { useAdFree, useMerge, useMergeCfg, useStallView, useStones } from '../useMerge';
 import { Btn, Card, INK, MergeSheet, Txt, useLastParam, useType } from './parts';
 import { coins, cooldownParts } from './views';
 
@@ -42,7 +44,10 @@ function StallBody({ c }: { c: number }) {
   const v = useStallView(c);
   const adReady = useRewardedReady();
   const free = useAdFree();
+  const stones = useStones();
+  const canTakeRush = useMerge((cf, g) => R.canTakeAd(cf, g, 'gearRush'), false);
   if (!cfg || !v.exists) return null;
+  const rushStones = R.adStonesCost(cfg, 'gearRush');
   const ch = cfg.merge.chains[c];
   const icon = `art:gear-${CHAIN_IDS[c]}`;
   const cost = (x: number) => coins(cfg, x);
@@ -104,14 +109,24 @@ function StallBody({ c }: { c: number }) {
           </Txt>
         ) : null}
         {!v.gearTop ? <Btn label={S.sheets.levelUp} price={cost(v.gearCost)} enabled={v.cash >= v.gearCost} short={v.cash < v.gearCost && cost(v.gearCost - v.cash)} target="sheet:gear" onPress={() => mergeActions.levelGear(c)} /> : null}
-        <Btn
-          kind="ad"
-          label={free ? S.sheets.adGearRush : S.sheets.gearRush}
-          sub={v.rushAfter > 0 ? S.sheets.adReadyAfter(rush.unit === 'min' ? S.sheets.minutes(rush.n) : S.sheets.seconds(rush.n)) : !adReady ? S.sheets.adNotLoaded : S.sheets.gearRushWhat(v.rushGoods)}
-          enabled={v.rushReady && adReady}
-          noVideo={free}
-          onPress={() => void mergeActions.watchAd('gearRush')}
-        />
+        <View style={styles.adRow}>
+          <View style={styles.adMain}>
+            <Btn
+              kind="ad"
+              label={free ? S.sheets.adGearRush : S.sheets.gearRush}
+              sub={v.rushAfter > 0 ? S.sheets.adReadyAfter(rush.unit === 'min' ? S.sheets.minutes(rush.n) : S.sheets.seconds(rush.n)) : !adReady ? S.sheets.adNotLoaded : S.sheets.gearRushWhat(v.rushGoods)}
+              enabled={v.rushReady && adReady}
+              noVideo={free}
+              onPress={() => void mergeActions.watchAd('gearRush')}
+            />
+          </View>
+          {/* The same reward at once for Moonstones, whatever the video's wait says (market-monetization.md 2.4): the rules say when it would do something. */}
+          {rushStones !== null ? (
+            <View style={styles.adStones}>
+              <StoneButton size="md" stones={rushStones} can={stones >= rushStones} enabled={canTakeRush} onSpend={() => void mergeActions.takeAdWithStones('gearRush')} onShort={() => useMergeUi.getState().openShop('stones')} />
+            </View>
+          ) : null}
+        </View>
       </Card>
       <Card icon={`art:stall-${CHAIN_IDS[c]}`} iconSize={52}>
         <Txt size={ty.body} bold>
@@ -161,4 +176,7 @@ function StallBody({ c }: { c: number }) {
 
 const styles = StyleSheet.create({
   pad: { height: 2 },
+  adRow: { flexDirection: 'row', gap: 8, alignItems: 'flex-start' },
+  adMain: { flex: 1 },
+  adStones: { width: 92 },
 });
