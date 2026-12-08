@@ -148,12 +148,11 @@ function LoyaltyChip({ m, top, h, badgeFont }: { m: TopBarMetrics['loyalty']; to
           </PopText>
         ) : null}
       </Pressable>
-      {c.badge ? (
-        <Badge count={c.badge} size={badge} style={styles.cardBadge} />
-      ) : c.arrow ? (
+      {c.badge || c.arrow ? (
+        // The badge takes no touch of its own: a press on it is the chip's.
         <View pointerEvents="none" style={[styles.cardBadge, styles.center]}>
-          <Badge count="" tone="night" size={badge} />
-          <View style={[styles.arrow, { width: badge * 0.34, height: badge * 0.34 }]} />
+          <Badge count={c.badge} tone={c.badge ? 'ember' : 'night'} size={badge} />
+          {c.badge ? null : <View style={[styles.arrow, { width: badge * 0.34, height: badge * 0.34 }]} />}
         </View>
       ) : null}
     </Animated.View>
