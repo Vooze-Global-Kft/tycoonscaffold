@@ -213,10 +213,13 @@ export type CoinSource = 'ticket' | 'gift' | 'till' | 'basket' | 'away' | 'pouch
 
 /**
  * Where the mode gives Moonstones (the shared `gems`, docs/design/market-monetization.md): a new
- * game's first few, the daily gift, a lantern lit, a season closed, the rewarded ad. Packs bought
- * with money arrive through the shared store (products of kind `gems`) and are not the mode's.
+ * game's first few, the daily gift, a lantern lit, a season closed, the rewarded ad; and, since
+ * docs/design/market-round2.md, what a purchase gives by its transaction id ('pack': a pack of
+ * Moonstones; 'moonPack': the Moon Pack's contents; Decision M59) and the two sides of the Loyalty
+ * Card ('card': the free side, 'moon': the Moon side; Decision M61). A pack of the shared kind
+ * `gems` and the starter pack's Moonstones are still the shared store's and are not booked here.
  */
-export type StoneSource = 'start' | 'daily' | 'lantern' | 'season' | 'ad';
+export type StoneSource = 'start' | 'daily' | 'lantern' | 'season' | 'ad' | 'pack' | 'moonPack' | 'card' | 'moon';
 
 /** What a player can own for good (./perks.ts `owns`): the four permanent purchases, the starter pack, and the bundle that holds the first four. */
 export type Owned = 'awnings' | 'lateHours' | 'quietEvening' | 'seal' | 'welcome' | 'bundle';
@@ -252,6 +255,125 @@ export interface RecentCoins {
   at: number;
   /** coins[c][j]: chain c's ticket coins in bucket j (6 rows of 60, oldest first). */
   coins: number[][];
+}
+
+// ----------------------------------------------------------------------------- the Loyalty Card, the Moon Pack, purchases
+
+/**
+ * The Loyalty Card (docs/design/market-round2.md section 3, Decision M61; rules: ./card.ts): every
+ * paid ticket marks it, and at fixed counts of marks (`shop.card.tiers`) it gives a reward with two
+ * sides, the free one for everyone and the Moon side for a card that has its Moon Card (a purchase
+ * for that one card). The rewards reached are derived from `marks` and the table, never stored; the
+ * two counters only move forward, which is what makes a reward given once. Kept across seasons.
+ */
+export interface CardState {
+  /** The card's number, from 1. */
+  n: number;
+  /** Marks on this card; they keep counting beyond the last reward's count and are carried to the next card. */
+  marks: number;
+  /** This card has its Moon Card. */
+  moon: boolean;
+  /** Moon Cards paid for and waiting for a next card (a second payment for one card). */
+  banked: number;
+  /** How many rewards were claimed on each side, counted from the first (0 to the number of rewards). */
+  claimedFree: number;
+  claimedMoon: number;
+}
+
+/**
+ * The Moon Pack (section 4, Decision M62; rules: ./moonPack.ts): a pack of Moonstones the Shop
+ * sells, which grows with every paid ticket up to `shop.moonPack.cap`. What it holds is NOT the
+ * player's: it is not in `gems` and not in the Moonstone ledger until a purchase gives it. Kept
+ * across seasons; it never empties by itself.
+ */
+export interface MoonPackState {
+  /** Moonstones in it, a whole number from 0 to the cap. */
+  stones: number;
+  /** How many were bought (the first one starts with `shop.moonPack.start` in it, every later one empty). */
+  bought: number;
+}
+
+/**
+ * No play reaches this count of marks, cards or purchases (a thousand years of tickets): the rules
+ * stop counting there, and a saved counter above it is unreadable and takes its default (./create.ts),
+ * so a broken number can never read as an endless row of full cards.
+ */
+export const COUNT_MAX = 1_000_000_000;
+
+/** What a quote froze before the store's sheet opened (section 1.4): a pack's Moonstones, the Moon Pack's contents shown on its button, or the number of the card a Moon Card is for. */
+export type PaidWhat = { kind: 'pack'; stones: number } | { kind: 'moonPack'; shown: number } | { kind: 'moonCard'; card: number };
+
+/**
+ * A quote: what the mode saved before the store's sheet opened for a consumable (section 1.4, after
+ * RULING 15 of docs/design/yard-decisions.md). A transaction is granted only to a quote, once, by
+ * its id. `open` from Buy until the sheet's outcome; `waiting` when the store answered pending or
+ * with an error that does not prove nothing was charged; `old` once 72 store hours passed with no
+ * answer, and at once when the sheet was cancelled or the store declined: an old quote no longer
+ * stands (it counts for nothing a screen shows) but keeps its place and is matched like a standing
+ * one, because nothing is deleted by time (amendment 1). Old quotes are kept in two groups a
+ * product, each of at most three: those that were waiting when they turned old (`wait` is not null:
+ * a charge may be on its way, and their one line shows until `told`), and the others (`wait` null: a
+ * sheet that was left or cancelled; `told` from the start, never shown).
+ */
+export interface PendingQuote {
+  /** `q<n>`, n the count of quotes made when this one was (`PaidState.n`). */
+  id: string;
+  /** The product id (one of `merge.products.packs`, `.moonPack`, `.moonCard`). */
+  product: string;
+  /** Device epoch ms of Buy: the shared store names a quote by product and `atMs`; the 24 hours a waiting quote refuses a new Buy. Never compared with a store date. */
+  atMs: number;
+  /** The STORE's request time (epoch ms) of the listing read at this Buy: the 72 hours and the date rule (amendment 2) are measured from it. */
+  askedMs: number;
+  /** The transaction ids the store already listed for the product at Buy, and every id granted since (amendment 3): never this quote's. */
+  known: string[];
+  state: 'open' | 'waiting' | 'old';
+  /** Why a waiting quote waits (the store's answer), kept when it turns old (the group it is kept in); else null. */
+  wait: 'pending' | 'unconfirmed' | null;
+  /** An old quote's one line on its product's card was closed by the player, or was never to be shown (a sheet that was left or cancelled). */
+  told: boolean;
+  what: PaidWhat;
+}
+
+/**
+ * What a granted transaction gave: what the receipt prints, frozen at the grant (section 1.4).
+ * `stones`, `sparks`: what entered the purse of Moonstones and the Lucky Sparks with this
+ * transaction (a pack, the Moon Pack, a Moon side paid at once; else 0). `card`: the card the Moon
+ * Card went to (null for a pack, the Moon Pack and a banked one). `banked`: a second Moon Card, kept
+ * for the next card. `readyStones`, `readySparks`: the Moon side of the rewards already reached on
+ * that card at the moment of the grant (what became claimable; else 0).
+ */
+export interface PaidGave {
+  stones: number;
+  sparks: number;
+  card: number | null;
+  banked: boolean;
+  readyStones: number;
+  readySparks: number;
+}
+
+/** One granted transaction (never granted twice): what was quoted, what it gave, and whether the player has been told. */
+export interface PaidEntry {
+  /** The store's transaction id. */
+  txId: string;
+  product: string;
+  /** The id of the quote it took. */
+  quote: string;
+  what: PaidWhat;
+  /** The store's date of the purchase (epoch ms), or null when the store gave none. */
+  purchasedMs: number | null;
+  gave: PaidGave;
+  /** True for the sheet's own result (the Buy shows it itself), false for a later arrival until the player taps its receipt. */
+  seen: boolean;
+}
+
+/** Every consumable of this game is sold by the transaction's id (section 1.4, Decision M59; rules: ./paid.ts). Kept across seasons. */
+export interface PaidState {
+  /** Quotes, in the order they were made. */
+  pending: PendingQuote[];
+  /** Every transaction granted; never cut short (a granted id must stay known). */
+  ledger: PaidEntry[];
+  /** Quotes made so far (their ids: q1, q2, ...). */
+  n: number;
 }
 
 /** The random sites of 2.3; each draws `rngMix4(seed, site, n, x)` with its own counter n. */
@@ -329,6 +451,12 @@ export interface MergeState {
   perks: { pay: number };
   /** The starter offer was shown once by itself (./shop.ts `welcomeOffer`); it then lives in the shop. */
   welcomeShown: boolean;
+  /** The Loyalty Card (./card.ts). Kept across seasons; moved only by the player's own paid tickets, a Claim and "Next card". */
+  card: CardState;
+  /** The Moon Pack (./moonPack.ts). Kept across seasons; it grows only by the player's own paid tickets. */
+  moonPack: MoonPackState;
+  /** Quotes and granted transactions of the consumables (./paid.ts). Kept across seasons. */
+  paid: PaidState;
 }
 
 /** The shared GameState of a merge game. `merge` is absent only in a save that has not been reconciled. */
@@ -391,14 +519,26 @@ export type MergeEvent =
   | { type: 'notTonight'; counter: number }
   | { type: 'adGranted'; kind: MergeAdKind }
   | { type: 'seasonClosed'; season: number }
-  /** Moonstones the mode gave (never a pack bought with money: that is the shared store's). */
+  /** Moonstones the mode gave in play (never a purchase's: a granted transaction has no events, docs/design/market-round2.md 1.5). */
   | { type: 'stones'; amount: number; from: StoneSource }
   /** A coin pouch bought with Moonstones: `coins` joined the purse. */
   | { type: 'pouch'; index: number; coins: number }
   | { type: 'sparksBought'; sparks: number }
   | { type: 'dailyClaimed'; index: number; stones: number; sparks: number; doubled: boolean }
   /** An ad's reward taken for Moonstones (no video; the reward's own events come before it). */
-  | { type: 'adForStones'; kind: MergeAdKind };
+  | { type: 'adForStones'; kind: MergeAdKind }
+  /** A paid ticket marked the Loyalty Card: `marks` it added, `total` on the card now, `reward` the number (from 1) of a reward these marks reached, or 0. */
+  | { type: 'cardMark'; marks: number; total: number; reward: number }
+  /** A Claim: the steps it took on each side, and the Moonstones and Lucky Sparks it gave in all (the `stones` events of each side follow). */
+  | { type: 'cardClaimed'; free: number; moon: number; stones: number; sparks: number }
+  /** "Next card": card `n` started. */
+  | { type: 'cardNext'; n: number }
+  /**
+   * A paid ticket added `stones` to the Moon Pack, which now holds `held`. `step`: the number of its
+   * picture (0 to 3) when this ticket changed it, else -1; `forSale`: true on the ticket that first
+   * reaches `shop.moonPack.min`. Nothing was given to the player: what is in it is not theirs.
+   */
+  | { type: 'moonPackAdd'; stones: number; held: number; full: boolean; step: number; forSale: boolean };
 
 // ----------------------------------------------------------------------------- player actions (2.5)
 
@@ -575,6 +715,96 @@ export interface AwayReport {
   /** Goods each gear put on its shelf while away; the chains whose gear now waits. */
   shelved: { c: number; goods: number }[];
   waiting: number[];
+}
+
+/**
+ * `cardView(cfg, state)` (./card.ts; docs/design/market-round2.md 3.3): everything the Loyalty
+ * Card's chip, the Shop's line and the card's screen show, as one flat object of primitives, so no
+ * screen subtracts or sums and a selector can compare it shallowly.
+ */
+export interface CardView {
+  /** The game has a Loyalty Card (`shop.card.tiers` is not empty). */
+  on: boolean;
+  /** It shows and tickets mark it (`cardStarted`). */
+  started: boolean;
+  /** The card's number, from 1, and the marks on it (they may go beyond the last reward's count). */
+  n: number;
+  marks: number;
+  /** The marks have reached the last reward: "Next card" may be pressed. */
+  full: boolean;
+  /** Rewards reached, and how many the card has (30). */
+  reached: number;
+  size: number;
+  /** The marks since the last reward reached and the marks from it to the next (the chip's "34/60"); on a full card both are the last step's size. */
+  stepDone: number;
+  stepSize: number;
+  /** Marks missing to the next reward and to the last one (0 on a full card). */
+  toNext: number;
+  toLast: number;
+  /** Steps a Claim would pay now on a side the player holds (a Moon side without its Moon Card never counts). */
+  waiting: number;
+  /** Steps a Claim takes on each side now (0 and 0 when it would give nothing), and what it gives in all. */
+  claimFree: number;
+  claimMoon: number;
+  claimStones: number;
+  claimSparks: number;
+  /** This card has its Moon Card; Moon Cards kept for a next card. */
+  moon: boolean;
+  banked: number;
+  /** The game sells the Moon Card. */
+  moonSold: boolean;
+  /** The whole Moon side of a card. */
+  moonAllStones: number;
+  moonAllSparks: number;
+  /** The Moon side of the rewards reached and not yet taken: what the Moon Card would make ready at once (with the Moon Card: what waits on that side). */
+  moonNowStones: number;
+  moonNowSparks: number;
+  /** The Moon side of the rewards not yet reached. */
+  moonLaterStones: number;
+  moonLaterSparks: number;
+  /** A purchase of the Moon Card stands (a quote open or waiting). */
+  standing: boolean;
+  /** "Next card" would close a Moon side: the card is full, has no Moon Card, and the game sells one. */
+  nextLeavesMoon: boolean;
+}
+
+/** One reward of the card as `cardRows` gives it: its number (from 1), the marks it stands at, each side's amounts, and what is reached and taken. */
+export interface CardRow {
+  i: number;
+  at: number;
+  freeStones: number;
+  freeSparks: number;
+  moonStones: number;
+  moonSparks: number;
+  reached: boolean;
+  freeTaken: boolean;
+  moonTaken: boolean;
+}
+
+/** `moonPackView(cfg, state)` (./moonPack.ts; market-round2.md 4.2): everything the Moon Pack's picture, card and button show, flat. */
+export interface MoonPackView {
+  /** The game sells the Moon Pack (else there is none: nothing accrues, no screen shows one). */
+  on: boolean;
+  started: boolean;
+  /** Moonstones in it (not the player's), from how many it is for sale, and how many it holds at most. */
+  stones: number;
+  min: number;
+  cap: number;
+  full: boolean;
+  /** It can be bought now as far as its contents go (`stones` at or above `min`). */
+  forSale: boolean;
+  /** How many more until it is for sale (0 from `min` on). */
+  toMin: number;
+  /** Which of its four pictures: 0 under half of `min`, 1 under `min`, 2 for sale, 3 full. */
+  step: number;
+  /** What a paid ticket and the gold ticket add. */
+  ticket: number;
+  gold: number;
+  /** How many were bought; `first`: this one began with something in it (`start` above 0 and none bought). */
+  bought: number;
+  first: boolean;
+  /** A purchase of it stands (a quote open or waiting). */
+  standing: boolean;
 }
 
 /** A hint of the timed script and the idle firefly (spec 3.1): what to point at, by target key (src/ui/hints/targets.ts). */

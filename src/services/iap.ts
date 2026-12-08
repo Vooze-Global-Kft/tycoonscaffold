@@ -4,15 +4,22 @@
  *
  * Product ids come from game.json. Create the same ids in App Store Connect,
  * Play Console and RevenueCat. Non-consumables (noAds, skipAds, multiplier,
- * starterPack, clearance, unlock: engine/meta isNonConsumable) are restored from
+ * starterPack, clearance, unlock, cosmetic: engine/meta isNonConsumable) are restored from
  * the store and re-granted at boot, and a mode with its own engine applies them to
  * the run in progress (store.ts applyProductNow: Hangar Expansion's drones);
- * consumables (gems, timeWarp) are granted once per purchase. A `hoursOfIncome` consumable is granted
- * by the mode (src/engine/mode.ts grantProduct; RULING2 section 15): a transaction is known by the id
+ * consumables (gems, timeWarp) are granted once per purchase. A consumable its mode grants (`hoursOfIncome`,
+ * `quoted`: engine/meta isModeGranted) is granted by the mode (src/engine/mode.ts grantProduct; RULING2
+ * section 15; market-round2.md 1.2): a transaction is known by the id
  * the store's LISTING (customer info's non-subscription transactions) gives it, and the result of a
  * purchase is read through that same listing (`listed`), never through a second id. `listing` reads
  * the account's transactions afresh (for the check at start and for a quote's `known` at Buy),
  * `onTransactions` delivers purchases approved later (Ask to Buy, a slow card).
+ *
+ * `init` configures the store's module in the call itself, before it first waits: `listing`, `owned` and
+ * `onTransactions` can be asked at once while the product fetch goes on in the background (prices then
+ * appear through `onChange`). A game on the grant route relies on it: its start waits for this service
+ * only within one time limit, and a Buy for the listing within another (src/state/store.ts
+ * START_LIMIT_MS, BUY_LISTING_LIMIT_MS; market-round2.md 1.2).
  */
 import { Platform } from 'react-native';
 import { baseGame } from '../config/game';
@@ -124,6 +131,14 @@ type Slot = { [NATIVE_SLOT]?: CustomerInfoListener };
 /** Counts simulated purchases, so two in one millisecond still get two ids. */
 let simSeq = 0;
 
+/** The number in a typed price ("$4.99" gives 4.99; a comma may stand for the point), or null when it holds none above zero. */
+function typedAmount(text: unknown): number | null {
+  const m = /\d+(?:[.,]\d{1,2})?/.exec(typeof text === 'string' ? text : '');
+  if (!m) return null;
+  const amount = Number(m[0].replace(',', '.'));
+  return Number.isFinite(amount) && amount > 0 ? amount : null;
+}
+
 class IapService {
   private products = new Map<string, StoreProduct>();
   private configured = false;
@@ -216,6 +231,24 @@ class IapService {
   price(product: IapProduct): string {
     return this.priceOrNull(product) ?? PRICE_UNAVAILABLE;
   }
+
+  /**
+   * The store's own price of a product as a number, with its currency code: what a share or a rate a
+   * screen prints is worked out from ("+60 %", "about $0.37": market-round2.md sections 2 and 5.8), so a
+   * typed US price is never a claim to a player billed in another currency. Null until the store has
+   * given the product (and for a store product without a price above zero or without a currency code:
+   * nothing can be worked out from it). On the simulated store of a development build: the number read
+   * from the typed `fallbackPrice`, as US dollars; null when it holds none. Like priceOrNull, a release
+   * build never answers from a price the store did not give. (A property, not a method: a screen may hand
+   * `iap.priceNumber` itself to the function that works a percentage out.)
+   */
+  priceNumber = (product: IapProduct): { amount: number; currency: string } | null => {
+    const sp = this.products.get(product.id);
+    if (sp) return typeof sp.price === 'number' && Number.isFinite(sp.price) && sp.price > 0 && sp.currencyCode ? { amount: sp.price, currency: sp.currencyCode } : null;
+    if (Purchases || !__DEV__) return null;
+    const amount = typedAmount(product.fallbackPrice);
+    return amount === null ? null : { amount, currency: 'USD' };
+  };
 
   /** Resolves ok, with the transaction, when the purchase completed and the product should be granted. */
   async purchase(product: IapProduct): Promise<PurchaseResult> {

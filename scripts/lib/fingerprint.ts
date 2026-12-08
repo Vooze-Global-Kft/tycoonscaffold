@@ -426,6 +426,13 @@ export interface BundleReportFile {
 export interface ReleasesFile {
   releaseNotes?: Record<string, string>;
   submissions?: { version: string; store: 'apple' | 'google'; date: string; build?: string; scan?: string }[];
+  /**
+   * The store-build runs of the route that grants a product by the store's transaction id
+   * (docs/design/market-round2.md 7.1): one line, written by hand, for each store on which the run
+   * was done on a store build of `version`. `validate --release` asks for both stores' lines for the
+   * current version from a game that sells such a product (scripts/lib/storeChecks.ts).
+   */
+  storeRuns?: { version: string; store: 'apple' | 'google'; date: string; build: string; by: string; notes: string }[];
 }
 
 /** Dimension 8 for one game: the report's verdict, or null with why it does not count. */

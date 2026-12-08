@@ -1028,3 +1028,34 @@ describe('pizza-2: a sim game names its bell, its seat and its rush', () => {
     for (const key of ['sim.transport.bellName', 'sim.sales.seatName', 'sim.rush.name']) expect(problems.some((p) => p.startsWith(key))).toBe(true);
   });
 });
+
+describe('market-round2 1.2: a consumable its mode grants by quote is listed only where a mode can sell it', () => {
+  /** The fixture game in `mode`, with one more product of `kind` on sale (only this rule's messages are read: a mode without its block has others). */
+  const listing = (mode: GameConfig['mode'], kind: 'quoted' | 'hoursOfIncome' | 'gems') => {
+    const base = mode === 'sim' ? simCfg : cfg;
+    const product = { id: 'test_sold', title: 'Sold', kind, value: 2, fallbackPrice: '$1.99', highlight: false };
+    return { ...base, mode, monetization: { ...base.monetization, iap: { ...base.monetization.iap, products: [...base.monetization.iap.products, product] } } } as GameConfig;
+  };
+  const refused = (mode: GameConfig['mode'], kind: 'quoted' | 'hoursOfIncome' | 'gems') => lintGameConfig(listing(mode, kind)).filter((p) => p.startsWith('IAP product "test_sold" has kind'));
+  const MODES: GameConfig['mode'][] = ['classic', 'sim', 'haul', 'merge', 'decree', 'salvage'];
+
+  it('kind "quoted" is an error in every game whose mode is not merge', () => {
+    for (const mode of MODES) {
+      const said = refused(mode, 'quoted');
+      if (mode === 'merge') expect(said, mode).toEqual([]);
+      else expect(said, mode).toEqual([`IAP product "test_sold" has kind "quoted", which only a merge game can sell (its mode grants it by quote): in a ${mode} game it would be on sale and could never be sold`]);
+    }
+  });
+
+  it('kind "hoursOfIncome" is an error in every game whose mode is not salvage', () => {
+    for (const mode of MODES) {
+      const said = refused(mode, 'hoursOfIncome');
+      if (mode === 'salvage') expect(said, mode).toEqual([]);
+      else expect(said, mode).toEqual([`IAP product "test_sold" has kind "hoursOfIncome", which only a salvage game can sell (its mode grants it by quote): in a ${mode} game it would be on sale and could never be sold`]);
+    }
+  });
+
+  it('a kind the shared store sells itself is refused nowhere by this rule', () => {
+    for (const mode of MODES) expect(refused(mode, 'gems'), mode).toEqual([]);
+  });
+});

@@ -21,7 +21,7 @@ export type AdAudience = 'child' | 'teen' | null;
 export interface ProductArrival {
   productId: string;
   txId: string;
-  /** The store's date of the transaction (ms), information only; null when it could not be read. */
+  /** The store's date of the transaction (ms); null when it could not be read. Never compared with the device's clock (RULING2 15.1). */
   purchasedMs: number | null;
   /** This sheet's own result for the quote made at `atMs` (RULING2 15.5); null for every later arrival. */
   own: { atMs: number } | null;
@@ -106,29 +106,35 @@ export interface EngineMode {
    */
   entitle?(cfg: GameConfig, state: GameState, productId: string): GameState;
   /**
-   * A transaction of a consumable of the shared kind `hoursOfIncome` arrived (RULING2 section 15,
-   * yard-stage2.md 2.15.5 as amended): the mode grants it by its own money rules, at the amount it
+   * A transaction of a consumable the mode grants arrived: a product of the shared kind `hoursOfIncome`
+   * or `quoted` (src/engine/meta.ts `isModeGranted`; RULING2 section 15, yard-stage2.md 2.15.5 as
+   * amended; market-round2.md 1.2, Decision M59). The mode grants it by its own rules, at what it
    * quoted and saved before the store's sheet opened (src/state/store.ts `buyQuoted`; the quote is
    * read from the save, never passed). `arrival.own` names the quote (by the `atMs` its quote function
    * was given) when this is that quote's own sheet's result: the id is new against that quote's
    * `known`, and it goes to THAT quote. `own` null: a later arrival (the listener, the check at start,
-   * a listing read at Buy): an id not in the ledger goes to the OLDEST standing quote of the product
+   * a listing read at Buy, a listing that answered after the store's time limit): an id not in the
+   * ledger goes to the OLDEST standing quote of the product
    * whose `known` lacks it (oldest: the order in which quotes were made, the list's order, never
    * `atMs`; 15.12 d), and with no such quote it belongs to another save and is not granted.
-   * Never granted: an id in the ledger, or in the chosen quote's `known`. No clock decides a grant
-   * (15.1): `purchasedMs` is the store's date, kept as information only (null when the store's
-   * date could not be read). Called only through meta.grantPurchase, possibly several times with the
-   * same `txId`: the SAME object when nothing is granted. Pure, never throws. Without it a game's
-   * `hoursOfIncome` product is never sold (the store refuses it before any sheet opens).
+   * Never granted: an id in the ledger, or in the chosen quote's `known`. No clock of the device decides
+   * a grant (15.1): `purchasedMs` is the store's date (null when the store's date could not be read),
+   * information only unless the mode's own rules compare it with another time of the store's (the merge
+   * mode's second amendment, market-round2.md 1.4). Which quotes can still be matched after a long
+   * wait is the mode's rule as well. Called only through meta.grantPurchase, possibly several times
+   * with the same `txId`, in any order of listings: the SAME object when nothing is granted. Pure, never
+   * throws. Without it a game's `hoursOfIncome` or `quoted` product is never sold (the store refuses it
+   * before any sheet opens).
    */
   grantProduct?(cfg: GameConfig, state: GameState, arrival: ProductArrival): GameState;
   /**
    * After every listing of the store account's transactions has been handed over (each arrival
-   * through grantProduct first): the mode may withdraw the quotes that still stand (15.6, 15.11 b,
-   * 15.12 a: only on a `fresh` listing, and only when its `requestMs`, the store's own time, is at least
-   * 72 hours after the quote's `askedMs`; never by `now`, the device's clock, which decides no grant
-   * and no withdrawal; a listing whose requestMs is null withdraws nothing). Called only with the grant route
-   * (a `hoursOfIncome` product and grantProduct). The SAME object when nothing changes. Pure.
+   * through grantProduct first): the mode may withdraw the quotes that still stand, or by its own rules
+   * stop counting them as standing (15.6, 15.11 b, 15.12 a: only on a `fresh` listing, and only when its
+   * `requestMs`, the store's own time, is at least 72 hours after the quote's `askedMs`; never by `now`,
+   * the device's clock, which decides no grant and no withdrawal; a listing whose requestMs is null
+   * changes nothing). Called only with the grant route (a `hoursOfIncome` or `quoted` product and
+   * grantProduct). The SAME object when nothing changes. Pure.
    */
   afterListing?(cfg: GameConfig, state: GameState, listing: ProductListing, now: number): GameState;
   /**

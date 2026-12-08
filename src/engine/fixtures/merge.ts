@@ -20,10 +20,17 @@
  * chains and levels, goods on the board, tickets, lanterns, gift boxes): for the rules' tests, the
  * screens' previews and the bot.
  *
+ * Since docs/design/market-round2.md: `minute3`, `minute10` and `festivalNear` each carry one waiting
+ * quote, one old quote and two ledger entries in `merge.paid` (so the corrupted-save test reaches
+ * those paths), `festivalNear` a Loyalty Card part filled and a second Moon Pack; and
+ * `mergeSellingConfig()` is the test config that sells that round's fourteen products at their listed
+ * prices with the card's thirty rewards (`MERGE_TEST_PRODUCTS`, `MERGE_TEST_ROUND2`: frozen too). The
+ * plain `mergeTestConfig()` sells none of them and has no card (the schema's defaults).
+ *
  * Written by the skeleton; owned afterwards by the rules package MECHANICS (the numbers package may
  * add bot-played states beside these).
  */
-import { GameConfigSchema } from '../../config/schema';
+import { GameConfigSchema, type IapProduct } from '../../config/schema';
 import { MergeSchema, type MergeContentInput } from '../../config/schema.merge';
 import * as R from '../merge';
 import type { GameState } from '../types';
@@ -258,6 +265,105 @@ export function mergeTestConfig(overrides: Partial<MergeContentInput> = {}): R.M
   return { ...cfg, merge } as R.MergeConfig;
 }
 
+/**
+ * The shared kind of a consumable the mode grants by its transaction's id (docs/design/market-round2.md
+ * 1.2). Written through `string` so this file compiles whether or not the shared list of kinds holds
+ * it yet.
+ */
+const QUOTED = 'quoted' as string as IapProduct['kind'];
+const sells = (id: string, kind: IapProduct['kind'], title: string, fallbackPrice: string, value = 1): IapProduct => ({ id, kind, title, value, fallbackPrice, highlight: false });
+
+/**
+ * Lantern Row's fourteen products after the second round (market-round2.md 1.3) at their listed
+ * prices, frozen as the test content is: the six that last for good on the plain route, the six
+ * packs of Moonstones smallest first (`value`: their Moonstones), the Moon Pack and the Moon Card.
+ */
+export const MERGE_TEST_PRODUCTS: readonly IapProduct[] = [
+  sells('night_awnings', 'cosmetic', 'Blue Silk Awnings', '$2.99'),
+  sells('night_late_hours', 'unlock', 'Late Hours', '$3.99'),
+  sells('night_quiet_evening', 'skipAds', 'Quiet Evening', '$4.99'),
+  { ...sells('night_welcome', 'starterPack', 'Opening Night Pack', '$1.99'), contents: [{ type: 'gems', amount: 250 }] },
+  sells('night_masters_seal', 'unlock', "Master's Seal", '$9.99'),
+  sells('night_owl_bundle', 'unlock', 'Night Owl Bundle', '$12.99'),
+  sells('night_stones_80', QUOTED, 'Handful of Moonstones', '$0.99', 80),
+  sells('night_stones_260', QUOTED, 'Bowl of Moonstones', '$2.99', 260),
+  sells('night_stones_480', QUOTED, 'Jar of Moonstones', '$4.99', 480),
+  sells('night_stones_1050', QUOTED, 'Lantern of Moonstones', '$9.99', 1050),
+  sells('night_stones_2300', QUOTED, 'Cartful of Moonstones', '$19.99', 2300),
+  sells('night_stones_6500', QUOTED, 'Wagonload of Moonstones', '$49.99', 6500),
+  sells('night_moon_pack', QUOTED, 'Moon Pack', '$2.99'),
+  sells('night_moon_card', QUOTED, 'Moon Card', '$4.99'),
+];
+
+/** One reward of the frozen card: [marks, free Moonstones, free Lucky Sparks, Moon Moonstones, Moon Lucky Sparks]. */
+const CARD_ROWS: readonly (readonly [number, number, number, number, number])[] = [
+  [10, 2, 0, 35, 0],
+  [30, 2, 0, 35, 0],
+  [60, 3, 0, 35, 0],
+  [100, 3, 0, 35, 0],
+  [150, 0, 1, 45, 2],
+  [210, 4, 0, 35, 0],
+  [270, 4, 0, 35, 0],
+  [330, 4, 0, 35, 0],
+  [390, 4, 0, 35, 0],
+  [450, 0, 1, 45, 2],
+  [510, 4, 0, 35, 0],
+  [570, 4, 0, 35, 0],
+  [630, 4, 0, 35, 0],
+  [690, 4, 0, 35, 0],
+  [750, 0, 1, 45, 2],
+  [810, 4, 0, 35, 0],
+  [870, 4, 0, 35, 0],
+  [930, 4, 0, 35, 0],
+  [990, 4, 0, 35, 0],
+  [1050, 0, 1, 45, 2],
+  [1110, 4, 0, 35, 0],
+  [1170, 4, 0, 35, 0],
+  [1230, 4, 0, 35, 0],
+  [1290, 4, 0, 35, 0],
+  [1350, 0, 1, 45, 2],
+  [1410, 4, 0, 35, 0],
+  [1470, 4, 0, 35, 0],
+  [1530, 4, 0, 35, 0],
+  [1590, 4, 0, 35, 0],
+  [1650, 10, 1, 135, 5],
+];
+
+/**
+ * The second round's part of the merge block, frozen with the rules' tests (market-round2.md 1.3,
+ * 3.1, 4.1): the ids the block names (the six packs smallest first, the Moon Pack, the Moon Card)
+ * and, in `shop`, the start after 30 paid tickets, the Loyalty Card's thirty rewards and the Moon
+ * Pack's five numbers. Every other number of `shop` stays the schema's default, as in the test
+ * content. A test that needs another card lays its own `shop` over it (`mergeSellingConfig`).
+ */
+export const MERGE_TEST_ROUND2 = {
+  products: {
+    ...MERGE_TEST_CONTENT.products,
+    packs: ['night_stones_80', 'night_stones_260', 'night_stones_480', 'night_stones_1050', 'night_stones_2300', 'night_stones_6500'],
+    moonPack: 'night_moon_pack',
+    moonCard: 'night_moon_card',
+  },
+  shop: {
+    startAfterTickets: 30,
+    card: {
+      marks: { ticket: 1, gold: 3 },
+      tiers: CARD_ROWS.map(([at, stones, sparks, moonStones, moonSparks]) => ({ at, free: { stones, sparks }, moon: { stones: moonStones, sparks: moonSparks } })),
+    },
+    moonPack: { ticket: 1, gold: 3, start: 200, min: 300, cap: 600 },
+  },
+} satisfies Partial<MergeContentInput>;
+
+/**
+ * The test config that sells the second round: `mergeTestConfig` with `MERGE_TEST_ROUND2` (and
+ * `overrides` over it, shallow per top-level key as there), selling `MERGE_TEST_PRODUCTS` at their
+ * listed prices. The rules' tests of the Loyalty Card, the Moon Pack and the purchases run on it;
+ * the plain test config sells another game's products and has no card.
+ */
+export function mergeSellingConfig(overrides: Partial<MergeContentInput> = {}): R.MergeConfig {
+  const cfg = mergeTestConfig({ ...MERGE_TEST_ROUND2, ...overrides });
+  return { ...cfg, monetization: { ...cfg.monetization, iap: { ...cfg.monetization.iap, products: MERGE_TEST_PRODUCTS.map((p) => ({ ...p })) } } };
+}
+
 /** A shared state shaped like economy.createInitialState's, without importing economy.ts. */
 export function baseGameState(now: number, seed = 12345): GameState {
   return {
@@ -339,9 +445,37 @@ export interface MergeDesc {
   products?: string[];
   /** Moonstones held (the shared `gems`; default: a new game's `shop.startStones`), as if a pack had been bought: not in the mode's ledger. */
   stones?: number;
+  /** The Loyalty Card, laid over a new card (number 1, nothing on it). */
+  card?: Partial<R.CardState>;
+  /** The Moon Pack, laid over a first one (`shop.moonPack.start` in it, none bought). */
+  moonPack?: Partial<R.MoonPackState>;
+  /**
+   * Quotes and granted transactions (`merge.paid`): the lists as given, `n` at least the highest
+   * quote number in them, and every quote knowing the ledger's ids of its product (as the rules
+   * keep it). The Moonstones the ledger's entries gave are booked under their source ('pack',
+   * 'moonPack', 'moon') and as spent since, so `stones` still says what is held.
+   */
+  paid?: Partial<R.PaidState>;
 }
 
 const toLine = (l: LineDesc): R.TicketLine => (Array.isArray(l) ? { c: l[0], k: l[1], filled: !!l[2] } : { ...l });
+
+/** The number of a quote's id (`q7` gives 7), 0 for anything else. */
+const quoteNo = (id: string | undefined) => Number(/^q(\d+)$/.exec(id ?? '')?.[1] ?? 0);
+
+/** `merge.paid` from a description, with the Moonstone ledger its entries imply (see `MergeDesc.paid`). */
+function withPaid(m0: R.MergeState, d: Partial<R.PaidState>): Pick<R.MergeState, 'paid' | 'mstats'> {
+  const ledger = (d.ledger ?? []).map((e) => ({ ...e, gave: { ...e.gave } }));
+  const pending = (d.pending ?? []).map((q) => ({ ...q, known: [...q.known, ...ledger.filter((e) => e.product === q.product && !q.known.includes(e.txId)).map((e) => e.txId)] }));
+  const n = Math.max(d.n ?? 0, ...pending.map((q) => quoteNo(q.id)), ...ledger.map((e) => quoteNo(e.quote)));
+  const stones = { ...m0.mstats.stones };
+  for (const e of ledger) {
+    const source = e.what.kind === 'pack' ? 'pack' : e.what.kind === 'moonPack' ? 'moonPack' : 'moon';
+    stones[source] += e.gave.stones;
+    stones.spend -= e.gave.stones;
+  }
+  return { paid: { pending, ledger, n }, mstats: { ...m0.mstats, stones } };
+}
 
 /**
  * Builds the state a description gives (see `MergeDesc`), on top of the rules' own fresh state, so
@@ -424,6 +558,9 @@ export function mergeState(cfg: R.MergeConfig, d: MergeDesc): R.MergeGame {
     changedAt: clock,
     // The perks mirror the owned products (src/engine/merge/perks.ts), as create and reconcile keep them.
     perks: R.perksFor(cfg, d.products ?? []),
+    card: { ...m0.card, ...d.card },
+    moonPack: { ...m0.moonPack, ...d.moonPack },
+    ...(d.paid ? withPaid(m0, d.paid) : {}),
   };
   const cash = d.cash ?? 0;
   return {
@@ -445,9 +582,54 @@ function build(cfg: R.MergeConfig, s: MergeDesc): R.MergeGame {
   return mergeState(cfg, s);
 }
 
+const HOUR_MS = 3_600_000;
+
+/**
+ * What the three mid-game fixtures hold in `merge.paid` (docs/design/market-round2.md 1.4): one
+ * waiting quote, one old quote (its one line already closed) and two ledger entries the player has
+ * been told about, so nothing of it shows by itself in a preview. The product ids are the config's
+ * own; where a config names none (the schema's default has no pack, and a test may hand over an
+ * unparsed `products` block) the frozen ones stand in, and a pack's Moonstones are its listed
+ * `value`, else the frozen one. Plain state: the purchase rules are ./merge/paid.ts.
+ */
+function paidFixtures(cfg: R.MergeConfig) {
+  const named = cfg.merge.products as Partial<R.MergeConfig['merge']['products']>;
+  const frozen = MERGE_TEST_ROUND2.products;
+  const packs = named.packs?.length ? named.packs : frozen.packs;
+  const pack = (i: number) => packs[Math.min(i, packs.length - 1)];
+  const stonesOf = (id: string) => cfg.monetization.iap.products.find((p) => p.id === id)?.value ?? MERGE_TEST_PRODUCTS.find((p) => p.id === id)?.value ?? 80;
+  const ago = (hours: number) => FIXTURE_NOW - hours * HOUR_MS;
+  const quote = (id: string, product: string, what: R.PaidWhat, state: R.PendingQuote['state'], hours: number): R.PendingQuote => ({ id, product, atMs: ago(hours), askedMs: ago(hours), known: [], state, wait: 'pending', told: state === 'old', what });
+  const packQuote = (id: string, i: number, state: R.PendingQuote['state'], hours: number) => quote(id, pack(i), { kind: 'pack', stones: stonesOf(pack(i)) }, state, hours);
+  const bought = (txId: string, quoteId: string, i: number, hours: number): R.PaidEntry => {
+    const stones = stonesOf(pack(i));
+    return { txId, product: pack(i), quote: quoteId, what: { kind: 'pack', stones }, purchasedMs: ago(hours), gave: { stones, sparks: 0, card: null, banked: false, readyStones: 0, readySparks: 0 }, seen: true };
+  };
+  const moonPack = named.moonPack ?? frozen.moonPack;
+  const moonCard = named.moonCard ?? frozen.moonCard;
+  return {
+    // Two packs bought days ago; a third Buy never answered (old); the smallest pack waits for approval since two hours.
+    minute3: { pending: [packQuote('q1', 1, 'old', 100), packQuote('q4', 0, 'waiting', 2)], ledger: [bought('tx-minute3-1', 'q2', 0, 96), bought('tx-minute3-2', 'q3', 1, 90)] },
+    // The card has just started (30 paid tickets): a Moon Card asked for it days ago was never answered (old); a pack waits.
+    minute10: { pending: [quote('q2', moonCard, { kind: 'moonCard', card: 1 }, 'old', 80), packQuote('q4', 2, 'waiting', 2)], ledger: [bought('tx-minute10-1', 'q1', 0, 120), bought('tx-minute10-2', 'q3', 1, 30)] },
+    // The first Moon Pack was bought at 412 (a first Buy at 380 was never answered: old); a pack was bought; a larger pack waits.
+    festivalNear: {
+      pending: [quote('q1', moonPack, { kind: 'moonPack', shown: 380 }, 'old', 100), packQuote('q5', 3, 'waiting', 2)],
+      ledger: [{ txId: 'tx-festival-1', product: moonPack, quote: 'q2', what: { kind: 'moonPack', shown: 412 }, purchasedMs: ago(60), gave: { stones: 412, sparks: 0, card: null, banked: false, readyStones: 0, readySparks: 0 }, seen: true } satisfies R.PaidEntry, bought('tx-festival-2', 'q4', 0, 50)],
+    },
+  };
+}
+
 /** The hand-made states (see the file comment). Built from `cfg` (default: the starting content). */
 export function mergeFixtures(cfg: R.MergeConfig = mergeTestConfig()) {
   const fresh = freshState(cfg);
+  const paid = paidFixtures(cfg);
+  // The Loyalty Card of the late fixture: 380 tickets after the 30th, 14 of them the Parade's (3 marks each); the
+  // first seven rewards claimed, two waiting. Only in a game that has a card (no claim fits an empty table).
+  const tiers = cfg.merge.shop.card.tiers;
+  const lateCard: Partial<R.CardState> = tiers.length ? { marks: 408, claimedFree: Math.min(7, tiers.filter((t) => t.at <= 408).length) } : {};
+  // Its Moon Pack: the second one (the first was bought at 412), grown by the 196 marks since.
+  const latePack: R.MoonPackState = { stones: Math.min(cfg.merge.shop.moonPack.cap, 196), bought: 1 };
   const minute3 = build(cfg, {
     clock: 180,
     cash: 64,
@@ -461,6 +643,7 @@ export function mergeFixtures(cfg: R.MergeConfig = mergeTestConfig()) {
     lanterns: [1],
     feats: { tickets: 8, merges: 22 },
     ticketsToBox: 2,
+    paid: paid.minute3,
   });
   const minute10 = build(cfg, {
     clock: 600,
@@ -478,6 +661,7 @@ export function mergeFixtures(cfg: R.MergeConfig = mergeTestConfig()) {
     feats: { tickets: 30, merges: 140, parades: 0 },
     giftBoxes: [{ coins: 90, slots: [{ kind: 'coins' }, { kind: 'good', good: g8(0, 3) }, { kind: 'spark' }] }],
     ticketsToBox: 10,
+    paid: paid.minute10,
   });
   const festivalNear = build(cfg, {
     clock: 9600,
@@ -495,6 +679,9 @@ export function mergeFixtures(cfg: R.MergeConfig = mergeTestConfig()) {
     lanterns: [1, 2, 3, 4, 5, 6, 14],
     feats: { tickets: 410, merges: 2600, parades: 14 },
     festivalFilled: [0, 1, 2],
+    card: lateCard,
+    moonPack: latePack,
+    paid: paid.festivalNear,
   });
   return { fresh, minute3, minute10, festivalNear };
 }
@@ -504,7 +691,8 @@ export function mergeFixtures(cfg: R.MergeConfig = mergeTestConfig()) {
  * and shutters as `shuttersOpened` says; goods of open chains only, at tiers 1 to 8 (M51: a gift,
  * shutter or returned good may lie above best); the Ladder Book holds each best tier and every good on the board; counters as the lit lanterns allow;
  * every unfilled ticket line inside bound (a) (k ≤ min(8, best + 1)) and (d1) (k ≥ b + 1) unless the
- * ticket is scripted; at most one gold ticket; shelves within their cap; no Pocket field (M5).
+ * ticket is scripted; at most one gold ticket; shelves within their cap; no Pocket field (M5); and
+ * the load invariants of the Loyalty Card, the Moon Pack and `merge.paid` (`keptProblems`).
  * With `afterPlay` the draw-time bound (d1) is not checked (a gear level bought after the draw may
  * lift the base tier under a waiting line, which is a reachable state). A check for fixtures and
  * tests, not a rule: the rules packages add invariants as they build them.
@@ -584,6 +772,63 @@ export function fixtureProblems(cfg: R.MergeConfig, g: R.MergeGame, opts: { afte
   if (!Number.isInteger(m.daily?.day) || !Number.isInteger(m.daily?.streak) || m.daily.day < 0 || m.daily.streak < 0) out.push('the daily gift keeps a day or a streak that is not a whole number');
   if (typeof m.welcomeShown !== 'boolean') out.push('welcomeShown is not a boolean');
   for (const kind of ['fillLine', 'gearRush', 'callDragon', 'stones', 'giftDouble'] as const) if (!Number.isFinite(m.ads[kind])) out.push(`ads.${kind} is not a time`);
+  out.push(...keptProblems(cfg, m));
+  return out;
+}
+
+/**
+ * The load invariants of docs/design/market-round2.md 1.4 and 3.3 (they hold for every state the
+ * rules reach and for every repaired save): the Loyalty Card and the Moon Pack inside their ranges
+ * (the card's claims never ahead of the rewards reached, the Moon side never ahead of the free side
+ * and claimed only with the Moon Card); the ledger's transaction ids non-empty, each once; every
+ * quote well formed, numbered at most `n`, naming no card above the current one, and knowing the
+ * ledger's ids of its product (a granted transaction can never be a quote's).
+ */
+function keptProblems(cfg: R.MergeConfig, m: R.MergeState): string[] {
+  const out: string[] = [];
+  const whole = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 0;
+  const text = (x: unknown): x is string => typeof x === 'string' && x.length > 0;
+  const tiers = cfg.merge.shop.card.tiers;
+  const size = tiers.length;
+  const cap = cfg.merge.shop.moonPack.cap;
+  const card = m.card;
+  if (!card || ![card.n, card.marks, card.banked, card.claimedFree, card.claimedMoon].every(whole) || card.n < 1 || typeof card.moon !== 'boolean') out.push(`the Loyalty Card keeps a number that is not whole or is below its range: ${JSON.stringify(card)}`);
+  else {
+    const reached = tiers.filter((t) => t.at <= card.marks).length;
+    if (card.claimedFree > size || card.claimedMoon > size) out.push(`the Loyalty Card has claimed ${card.claimedFree} and ${card.claimedMoon} of ${size} rewards`);
+    else if (card.claimedFree > reached) out.push(`the Loyalty Card has claimed ${card.claimedFree} rewards and its ${card.marks} marks have reached ${reached}`);
+    if (card.claimedMoon > card.claimedFree) out.push(`the Loyalty Card's Moon side (${card.claimedMoon} claimed) is ahead of its free side (${card.claimedFree})`);
+    if (card.claimedMoon > 0 && !card.moon) out.push(`the Loyalty Card has claimed ${card.claimedMoon} rewards of a Moon side it has no Moon Card for`);
+  }
+  const pack = m.moonPack;
+  if (!pack || !whole(pack.stones) || pack.stones > cap || !whole(pack.bought)) out.push(`the Moon Pack is outside its range (0 to ${cap}): ${JSON.stringify(pack)}`);
+  const paid = m.paid;
+  if (!paid || !Array.isArray(paid.pending) || !Array.isArray(paid.ledger) || !whole(paid.n)) return [...out, 'merge.paid is not two lists and a count'];
+  const txIds = paid.ledger.map((e) => e.txId);
+  if (!txIds.every(text)) out.push('a ledger entry without a transaction id');
+  if (new Set(txIds).size !== txIds.length) out.push('a transaction id is in the ledger twice');
+  for (const e of paid.ledger) {
+    const g = e.gave;
+    if (!g || ![g.stones, g.sparks, g.readyStones, g.readySparks].every(whole) || !(g.card === null || (whole(g.card) && g.card >= 1)) || typeof g.banked !== 'boolean') out.push(`ledger entry ${e.txId}: what it gave cannot be read`);
+    if (typeof e.seen !== 'boolean' || typeof e.product !== 'string' || typeof e.quote !== 'string' || !(e.purchasedMs === null || Number.isFinite(e.purchasedMs))) out.push(`ledger entry ${e.txId}: a field of the wrong kind`);
+    if (quoteNo(e.quote) > paid.n) out.push(`ledger entry ${e.txId} took quote ${e.quote}, numbered above merge.paid.n = ${paid.n}`);
+  }
+  const ids = paid.pending.map((q) => q.id);
+  if (new Set(ids).size !== ids.length) out.push('two quotes share an id');
+  for (const q of paid.pending) {
+    const name = `quote ${q.id}`;
+    if (!(quoteNo(q.id) >= 1)) out.push(`${name}: its id is not q<n>`);
+    else if (quoteNo(q.id) > paid.n) out.push(`${name} is numbered above merge.paid.n = ${paid.n}`);
+    if (!text(q.product)) out.push(`${name}: no product`);
+    if (!['open', 'waiting', 'old'].includes(q.state) || !(q.wait === null || q.wait === 'pending' || q.wait === 'unconfirmed') || typeof q.told !== 'boolean') out.push(`${name}: its state, its wait or its told mark cannot be read`);
+    if (!(Number.isFinite(q.atMs) && q.atMs >= 0 && Number.isFinite(q.askedMs) && q.askedMs >= 0)) out.push(`${name}: a time that is no time`);
+    if (!Array.isArray(q.known) || !q.known.every(text)) out.push(`${name}: its known ids are not a list of ids`);
+    else for (const e of paid.ledger) if (e.product === q.product && !q.known.includes(e.txId)) out.push(`${name} does not know the granted transaction ${e.txId} of its product`);
+    const w = q.what;
+    if (w?.kind === 'pack' ? !(whole(w.stones) && w.stones > 0) : w?.kind === 'moonPack' ? !(whole(w.shown) && w.shown <= cap) : w?.kind === 'moonCard' ? !(whole(w.card) && w.card >= 1) : true) out.push(`${name}: what it froze cannot be read: ${JSON.stringify(w)}`);
+    // A Moon Card is quoted for the card the player is on, and the card's number only rises.
+    else if (w.kind === 'moonCard' && card && w.card > card.n) out.push(`${name} names card ${w.card}, above the current card ${card.n}`);
+  }
   return out;
 }
 
@@ -669,8 +914,9 @@ export function testPrng(seed: number): () => number {
  * One action of a simple player (not the balance bot): with `pick` (a number in [0, 1) from the
  * caller's PRNG) it tries, in a mix, a delivery of a good some line wants, the lowest merge, any
  * purchase or button of 2.5, a Basket sale (and sometimes its undo), "Not tonight", a rewarded
- * ad's reward, a gift box, the season close, and what Moonstones buy (a coin pouch, Lucky Sparks, an
- * ad's reward) with the daily gift. Every call goes through the rules' public index, so a
+ * ad's reward, a gift box, the season close, what Moonstones buy (a coin pouch, Lucky Sparks, an
+ * ad's reward) with the daily gift, and the Loyalty Card's Claim and "Next card". Every call goes
+ * through the rules' public index, so a
  * long run of it exercises every path by which cash and the board change. Returns the new game
  * (the same object when the chosen action was refused).
  */
@@ -730,7 +976,10 @@ export function playOnce(cfg: R.MergeConfig, g: R.MergeGame, pick: number, event
   if (r < 0.97) return R.buySparks(cfg, g, Math.floor(u * cfg.merge.shop.sparks.length), events);
   if (r < 0.978) return R.takeAdWithStones(cfg, g, nth(['fillLine', 'gearRush', 'callDragon'] as const, u), undefined, events);
   if (r < 0.988) return R.grantAd(cfg, g, u < 0.5 ? 'stones' : 'giftDouble', undefined, events);
-  return R.claimDaily(cfg, g, fixtureDay(g), u < 0.3, events);
+  if (r < 0.996) return R.claimDaily(cfg, g, fixtureDay(g), u < 0.3, events);
+  // The Loyalty Card (docs/design/market-round2.md 3.1): a Claim, and "Next card" (both refused in a game without a card).
+  if (r < 0.998) return R.claimCard(cfg, g, events);
+  return R.nextCard(cfg, g, events);
 }
 
 /** The fixtures' wall clock for the daily gift: 150 times the play clock on top of FIXTURE_NOW, so a UTC day passes every 576 s of play. */

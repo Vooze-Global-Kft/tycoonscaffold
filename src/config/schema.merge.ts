@@ -128,6 +128,9 @@ export const SeasonRowSchema = z.object({
 
 const lineOdds = z.tuple([prob, prob, prob]).refine(([a, b, c]) => Math.abs(a + b + c - 1) < 1e-9, 'line odds must add up to 1');
 
+/** One side of a Loyalty Card reward (docs/design/market-round2.md 3.1): Moonstones and Lucky Sparks, fixed and whole, and nothing else. */
+export const CardSideSchema = z.strictObject({ stones: int.min(0).default(0), sparks: int.min(0).default(0) });
+
 export const MergeSchema = z.object({
   /** The six chains, Grill first (spec 2.2). */
   chains: z.array(MergeChainSchema).length(6),
@@ -375,6 +378,18 @@ export const MergeSchema = z.object({
     welcome: z.string().default('night_welcome'),
     seal: z.string().default('night_masters_seal'),
     bundle: z.string().default('night_owl_bundle'),
+    /**
+     * docs/design/market-round2.md section 1 (Decision M59): the consumables, each of the shared
+     * kind `quoted` and granted by its transaction's id (src/engine/merge/paid.ts). The block says
+     * what each one is, so nothing in the rules or the screens tells a pack by its kind: `packs`,
+     * the packs of Moonstones, smallest first (a pack's `value` is its Moonstones); `moonPack`, the
+     * Moon Pack (section 4); `moonCard`, the Moon Card of one Loyalty Card (section 3). A named
+     * product need not be sold, as the six above. Promises once shipped: an id here is never
+     * removed or given another kind, and a pack's `value` never changes (another amount is a new id).
+     */
+    packs: z.array(z.string()).default([]),
+    moonPack: z.string().default('night_moon_pack'),
+    moonCard: z.string().default('night_moon_card'),
   }).prefault({}),
   /**
    * Moonstones (docs/design/market-monetization.md): the premium currency, kept in the shared
@@ -430,6 +445,39 @@ export const MergeSchema = z.object({
     sealPay: z.number().min(1).default(1.5),
     /** After this many rewarded ads watched, the ad buttons name the ad skip (while it is not owned). */
     adSkipHintAfter: int.min(0).default(3),
+    /**
+     * docs/design/market-round2.md 3.1 and 4.1: the first paid tickets of a game mark no card and add
+     * nothing to the Moon Pack (the opening, the starter offer and the first gift box come first).
+     * Both have started once this many tickets are paid; the next ticket is the first to count.
+     */
+    startAfterTickets: int.min(0).default(30),
+    /**
+     * The Loyalty Card (section 3, Decision M61; rules: src/engine/merge/card.ts). `marks`: what a
+     * paid ticket and the Parade's gold ticket mark. `tiers`: the rewards, each at a count of marks
+     * on the card (`at`, strictly rising) with a free side and a Moon side. An empty list turns the
+     * whole card off, which is the default: the shipped table is in ./merge.content.ts.
+     * A side is a fixed whole number of Moonstones and of Lucky Sparks and nothing else: the objects
+     * are strict, so a clock, a stock or anything random on a reward does not parse (the stores'
+     * rating answers rest on it). Promises once shipped: no step is removed and no side lowered.
+     */
+    card: z.strictObject({
+      marks: z.strictObject({ ticket: int.min(0).default(1), gold: int.min(0).default(3) }).prefault({}),
+      tiers: z.array(z.strictObject({ at: int.positive(), free: CardSideSchema.prefault({}), moon: CardSideSchema.prefault({}) })).default([]),
+    }).prefault({}),
+    /**
+     * The Moon Pack (section 4, Decision M62; rules: src/engine/merge/moonPack.ts): what a paid
+     * ticket and the gold ticket add to it, what the first one of a game starts with, from how many
+     * Moonstones it is for sale and how many it holds at most. It has no clock (strict: nothing else
+     * parses). Promises once shipped: the cap is never lowered, `min` never raised, `ticket` and
+     * `gold` never lowered.
+     */
+    moonPack: z.strictObject({
+      ticket: int.min(0).default(1),
+      gold: int.min(0).default(3),
+      start: int.min(0).default(200),
+      min: int.positive().default(300),
+      cap: int.positive().default(600),
+    }).prefault({}),
   }).prefault({}),
   // --- META (rules package META: lanterns, seasons, gift boxes, advice; added, nothing above changed) ---
   /** Rules numbers only the META files read (src/engine/merge/{lanterns,season,gift,advice,hints}.ts). */
@@ -563,7 +611,19 @@ export function lintMerge(m: MergeContent): string[] {
     if (b.sparks <= a.sparks || b.stones / b.sparks > a.stones / a.sparks + 1e-9) out.push(`shop.sparks[${i}] must hold more Lucky Sparks than the pack before it, at no more Moonstones a Spark`);
   }
   if (!m.shop.daily.some((d) => d.stones > 0)) out.push('shop.daily gives no Moonstones on any day');
-  if (new Set([m.products.awnings, m.products.lateHours, m.products.quietEvening, m.products.welcome, m.products.seal, m.products.bundle]).size !== 6) out.push('products: the six product ids the rules read must differ');
+  const named = [m.products.awnings, m.products.lateHours, m.products.quietEvening, m.products.welcome, m.products.seal, m.products.bundle, m.products.moonPack, m.products.moonCard, ...m.products.packs];
+  if (new Set(named).size !== named.length) out.push('products: the product ids the rules read must differ (the six that last for good, the Moon Pack, the Moon Card and every pack of products.packs)');
+  // docs/design/market-round2.md 3.3 and 4.2: the Loyalty Card's and the Moon Pack's numbers are rules too.
+  const { card, moonPack } = m.shop;
+  if (!(m.shop.startAfterTickets > m.shop.welcomeAfterTickets)) out.push(`shop.startAfterTickets = ${m.shop.startAfterTickets} must be above shop.welcomeAfterTickets = ${m.shop.welcomeAfterTickets}: the starter offer comes before the Loyalty Card and the Moon Pack`);
+  if (!(card.marks.ticket >= 1 && card.marks.ticket <= card.marks.gold)) out.push(`shop.card.marks: a ticket marks ${card.marks.ticket} and the gold ticket ${card.marks.gold}; it must be 1 <= ticket <= gold`);
+  for (let i = 1; i < card.tiers.length; i++) {
+    if (card.tiers[i].at <= card.tiers[i - 1].at) out.push(`shop.card.tiers[${i}].at = ${card.tiers[i].at} is not above the reward before it (${card.tiers[i - 1].at}): the counts of marks rise strictly`);
+  }
+  if (card.tiers.length > 60) out.push(`shop.card.tiers has ${card.tiers.length} rewards: a card holds at most 60`);
+  if (card.tiers.length && !card.tiers.some((t) => t.free.stones > 0 || t.free.sparks > 0)) out.push('shop.card.tiers: the free side gives nothing on any reward (the Loyalty Card is free and part of play)');
+  if (!(moonPack.ticket >= 1 && moonPack.ticket <= moonPack.gold)) out.push(`shop.moonPack: a ticket adds ${moonPack.ticket} and the gold ticket ${moonPack.gold}; it must be 1 <= ticket <= gold`);
+  if (!(moonPack.start <= moonPack.min && moonPack.min <= moonPack.cap)) out.push(`shop.moonPack: start ${moonPack.start}, min ${moonPack.min}, cap ${moonPack.cap}; it must be 0 <= start <= min <= cap`);
   const l19 = m.lanterns.find((l) => l.effect.type === 'giftEvery');
   if (l19) out.push(`lantern ${l19.n}: the effect giftEvery (an absolute N) is replaced by giftEveryMult 0.8 (Decision M24: a fifth sooner)`);
   return out;
@@ -575,26 +635,54 @@ export interface MergeSoldProduct {
   kind: string;
   value?: number;
   contents?: readonly { type: string; amount?: number }[];
+  /** The listed price ("$4.99"): what the rate rules below compare. A player's price is the store's own. */
+  fallbackPrice?: string;
+}
+
+/** The shared product kind of a consumable the mode grants by its transaction's id (docs/design/market-round2.md 1.2). */
+const QUOTED = 'quoted';
+
+/** A listed price ("$4.99", "4,99 €") as a number, or null when there is none to read. The lints compare listed prices only. */
+export function listedPrice(text: string | undefined): number | null {
+  const m = /(\d+(?:[.,]\d{1,2})?)/.exec(text ?? '');
+  if (!m) return null;
+  const v = Number(m[1].replace(',', '.'));
+  return Number.isFinite(v) && v > 0 ? v : null;
 }
 
 /**
  * Cross-field checks between the block's `products` and what the game really sells
- * (`monetization.iap.products`; docs/design/market-monetization.md), for the game-data lint. A merge
- * game's rules read only what is checked here, so anything else on sale would take money for
- * nothing:
+ * (`monetization.iap.products`; docs/design/market-monetization.md and market-round2.md), for the
+ * game-data lint. A merge game's rules read only what is checked here, so anything else on sale
+ * would take money for nothing:
  * - only the kinds the merge rules honour may be sold: cosmetic, unlock, skipAds, gems, starterPack
- *   (a `multiplier`, `timeWarp`, `noAds`, `deal`, `clearance` or `hoursOfIncome` product is read by
- *   no merge rule);
+ *   and quoted (a `multiplier`, `timeWarp`, `noAds`, `deal`, `clearance` or `hoursOfIncome` product
+ *   is read by no merge rule);
  * - each product the block names, when it is sold, has the kind its rule expects;
- * - a sold `unlock` or `cosmetic` is one the block names (else it changes nothing);
+ * - a sold `unlock` or `cosmetic` is one the block names (else it changes nothing), and a sold
+ *   `quoted` product is a pack, the Moon Pack or the Moon Card of the block (else no rule could
+ *   quote or grant it);
  * - the starter pack's contents are Moonstones only (a cash reward would enter the purse outside
  *   the coin sources, 2.3; cards and chests do not exist here), and some;
  * - a pack of Moonstones holds a whole number of them, and with packs on sale there is something
  *   to spend them on.
+ * Since market-round2.md (a rule that concerns a product applies only when that product is sold;
+ * every rate is Moonstones a dollar at the LISTED prices):
+ * - a game that sells a quoted product sells no `gems` and no `timeWarp` product (1.3: on the quote
+ *   route a waiting buyer is told the purchase arrives once approved, which the plain route cannot keep);
+ * - the packs of `products.packs` come smallest first, and a larger pack is never fewer Moonstones
+ *   a dollar (2);
+ * - the order of the ladder that is meant (2): the largest pack < the full Moon Pack < a whole
+ *   card's Moon side;
+ * - the Moon Pack is for sale only from more Moonstones than its price buys as a pack (4.2);
+ * - with the Moon Card sold there is a card, every reward has a Moon side, and the Moon side in all
+ *   is at least what the Moon Card's price buys as a pack (3.3);
+ * - Moonstones cannot buy Moonstones (3.3): what a gold ticket and a ticket are worth in marks and
+ *   in the Moon Pack stays below what "Call the dragon" and "Fill one line" cost.
  */
 export function lintMergeProducts(m: MergeContent, sold: readonly MergeSoldProduct[]): string[] {
   const out: string[] = [];
-  const ALLOWED = ['cosmetic', 'unlock', 'skipAds', 'gems', 'starterPack'];
+  const ALLOWED = ['cosmetic', 'unlock', 'skipAds', 'gems', 'starterPack', QUOTED];
   const expect: Record<string, string> = {
     [m.products.awnings]: 'cosmetic',
     [m.products.lateHours]: 'unlock',
@@ -602,24 +690,90 @@ export function lintMergeProducts(m: MergeContent, sold: readonly MergeSoldProdu
     [m.products.welcome]: 'starterPack',
     [m.products.seal]: 'unlock',
     [m.products.bundle]: 'unlock',
+    [m.products.moonPack]: QUOTED,
+    [m.products.moonCard]: QUOTED,
+    ...Object.fromEntries(m.products.packs.map((id) => [id, QUOTED])),
   };
+  const sellsQuoted = sold.some((p) => p.kind === QUOTED);
   for (const p of sold) {
     if (!ALLOWED.includes(p.kind)) out.push(`product "${p.id}" is of kind ${p.kind}, which no merge rule reads: a merge game sells only ${ALLOWED.join(', ')}`);
     const want = expect[p.id];
     if (want && p.kind !== want) out.push(`product "${p.id}" must be of kind ${want} (it is ${p.kind}): the rules read it as merge.products names it`);
     if (!want && (p.kind === 'unlock' || p.kind === 'cosmetic')) out.push(`product "${p.id}" (${p.kind}) is named by no field of merge.products: it would change nothing`);
+    if (!want && p.kind === QUOTED) out.push(`product "${p.id}" (${QUOTED}) is named by no field of merge.products (packs, moonPack, moonCard): no rule could quote or grant it`);
+    if (sellsQuoted && (p.kind === 'gems' || p.kind === 'timeWarp')) out.push(`product "${p.id}" is of kind ${p.kind} in a game that sells a ${QUOTED} product: a purchase that waits is told there "it arrives once it is approved", which only a product granted by its transaction's id (or one kept for good) can keep`);
     if (p.kind === 'starterPack') {
       if (p.id !== m.products.welcome) out.push(`product "${p.id}" is a starterPack but merge.products.welcome is "${m.products.welcome}"`);
       const contents = p.contents ?? [];
       if (!contents.length) out.push(`product "${p.id}": a merge game's starter pack lists its Moonstones in "contents" (the shared default would also sell "no ads", which this game never shows)`);
       for (const c of contents) if (c.type !== 'gems' || !((c.amount ?? 0) > 0)) out.push(`product "${p.id}": a starter pack's contents are Moonstones only ({ "type": "gems", "amount": n }), not ${c.type}`);
     }
-    if (p.kind === 'gems' && !(Number.isInteger(p.value) && (p.value as number) > 0)) out.push(`product "${p.id}": a pack of Moonstones needs a whole positive "value"`);
+    const pack = p.kind === 'gems' || m.products.packs.includes(p.id);
+    if (pack && !(Number.isInteger(p.value) && (p.value as number) > 0)) out.push(`product "${p.id}": a pack of Moonstones needs a whole positive "value"`);
   }
-  const sellsStones = sold.some((p) => p.kind === 'gems' || p.kind === 'starterPack');
+  const sellsStones = sold.some((p) => p.kind === 'gems' || p.kind === 'starterPack' || p.kind === QUOTED);
   if (sellsStones && m.shop.pouches.length + m.shop.sparks.length === 0) out.push('Moonstones are sold but merge.shop lists nothing to spend them on');
   const ids = sold.map((p) => p.id);
   if (new Set(ids).size !== ids.length) out.push('monetization.iap.products lists a product id twice');
+
+  // --- docs/design/market-round2.md: the rates, at the listed prices (each rule only for a product that is sold) ---
+  const listed = (id: string) => sold.find((p) => p.id === id) ?? null;
+  const priceOf = (p: MergeSoldProduct | null) => (p ? listedPrice(p.fallbackPrice) : null);
+  const fig = (x: number) => (Math.round(x * 10) / 10).toFixed(1);
+  const quotedIds = [...m.products.packs, m.products.moonPack, m.products.moonCard];
+  for (const p of sold) if (quotedIds.includes(p.id) && priceOf(p) === null) out.push(`product "${p.id}" has no listed price to read ("fallbackPrice"): the rate rules compare the listed prices`);
+  /** The sold packs of the block, in its order, with their Moonstones and their price. */
+  const packs = m.products.packs.flatMap((id) => {
+    const p = listed(id);
+    const price = priceOf(p);
+    return p && price !== null && Number.isFinite(p.value) && (p.value as number) > 0 ? [{ id, stones: p.value as number, price, rate: (p.value as number) / price }] : [];
+  });
+  for (let i = 1; i < packs.length; i++) {
+    const a = packs[i - 1];
+    const b = packs[i];
+    if (b.stones <= a.stones) out.push(`products.packs: "${b.id}" holds ${b.stones} Moonstones, not more than the pack before it (${a.stones}): the packs come smallest first`);
+    if (b.rate < a.rate - 1e-9) out.push(`product "${b.id}" is ${fig(b.rate)} Moonstones a dollar at the listed prices, fewer than the pack before it (${fig(a.rate)}): a larger pack is never fewer Moonstones a dollar`);
+  }
+  /** What `price` buys as a pack at the best rate of any sold pack that costs no more, or null when none does. */
+  const asPack = (price: number) => {
+    const rates = packs.filter((p) => p.price <= price + 1e-9).map((p) => p.rate);
+    return rates.length ? price * Math.max(...rates) : null;
+  };
+  const { card, moonPack } = m.shop;
+  const moonPackPrice = priceOf(listed(m.products.moonPack));
+  const moonCardPrice = priceOf(listed(m.products.moonCard));
+  const sellsMoonPack = listed(m.products.moonPack) !== null;
+  const sellsMoonCard = listed(m.products.moonCard) !== null;
+  const freeStones = card.tiers.reduce((a, t) => a + t.free.stones, 0);
+  const moonStones = card.tiers.reduce((a, t) => a + t.moon.stones, 0);
+  if (sellsMoonPack && moonPackPrice !== null) {
+    const need = asPack(moonPackPrice);
+    if (need !== null && !(moonPack.min > need + 1e-9)) out.push(`shop.moonPack.min = ${moonPack.min} is not more than the ${fig(need)} Moonstones its listed price buys as a pack: the Moon Pack is for sale only from more than a pack gives`);
+  }
+  if (sellsMoonCard) {
+    if (!card.tiers.length) out.push(`product "${m.products.moonCard}" (the Moon Card) is sold but shop.card.tiers is empty: there is no Loyalty Card to buy it for`);
+    card.tiers.forEach((t, i) => {
+      if (!(t.moon.stones > 0 || t.moon.sparks > 0)) out.push(`shop.card.tiers[${i}]: the Moon side gives nothing; with the Moon Card on sale every reward has a second one`);
+    });
+    const need = moonCardPrice !== null ? asPack(moonCardPrice) : null;
+    if (need !== null && moonStones < need - 1e-9) out.push(`shop.card.tiers: the Moon side gives ${moonStones} Moonstones in all, fewer than the ${fig(need)} the Moon Card's listed price buys as a pack`);
+  }
+  // The order that is meant (section 2): the two products that play fills are the best rates.
+  const ladder: { what: string; rate: number }[] = [];
+  const top = packs[packs.length - 1];
+  if (top) ladder.push({ what: `the largest pack ("${top.id}")`, rate: top.rate });
+  if (sellsMoonPack && moonPackPrice !== null) ladder.push({ what: 'the full Moon Pack (shop.moonPack.cap)', rate: moonPack.cap / moonPackPrice });
+  if (sellsMoonCard && moonCardPrice !== null && card.tiers.length) ladder.push({ what: "a whole card's Moon side (shop.card.tiers)", rate: moonStones / moonCardPrice });
+  for (let i = 1; i < ladder.length; i++) {
+    if (!(ladder[i - 1].rate < ladder[i].rate - 1e-9)) out.push(`${ladder[i].what} is ${fig(ladder[i].rate)} Moonstones a dollar at the listed prices, not more than ${ladder[i - 1].what} at ${fig(ladder[i - 1].rate)}: the order that is meant is the largest pack < the full Moon Pack < the Moon Card`);
+  }
+  // Moonstones cannot buy Moonstones: V is what a mark is worth over a whole card.
+  const last = card.tiers[card.tiers.length - 1];
+  const V = last ? (freeStones + (sellsMoonCard ? moonStones : 0)) / last.at : 0;
+  const dragon = card.marks.gold * V + (sellsMoonPack ? moonPack.gold : 0);
+  if (!(dragon < m.shop.adStones.callDragon)) out.push(`"Call the dragon" costs ${m.shop.adStones.callDragon} Moonstones (shop.adStones.callDragon) and its gold ticket is worth ${fig(dragon)} in marks and in the Moon Pack: Moonstones must not buy Moonstones`);
+  const line = card.marks.ticket * V + (sellsMoonPack ? moonPack.ticket : 0);
+  if (!(line < m.shop.adStones.fillLine)) out.push(`"Fill one line" costs ${m.shop.adStones.fillLine} Moonstones (shop.adStones.fillLine) and the ticket it finishes is worth ${fig(line)} in marks and in the Moon Pack: Moonstones must not buy Moonstones`);
   return out;
 }
 

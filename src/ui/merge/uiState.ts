@@ -34,9 +34,15 @@ export type MergeSheet =
   | { type: 'seasonClose' }
   /** The Opening Night Pack, shown once by itself at a calm moment (market-monetization.md) and from the shop. */
   | { type: 'welcome' }
-  | { type: 'settings' };
-/** The spokes of 4.4 (full screen, opened only by a tap), and the Shop (M57: a full screen of its own, with tabs). */
-export type MergeSpoke = 'book' | 'lanterns' | 'season' | 'shop';
+  | { type: 'settings' }
+  /** "Purchases on this phone" (market-round2.md 5.6): the list of what was bought and what it gave, opened from Settings. */
+  | { type: 'purchases' };
+/**
+ * The spokes of 4.4 (full screen, opened only by a tap), the Shop (M57: a full screen of its own,
+ * with tabs) and the Loyalty Card's screen (M61, market-round2.md 5.3: opened by its chip and from
+ * the Shop's Offers; one full screen at a time, so from the Shop it takes the Shop's place).
+ */
+export type MergeSpoke = 'book' | 'lanterns' | 'season' | 'shop' | 'card';
 /** The Shop's tabs: offers and the daily gift; Moonstones and what they buy; rewarded ads; what is bought for good. */
 export type ShopTab = 'offers' | 'stones' | 'boosts' | 'forGood';
 

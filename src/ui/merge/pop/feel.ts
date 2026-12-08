@@ -27,8 +27,12 @@ export function denied(): void {
   fx.play('ui_denied');
 }
 
-/** 'none' is never pulsed (a part that takes a key but has nothing landing on it). */
-export type PulseKey = 'purse' | 'stones' | 'gift' | 'shop' | 'sparks' | 'goal' | 'none';
+/**
+ * 'none' is never pulsed (a part that takes a key but has nothing landing on it). 'loyalty' is the
+ * Loyalty Card's chip (a mark landed). There is no key for the Moon Pack on purpose: nothing flies
+ * to it and nothing bumps for it (docs/design/market-round2.md 5.0, 5.1).
+ */
+export type PulseKey = 'purse' | 'stones' | 'gift' | 'shop' | 'sparks' | 'goal' | 'loyalty' | 'none';
 
 const listeners = new Map<PulseKey, Set<(strength: number) => void>>();
 

@@ -9,8 +9,10 @@
  *   (`merge.perks`): `entitleMerge` sets it, `withMergeFields` and `reconcileMerge` re-derive it.
  * - `commitStones` is to Moonstones what `commitCash` is to coins: every Moonstone the mode gives or
  *   takes goes through it and is booked in `mstats.stones`. Moonstones live in the shared `gems`
- *   (whole numbers, kept across seasons); packs bought with money are added by the shared store
- *   (products of kind `gems`) and are not in the mode's ledger.
+ *   (whole numbers, kept across seasons). Since docs/design/market-round2.md a pack bought with
+ *   money is granted by the mode by its transaction's id and booked here as 'pack' (./paid.ts);
+ *   only the starter pack's Moonstones, and a pack of the shared kind `gems` in a game that still
+ *   sells one, are added by the shared store and are not in the mode's ledger.
  */
 import type { MergeConfig, MergeEvent, MergeGame, Owned, StoneSource } from './types';
 
@@ -73,7 +75,7 @@ export function commitStones(g: MergeGame, delta: number, source: StoneSource | 
   return { ...g, gems: Math.min(Number.MAX_SAFE_INTEGER, have + d), merge: { ...g.merge, mstats: { ...g.merge.mstats, stones } } };
 }
 
-/** Moonstones the mode gives (a lantern lit, a season closed, the daily gift, the ad, a new game): `commitStones` and the `stones` event. The same object for nothing. */
+/** Moonstones the mode gives (a lantern lit, a season closed, the daily gift, the ad, a new game, the Loyalty Card, a granted purchase): `commitStones` and the `stones` event. The same object for nothing. */
 export function giveStones(g: MergeGame, amount: number, from: StoneSource, events?: MergeEvent[]): MergeGame {
   if (!(amount > 0)) return g;
   const x = commitStones(g, amount, from);

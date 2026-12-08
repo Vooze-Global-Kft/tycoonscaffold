@@ -4,7 +4,7 @@
  *
  *   npx tsx scripts/content/merge-bot.ts --seed 12345 [--hours 12] [--bot active] [--act 1.5]
  *       [--sheet 3] [--seasons 10] [--set key=value ...] [--config file.json] [--json]
- *       [--days 21] [--table] [--quiet]
+ *       [--days 21] [--table] [--quiet] [--pouch] [--tickets]
  *
  * --act     seconds per action (default 2.0, the reference of Decision M30; report 1.5 and 2.5 beside it);
  *           --sheet the seconds after an action that opens a sheet (default act + 1)
@@ -22,12 +22,24 @@
  *           `tickets.lineOddsEarly[0]=0.55`, `festival[0]=[{"chain":0,"tier":8}]`); the value is JSON.
  * --config  a game.json (with "mode"), or {"merge": {...}}, or a partial merge block, laid over the
  *           shipped games/night-market/game.json (objects merged, arrays replaced)
- * --json    one line for scripts: { seed, rows, hardMissed, aimsMissed, summary, tables, traces }
+ * --json    one line for scripts: { seed, rows, hardMissed, aimsMissed, summary, tables, traces }; each of
+ *           `traces` (also with "compare" and --tickets) names its bot and habits, its coin sources and its
+ *           Moonstone ledger at the end of the run (`stones`: by source, and what was spent), which
+ *           build-night.py checks: no bot may hold a Moonstone from a pack, the Moon Pack or the Loyalty Card
  * --table   the worked tables of 2.12 and 3.3 and the season times of 8.5 (text)
  * --pouch   only the measurement the coin pouches' paces come from (docs/design/market-monetization.md):
  *           the active bot of this seed for 2 h 15 min; at minutes 10, 30, 60 and 120 the pace unit U and
  *           the coins of the following 10 minutes, as coins per minute / U (with --json: one line). The bot
  *           buys no pouch: this is what a player earns by playing, the thing a pouch is priced against.
+ * --tickets only the measurement the Loyalty Card and the Moon Pack are sized by (docs/design/market-round2.md
+ *           3.1 and section 6): the active bot of this seed for 12 hours of play, three times: plain, with the
+ *           habit notTonight ("Not tonight" whenever it is ready), and with the habit neverClose (the season
+ *           is never closed). It prints the filled tickets and the card's marks at the end of each hour and,
+ *           at hour 12, the two ratios of filled tickets, habit / plain (with --json: one line, with each
+ *           run's Moonstone ledger). No bot claims a reward or buys anything: these are what play alone
+ *           marks. build-night.py runs it on its five named seeds and reports the median ratio of each habit
+ *           as an aim (at most 1.20). (--hours N plays another whole number of hours; the ratios are then
+ *           at hour N.)
  *
  * Exit code 0 after a run (the gate is validate's and build-night.py's), 3 when the run stopped at a
  * rule that is not built yet (NotBuiltError: the message names it), 1 on a bad argument.
@@ -144,10 +156,17 @@ function printWorked(A: B.Trace) {
   for (const w of B.hoursOneToThree(A)) console.log(`| ${w.from} to ${w.to} | ${w.events.join(', ') || '-'} |`);
 }
 
+/**
+ * What build-night.py reads of one trace: the bot and its habits, the coin sources, and the Moonstone
+ * ledger at the end of the run (`stones`: by source, and what was spent). build-night.py refuses a
+ * trace that holds a Moonstone from a pack, the Moon Pack or either side of the Loyalty Card
+ * (market-round2.md section 6): the gates measure the game without paying and without claiming.
+ */
 function traceFacts(tr: B.Trace | undefined) {
   if (!tr) return null;
   const src = B.coinsBySource(tr);
-  return { kind: tr.kind, seconds: tr.t1 - tr.t0, unbooked: B.unbookedCoins(tr), sources: Object.keys(src), tickets: tr.tickets.filter((t) => t.filled !== null).length, income: B.income(tr, -Infinity, Infinity, true) };
+  const habits = (Object.keys(tr.habits) as (keyof B.BotHabits)[]).filter((h) => tr.habits[h]);
+  return { kind: tr.kind, habits, seconds: tr.t1 - tr.t0, unbooked: B.unbookedCoins(tr), sources: Object.keys(src), stones: tr.stones, tickets: tr.tickets.filter((t) => t.filled !== null).length, income: B.income(tr, -Infinity, Infinity, true) };
 }
 
 /** Minutes at which `--pouch` samples the pace unit, and the window after each, s. */
@@ -171,6 +190,58 @@ export function pouchSamples(cfg: R.MergeConfig, seed: number, act: number): { m
     if (U > 0) out.push({ minute, U, coins, perMinuteOverU: coins / (POUCH_WINDOW / 60) / U, season: a.merge.season });
   }
   return out;
+}
+
+/** The hours `--tickets` plays (market-round2.md section 6), and the three players it compares: the plain active bot and the two habits that fill more tickets without moving the game on (3.1). */
+export const TICKET_HOURS = 12;
+export const TICKET_PLAYERS: readonly { name: 'plain' | 'notTonight' | 'neverClose'; habits: B.BotHabits }[] = [
+  { name: 'plain', habits: {} },
+  { name: 'notTonight', habits: { notTonight: true } },
+  { name: 'neverClose', habits: { neverClose: true } },
+];
+
+export interface TicketRun {
+  player: (typeof TICKET_PLAYERS)[number]['name'];
+  /** Filled tickets, the gold ones among them and the card's marks at the end of each hour (counted from the trace). */
+  hours: ReturnType<typeof B.ticketsByHour>;
+  /** The rules' own counts in the state kept at the last hour, and whether the trace's count is the same. */
+  rules: { tickets: number; marks: number; agrees: boolean };
+  trace: NonNullable<ReturnType<typeof traceFacts>>;
+}
+
+/**
+ * `--tickets`: the three players of one seed, `hours` of play each, and at the last hour the filled
+ * tickets of each habit over the plain bot's. What a ticket marks is the rules' own (`cardMarksFor`,
+ * `shop.startAfterTickets`): with the Loyalty Card off the marks are 0 and the tickets still count.
+ */
+export function ticketRuns(cfg: R.MergeConfig, seed: number, act: number, hours = TICKET_HOURS): { runs: TicketRun[]; ratios: { notTonight: number; neverClose: number } } {
+  const rule: B.MarkRule = { startAfter: cfg.merge.shop.startAfterTickets, ticket: R.cardMarksFor(cfg, { gold: false }), gold: R.cardMarksFor(cfg, { gold: true }) };
+  const whole = Math.max(1, Math.floor(hours));
+  const keepAt = Array.from({ length: whole }, (_, i) => (i + 1) * 3600);
+  const runs = TICKET_PLAYERS.map(({ name, habits }): TicketRun => {
+    const run = B.runMergeBot(cfg, { kind: 'active', seed, act, hours: whole, habits, keepAt });
+    const rows = B.ticketsByHour(run.trace, whole, rule);
+    const last = rows[rows.length - 1];
+    const kept = run.states[whole * 3600] ?? run.game;
+    const rules = { tickets: kept.merge.feats.tickets, marks: kept.merge.card.marks };
+    return { player: name, hours: rows, rules: { ...rules, agrees: rules.tickets === last.tickets && rules.marks === last.marks }, trace: traceFacts(run.trace) as NonNullable<ReturnType<typeof traceFacts>> };
+  });
+  const at = (name: TicketRun['player']) => runs.find((r) => r.player === name)?.hours[whole - 1].tickets ?? 0;
+  const over = (name: TicketRun['player']) => (at('plain') > 0 ? at(name) / at('plain') : NaN);
+  return { runs, ratios: { notTonight: over('notTonight'), neverClose: over('neverClose') } };
+}
+
+function printTickets(seed: number, act: number, t: ReturnType<typeof ticketRuns>) {
+  const hours = t.runs[0].hours.length;
+  console.log(`merge bot · seed ${seed} · tickets · ${act} s an action · ${hours} h of play, three times: ${t.runs.map((r) => r.player).join(', ')}`);
+  console.log(`hour | ${t.runs.map((r) => pad(`${r.player}: tickets (gold) marks`, 34)).join(' | ')}`);
+  for (let h = 0; h < hours; h++) console.log(`${String(h + 1).padStart(4)} | ${t.runs.map((r) => pad(`${String(r.hours[h].tickets).padStart(5)} (${r.hours[h].gold}) ${r.hours[h].marks}`, 34)).join(' | ')}`);
+  console.log(`at hour ${hours}, filled tickets against the plain bot: notTonight × ${t.ratios.notTonight.toFixed(3)}, neverClose × ${t.ratios.neverClose.toFixed(3)} (the aim is on the median of the named seeds, at most 1.20: build-night.py)`);
+  for (const r of t.runs) {
+    if (!r.rules.agrees) console.log(`✖ ${r.player}: the trace counts ${r.hours[hours - 1].tickets} tickets and ${r.hours[hours - 1].marks} marks, the rules' own state ${r.rules.tickets} and ${r.rules.marks}`);
+  }
+  const held = t.runs.flatMap((r) => Object.entries(B.paidStones(r.trace.stones)).map(([source, n]) => `${r.player}: ${n} from ${source}`));
+  console.log(held.length ? `✖ a bot holds Moonstones it could only have bought or claimed: ${held.join(', ')}` : 'no Moonstone from a pack, the Moon Pack or the Loyalty Card in any ledger: the three players claim and buy nothing');
 }
 
 export function main(argv = process.argv.slice(2)): number {
@@ -203,9 +274,15 @@ export function main(argv = process.argv.slice(2)): number {
       else for (const x of samples) console.log(`seed ${seed} minute ${x.minute} (season ${x.season + 1}): U ${x.U.toFixed(0)}, coins of the next 10 min ${x.coins.toFixed(0)}, coins a minute / U ${x.perMinuteOverU.toFixed(3)}`);
       return 0;
     }
+    if (f.tickets === 'true') {
+      const t = ticketRuns(cfg, seed, act, f.hours !== undefined ? Number(f.hours) : TICKET_HOURS);
+      if (json) console.log(JSON.stringify({ seed, act, hours: t.runs[0].hours.length, tickets: Object.fromEntries(t.runs.map((r) => [r.player, r.hours])), rules: Object.fromEntries(t.runs.map((r) => [r.player, r.rules])), ratios: t.ratios, traces: t.runs.map((r) => r.trace), ms: Date.now() - started }));
+      else printTickets(seed, act, t);
+      return 0;
+    }
     if (bot === 'compare') {
-      const incomes = B.pairedIncomes(cfg, seed, act);
-      if (json) console.log(JSON.stringify({ seed, bot, act, incomes, ms: Date.now() - started }));
+      const { incomes, traces } = B.pairedRuns(cfg, seed, act);
+      if (json) console.log(JSON.stringify({ seed, bot, act, incomes, traces: traces.map((t) => traceFacts(t)), ms: Date.now() - started }));
       else console.log(`seed ${seed} at ${act} s an action:`, Object.entries(incomes).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(', '));
       return 0;
     }

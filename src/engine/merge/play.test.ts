@@ -15,6 +15,16 @@
  *      Moonstones), coin for coin; Moonstones only through their own ledger (`mstats.stones`), whole and
  *      never negative; everything Moonstones buy, the two new rewarded ads and the daily gift among the
  *      actions (docs/design/market-monetization.md);
+ *    - the Loyalty Card and the Moon Pack (docs/design/market-round2.md): a paid ticket marks the card and
+ *      adds to the Moon Pack exactly when each had started, nothing else moves them but the card's own
+ *      Claim and "Next card" (both among the actions, shown = given) and a granted purchase, never a tick
+ *      and never time away;
+ *    - the purchases (1.4): a Buy from the quote to the sheet's own result, a quote left with no answer,
+ *      each outcome of a sheet, a transaction arriving later (a fresh id, one already granted, one a quote
+ *      knew, one the store dates before any Buy), a listing (fresh, not fresh, far in the future), a
+ *      receipt and a line closed: each against what the screens can see, and after every step the step
+ *      invariants (at most three quotes of a product stand and three old ones in each group, the ledger
+ *      never shorter, every Moonstone booked, what the paid entries gave equal to what was booked as bought);
  *    - every ticket drawn (by the tick, the opening script or "Call the dragon") inside bounds (a)
  *      to (d) on the exact state it was drawn on (`checkBounds`);
  *    - a ticket's lines never change, its shown price never falls, and the paid price is the shown
@@ -24,10 +34,37 @@
  *    - tick(a + b) = tick(a) then tick(b), and = stepping event by event, around the actions.
  */
 import { describe, expect, it } from 'vitest';
-import { FIXTURE_NOW, fixtureDay, fixtureProblems, freshState, mergeFixtures, mergeTestConfig, testPrng } from '../fixtures/merge';
+import { FIXTURE_NOW, MERGE_TEST_ROUND2, fixtureDay, fixtureProblems, freshState, mergeFixtures, mergeSellingConfig, testPrng } from '../fixtures/merge';
 import * as R from '../merge';
 
-const cfg = mergeTestConfig();
+/**
+ * The frozen test content selling the second round's products (docs/design/market-round2.md), with a
+ * SHORT Loyalty Card (five rewards, full at 40 marks) so that the long player fills several cards and
+ * takes "Next card"; the Moon Pack as shipped. The scripted hand of part 1 never claims, so it plays
+ * as on the plain content.
+ */
+const cfg = mergeSellingConfig({
+  shop: {
+    ...MERGE_TEST_ROUND2.shop,
+    card: {
+      marks: { ticket: 1, gold: 3 },
+      tiers: [
+        { at: 4, free: { stones: 2, sparks: 0 }, moon: { stones: 10, sparks: 0 } },
+        { at: 10, free: { stones: 2, sparks: 0 }, moon: { stones: 10, sparks: 0 } },
+        { at: 18, free: { stones: 0, sparks: 1 }, moon: { stones: 12, sparks: 1 } },
+        { at: 28, free: { stones: 3, sparks: 0 }, moon: { stones: 10, sparks: 0 } },
+        { at: 40, free: { stones: 5, sparks: 1 }, moon: { stones: 20, sparks: 2 } },
+      ],
+    },
+  },
+});
+const CARD_FULL = 40;
+const P = cfg.merge.products;
+/** The eight products sold by quote (docs/design/market-round2.md 1.3). */
+const QUOTED: readonly string[] = [...P.packs, P.moonPack, P.moonCard];
+const HOUR_MS = 3_600_000;
+/** The device's clock and the store's for the purchases: the fixtures' wall clock (a day every 576 s of play), so the 24 hours of a waiting quote and the 72 store hours pass many times in a run. */
+const wall = (g: R.MergeGame) => Math.floor(fixtureDay(g));
 const INCOME: readonly R.CoinSource[] = ['ticket', 'gift', 'till', 'basket', 'away', 'pouch'];
 /** The sum of a ledger's entries (the Moonstone ledger `mstats.stones`). */
 const total = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b, 0);
@@ -340,7 +377,15 @@ type Kind =
   | 'stonesAd'
   | 'giftDouble'
   | 'daily'
-  | 'pack';
+  | 'claimCard'
+  | 'nextCard'
+  | 'buy'
+  | 'quote'
+  | 'settle'
+  | 'arrive'
+  | 'listing'
+  | 'seen'
+  | 'told';
 
 /** Lines and the highest shown price of every ticket seen, by id. */
 type Seen = Map<number, { lines: string; price: number }>;
@@ -356,6 +401,10 @@ interface Run {
   closes: number;
   ticks: number;
   splits: number;
+  /** Transaction ids made so far (each new one is `tx-<n>`). */
+  tx: number;
+  /** What the purchase actions came to, by case (`settle:pending`, `arrive:fresh:granted`, `gave:moonPack`, ...). */
+  paid: Map<string, number>;
 }
 
 const linesKey = (t: R.Ticket) => JSON.stringify(t.lines.map((l) => [l.c, l.k, !!l.stretch]));
@@ -365,10 +414,33 @@ const ok = { a: false, bOutput: false, bHand: false, c: false, d: false };
 function checkStep(run: Run, before: R.MergeGame, after: R.MergeGame, what: string): void {
   expect(fixtureProblems(cfg, after, { afterPlay: true }), what).toEqual([]);
   expect(Number.isFinite(after.cash) && after.cash >= 0, `${what}: cash ${after.cash}`).toBe(true);
-  // Moonstones: whole, never negative, every change booked by the mode (a pack bought with money is the shared store's: `pack`).
+  // Moonstones: whole, never negative, every change booked by the mode, a pack bought with money included (it is granted
+  // by its transaction's id and booked as 'pack': docs/design/market-round2.md 1.4).
   expect(Number.isInteger(after.gems) && after.gems >= 0, `${what}: gems ${after.gems}`).toBe(true);
-  if (!what.startsWith('pack ')) expect(after.gems - before.gems, `${what}: Moonstones moved`).toBe(total(after.merge.mstats.stones) - total(before.merge.mstats.stones));
+  expect(after.gems - before.gems, `${what}: Moonstones moved`).toBe(total(after.merge.mstats.stones) - total(before.merge.mstats.stones));
   expect(after.merge.perks, what).toEqual(R.perksFor(cfg, after.entitlements.products));
+  // The Loyalty Card and the Moon Pack move only in the player's own actions: never in a tick, never while away.
+  if (what.startsWith('tick ') || what.startsWith('away ')) {
+    expect(after.merge.card, what).toEqual(before.merge.card);
+    expect(after.merge.moonPack, what).toEqual(before.merge.moonPack);
+    expect(after.merge.paid, what).toBe(before.merge.paid);
+  }
+  // The purchases, after every step (the step invariants of 1.4): the ledger of granted transactions is never shorter
+  // and keeps its order; at most three quotes of a product stand and at most three old ones in each of its two groups;
+  // the Moonstones the paid entries gave are those booked as bought.
+  const led = after.merge.paid.ledger;
+  const was = before.merge.paid.ledger;
+  if (led !== was) expect(led.slice(0, was.length).map((e) => e.txId), `${what}: the ledger`).toEqual(was.map((e) => e.txId));
+  for (const product of new Set(after.merge.paid.pending.map((q) => q.product))) {
+    const qs = R.quotesOf(after, product);
+    expect(qs.filter((q) => q.state !== 'old').length, `${what}: quotes of ${product} standing`).toBeLessThanOrEqual(3);
+    expect(R.standingQuotes(after, product), what).toBe(qs.filter((q) => q.state !== 'old').length);
+    expect(qs.filter((q) => q.state === 'old' && q.wait !== null).length, `${what}: old quotes of ${product} that waited`).toBeLessThanOrEqual(3);
+    expect(qs.filter((q) => q.state === 'old' && q.wait === null).length, `${what}: old quotes of ${product} that were left`).toBeLessThanOrEqual(3);
+  }
+  const gave = (kind: R.PaidWhat['kind']) => led.reduce((a, e) => a + (e.what.kind === kind ? e.gave.stones : 0), 0);
+  expect(after.merge.mstats.stones.pack, `${what}: booked as packs`).toBe(gave('pack'));
+  expect(after.merge.mstats.stones.moonPack, `${what}: booked from the Moon Pack`).toBe(gave('moonPack'));
   if (after.merge.season === before.merge.season) {
     const a = before.merge.mstats.coins;
     const b = after.merge.mstats.coins;
@@ -447,6 +519,73 @@ function tickThreeWays(run: Run, g: R.MergeGame, dt: number, a: number): R.Merge
 /** Dyadic times keep the split exact (2.4; MECHANICS's note: equal clock values at the split points). */
 const q = (x: number) => Math.max(1 / 64, Math.round(x * 64) / 64);
 
+const count = (run: Run, what: string) => run.paid.set(what, (run.paid.get(what) ?? 0) + 1);
+
+/**
+ * The quote an arriving transaction belongs to, said as section 1.4 says it: never an id in the
+ * ledger; else the oldest quote of its product (the list's order) whose `known` lacks the id and
+ * whose `askedMs` is not more than an hour after the store's date of the transaction, when it has one.
+ */
+function quoteOf(g: R.MergeGame, a: { productId: string; txId: string; purchasedMs: number | null }): R.PendingQuote | null {
+  if (g.merge.paid.ledger.some((e) => e.txId === a.txId)) return null;
+  return g.merge.paid.pending.find((q) => q.product === a.productId && !q.known.includes(a.txId) && (a.purchasedMs === null || q.askedMs - a.purchasedMs <= HOUR_MS)) ?? null;
+}
+
+/**
+ * A transaction was granted to the quote `q`: the quote is gone, the ledger's new entry is its own,
+ * the other quotes of the product know the id, and what it gave is what the views showed on the
+ * game before it (`before`): a pack's Moonstones, the Moon Pack's contents and never less than the
+ * button showed, the Moon Card by the four cases of 1.4.
+ */
+function checkGranted(run: Run, before: R.MergeGame, after: R.MergeGame, q: R.PendingQuote, txId: string, own: boolean, what: string): void {
+  const m = before.merge;
+  const entry = after.merge.paid.ledger[after.merge.paid.ledger.length - 1];
+  expect(after.merge.paid.ledger.length, what).toBe(m.paid.ledger.length + 1);
+  expect(entry, what).toMatchObject({ txId, product: q.product, quote: q.id, what: q.what, seen: own });
+  expect(after.merge.paid.pending.some((p) => p.id === q.id), what).toBe(false);
+  expect(after.merge.paid.n, what).toBeGreaterThanOrEqual(m.paid.n);
+  for (const o of R.quotesOf(after, q.product)) expect(o.known, `${what}: ${o.id} knows the granted id`).toContain(txId);
+  const stones = R.stonesOf(after) - R.stonesOf(before);
+  const sparks = after.merge.luckySparks - m.luckySparks;
+  expect([entry.gave.stones, entry.gave.sparks], what).toEqual([stones, sparks]);
+  const none = { stones: 0, sparks: 0, card: null, banked: false, readyStones: 0, readySparks: 0 };
+  if (q.what.kind === 'pack') {
+    expect(q.what.stones, what).toBe(R.packStones(cfg, q.product));
+    expect(entry.gave, what).toEqual({ ...none, stones: q.what.stones });
+    expect([after.merge.card, after.merge.moonPack], what).toEqual([m.card, m.moonPack]);
+    count(run, 'gave:pack');
+  } else if (q.what.kind === 'moonPack') {
+    expect(entry.gave, what).toEqual({ ...none, stones: Math.max(m.moonPack.stones, q.what.shown) });
+    expect(q.what.shown, what).toBeGreaterThanOrEqual(cfg.merge.shop.moonPack.min);
+    expect(after.merge.moonPack, what).toEqual({ stones: 0, bought: m.moonPack.bought + 1 });
+    expect(after.merge.card, what).toEqual(m.card);
+    count(run, m.moonPack.stones >= q.what.shown ? 'gave:moonPack' : 'gave:moonPack:shown');
+  } else {
+    const v = R.cardView(cfg, before);
+    const quoted = q.what.card;
+    const hadOne = m.paid.ledger.some((e) => e.what.kind === 'moonCard' && e.gave.card === quoted && !e.gave.banked);
+    expect(quoted, what).toBeLessThanOrEqual(m.card.n);
+    expect(after.merge.moonPack, what).toEqual(m.moonPack);
+    if (quoted < m.card.n && !hadOne) {
+      // The card was left: its whole Moon side at once, and the card the player is on as it was.
+      expect(entry.gave, what).toEqual({ ...none, stones: v.moonAllStones, sparks: v.moonAllSparks, card: quoted });
+      expect(after.merge.card, what).toEqual(m.card);
+      count(run, 'gave:moonCard:whole');
+    } else if (!m.card.moon) {
+      expect(entry.gave, what).toEqual({ ...none, card: m.card.n, readyStones: v.moonNowStones, readySparks: v.moonNowSparks });
+      expect(after.merge.card, what).toEqual({ ...m.card, moon: true });
+      // What became ready is what the card's own Claim now gives more than before.
+      const now = R.cardView(cfg, after);
+      expect([now.claimStones - v.claimStones, now.claimSparks - v.claimSparks], what).toEqual([v.moonNowStones, v.moonNowSparks]);
+      count(run, quoted < m.card.n ? 'gave:moonCard:second' : 'gave:moonCard:on');
+    } else {
+      expect(entry.gave, what).toEqual({ ...none, banked: true });
+      expect(after.merge.card, what).toEqual({ ...m.card, banked: m.card.banked + 1 });
+      count(run, 'gave:moonCard:kept');
+    }
+  }
+}
+
 /** One random legal action of `kind`, with the rules' verdict checked against what the screens can see. */
 function actOnce(run: Run, kind: Kind, r: () => number): void {
   const g = run.g;
@@ -500,6 +639,16 @@ function actOnce(run: Run, kind: Kind, r: () => number): void {
         expect(e.coins).toBeGreaterThanOrEqual(run.seen.get(e.ticket.id)?.price ?? 0);
       }
       checkDrawn(run, out, ev, { scripted: true }); // the hedgehog of the opening script steps up at the first merge
+      // A paid ticket marks the card and adds to the Moon Pack exactly when each had started before the drop (ticket 30
+      // brings them, ticket 31 is the first to count); the gold ticket three times; their events come last.
+      const paidTicket = ev.find((e) => e.type === 'ticketPaid');
+      const marks = paidTicket?.type === 'ticketPaid' && R.cardStarted(cfg, g) ? R.cardMarksFor(cfg, paidTicket.ticket) : 0;
+      const added = paidTicket?.type === 'ticketPaid' && R.moonPackStarted(cfg, g) ? Math.min(cfg.merge.shop.moonPack.cap - m.moonPack.stones, R.moonPackAddFor(cfg, paidTicket.ticket)) : 0;
+      expect(out.merge.card, `${kind} at ${clock}: the card`).toEqual({ ...m.card, marks: m.card.marks + marks });
+      expect(out.merge.moonPack, `${kind} at ${clock}: the Moon Pack`).toEqual({ ...m.moonPack, stones: m.moonPack.stones + added });
+      expect(ev.filter((e) => e.type === 'cardMark').map((e) => (e.type === 'cardMark' ? [e.marks, e.total] : null))).toEqual(marks ? [[marks, m.card.marks + marks]] : []);
+      expect(ev.filter((e) => e.type === 'moonPackAdd').map((e) => (e.type === 'moonPackAdd' ? [e.stones, e.held] : null))).toEqual(added ? [[added, m.moonPack.stones + added]] : []);
+      if (marks || added) expect(ev.slice(ev.findIndex((e) => e.type === 'cardMark' || e.type === 'moonPackAdd')).every((e) => e.type === 'cardMark' || e.type === 'moonPackAdd')).toBe(true);
       break;
     }
     case 'undo': {
@@ -679,10 +828,201 @@ function actOnce(run: Run, kind: Kind, r: () => number): void {
       }
       break;
     }
-    case 'pack': {
-      // A pack of Moonstones bought with money: the shared store adds it to `gems` (not the mode's ledger).
-      out = { ...g, gems: g.gems + 80 };
-      refusedBy = false;
+    case 'buy': {
+      // A purchase from Buy to the sheet's own result, as the shared store runs it (docs/design/market-round2.md 1.4): the
+      // quote through the closures the store action hands to `buyQuoted`, with the ids the listing read at Buy shows, then
+      // the transaction that is new against them handed to the mode as that quote's own.
+      const product = r() < 0.5 ? P.packs[Math.floor(r() * P.packs.length)] : r() < 0.5 ? P.moonPack : P.moonCard;
+      const now = wall(g);
+      const why = R.paidRefusal(cfg, g, product, now);
+      const buy = R.paidClosures(product);
+      const quoted = buy.quote(cfg, g, now, m.paid.ledger.filter((e) => e.product === product).map((e) => e.txId), now) as R.MergeGame;
+      refusedBy = why !== null;
+      count(run, `buy:${why ?? 'sheet'}`);
+      if (refusedBy) {
+        expect(quoted, `buy at ${clock}: refused (${why})`).toBe(g);
+        expect(buy.quoteId()).toBeNull();
+        break;
+      }
+      const q = quoted.merge.paid.pending[quoted.merge.paid.pending.length - 1];
+      expect(q.id).toBe(buy.quoteId());
+      const txId = `tx-${++run.tx}`;
+      out = R.grantPaid(cfg, quoted, { productId: product, txId, purchasedMs: now + 1000, own: { atMs: now } });
+      checkGranted(run, g, out, q, txId, true, `buy ${product} at ${clock}`);
+      // The Buy reads what ITS purchase gave by its quote's id; nothing is left to tell, and the same transaction again gives nothing.
+      expect(R.paidEntry(out, buy.quoteId())).toBe(out.merge.paid.ledger[out.merge.paid.ledger.length - 1]);
+      expect(R.paidUnseen(cfg, out)).toBe(R.paidUnseen(cfg, out));
+      expect(R.grantPaid(cfg, out, { productId: product, txId, purchasedMs: now + 1000, own: { atMs: now } })).toBe(out);
+      expect(R.grantPaid(cfg, out, { productId: product, txId, purchasedMs: null, own: null })).toBe(out);
+      break;
+    }
+    case 'quote': {
+      // Buy, and the sheet is left with no answer yet (the app killed at it, or the store's answer still to come: `settle`).
+      const product = r() < 0.08 ? 'night_unknown' : QUOTED[Math.floor(r() * QUOTED.length)];
+      const now = wall(g);
+      // What the listing read at Buy shows for the product: its granted purchases, and now and then one of another save.
+      const known = m.paid.ledger.filter((e) => e.product === product).map((e) => e.txId);
+      if (r() < 0.4) known.push(`store-${++run.tx}`);
+      const why = R.paidRefusal(cfg, g, product, now);
+      out = R.quotePaid(cfg, g, product, now, known, now);
+      refusedBy = why !== null;
+      count(run, `quote:${why ?? 'made'}`);
+      const standing = R.quotesOf(g, product).filter((q) => q.state !== 'old');
+      if (!refusedBy) {
+        // What it froze is what the buttons show now, and nothing a player holds moved.
+        const kind = R.quotedKind(cfg, product);
+        const what = kind === 'moonPack' ? { kind, shown: R.moonPackView(cfg, g).stones } : kind === 'moonCard' ? { kind, card: R.cardView(cfg, g).n } : { kind, stones: R.packStones(cfg, product) };
+        const made = { id: `q${m.paid.n + 1}`, product, atMs: now, askedMs: now, known, state: 'open', wait: null, told: false, what };
+        expect(out.merge.paid, `quote ${product} at ${clock}`).toEqual({ pending: [...m.paid.pending, made], ledger: m.paid.ledger, n: m.paid.n + 1 });
+        expect({ ...out, merge: { ...out.merge, paid: m.paid } }).toEqual(g);
+        expect(standing.length).toBeLessThan(3);
+      } else if (why === 'notOnSale') expect(QUOTED.includes(product)).toBe(false);
+      else if (why === 'threeStand') expect(standing.length).toBe(3);
+      else if (why === 'waiting') expect(standing.some((q) => q.state === 'waiting' && now >= q.atMs && now - q.atMs < 24 * HOUR_MS)).toBe(true);
+      else if (why === 'moonPackBelowMin') expect(product === P.moonPack && !(R.moonPackView(cfg, g).started && R.moonPackView(cfg, g).forSale)).toBe(true);
+      else if (why === 'cardOff') expect(product === P.moonCard && !R.cardView(cfg, g).started).toBe(true);
+      else expect(product === P.moonCard && R.cardView(cfg, g).moon).toBe(true);
+      break;
+    }
+    case 'settle': {
+      // The outcome of a sheet, told to its quote by product and atMs; now and then to a quote that is not open any more, or to none.
+      const outcome = (['cancelled', 'declined', 'unavailable', 'unsaved', 'pending', 'unconfirmed'] as const)[Math.floor(r() * 6)];
+      const open = m.paid.pending.filter((q) => q.state === 'open');
+      const pool = open.length && r() < 0.85 ? open : m.paid.pending;
+      const picked = pool.length ? pool[Math.floor(r() * pool.length)] : null;
+      const name = picked ? { product: picked.product, atMs: picked.atMs } : { product: P.packs[0], atMs: 1 };
+      out = R.settlePaid(cfg, g, outcome, name);
+      // The quote the name means: the newest open one of that product made at that time.
+      const named = [...m.paid.pending].reverse().find((q) => q.product === name.product && q.atMs === name.atMs && q.state === 'open') ?? null;
+      refusedBy = !named;
+      if (named) {
+        const now = out.merge.paid.pending.find((q) => q.id === named.id);
+        if (outcome === 'unavailable' || outcome === 'unsaved') expect(now, `settle ${outcome} at ${clock}`).toBeUndefined();
+        else if (outcome === 'pending' || outcome === 'unconfirmed') expect(now, `settle ${outcome} at ${clock}`).toEqual({ ...named, state: 'waiting', wait: outcome });
+        else expect(now, `settle ${outcome} at ${clock}`).toEqual({ ...named, state: 'old', wait: null, told: true });
+        // Every other quote is as it was, but the oldest of the product's old quotes that were left, when a fourth joins them.
+        const others = m.paid.pending.filter((q) => q.id !== named.id);
+        const left = others.filter((q) => q.product === named.product && q.state === 'old' && q.wait === null);
+        const pushedOut = (outcome === 'cancelled' || outcome === 'declined') && left.length === 3 ? left[0].id : null;
+        expect(out.merge.paid.pending.filter((q) => q.id !== named.id)).toEqual(others.filter((q) => q.id !== pushedOut));
+        expect(out.merge.paid.ledger).toBe(m.paid.ledger);
+        expect({ ...out, merge: { ...out.merge, paid: m.paid } }).toEqual(g);
+        count(run, `settle:${outcome}`);
+        if (pushedOut) count(run, 'settle:fourth');
+      }
+      break;
+    }
+    case 'arrive': {
+      // A transaction handed over as a later arrival (the listener, a listing, the next start): with a fresh id, one already
+      // granted, one a quote knew, one the store dates long before any Buy of this game; mostly of a product a quote waits for.
+      const pend = m.paid.pending;
+      const product = pend.length && r() < 0.9 ? pend[Math.floor(r() * pend.length)].product : QUOTED[Math.floor(r() * QUOTED.length)];
+      const now = wall(g);
+      const u = r();
+      const led = m.paid.ledger;
+      const knew = R.quotesOf(g, product).flatMap((q) => q.known).filter((id) => !led.some((e) => e.txId === id));
+      let txId = `tx-${++run.tx}`;
+      let sub = 'fresh';
+      if (u < 0.12 && led.length) [txId, sub] = [led[Math.floor(r() * led.length)].txId, 'repeat'];
+      else if (u < 0.3 && knew.length) [txId, sub] = [knew[Math.floor(r() * knew.length)], 'known'];
+      else if (u > 0.88) sub = 'dated';
+      const purchasedMs = sub === 'dated' ? now - 400 * 24 * HOUR_MS : u > 0.7 ? null : now;
+      const a = { productId: product, txId, purchasedMs, own: null };
+      const q = quoteOf(g, a);
+      out = R.grantPaid(cfg, g, a);
+      refusedBy = !q;
+      count(run, `arrive:${sub}:${q ? 'granted' : 'none'}`);
+      if (q) {
+        checkGranted(run, g, out, q, txId, false, `arrive ${sub} ${product} at ${clock}`);
+        // A receipt tells it, last of those waiting; the same transaction again gives nothing.
+        const unseen = R.paidUnseen(cfg, out);
+        expect(unseen[unseen.length - 1]).toMatchObject({ txId, product, kind: q.what.kind });
+        expect(R.grantPaid(cfg, out, a)).toBe(out);
+      }
+      break;
+    }
+    case 'listing': {
+      // A listing was handed over (its arrivals first): fresh from the store with the store's own time, now or far in the
+      // future; the listener's report, which is not fresh; one whose time could not be read. The device's clock reads anything.
+      const now = wall(g);
+      const u = r();
+      const far = now + 400 * 24 * HOUR_MS;
+      const l = u < 0.5 ? { fresh: true, requestMs: now as number | null } : u < 0.8 ? { fresh: true, requestMs: far } : u < 0.9 ? { fresh: false, requestMs: far } : { fresh: true, requestMs: null };
+      out = R.afterListingPaid(cfg, g, { txs: [], ...l }, r() < 0.5 ? 0 : now * 3);
+      const turns = (q: R.PendingQuote) => l.fresh && l.requestMs !== null && q.state !== 'old' && l.requestMs - q.askedMs >= 72 * HOUR_MS;
+      refusedBy = !m.paid.pending.some(turns);
+      count(run, `listing:${u < 0.5 ? 'now' : u < 0.8 ? 'far' : 'idle'}:${refusedBy ? 'none' : 'old'}`);
+      if (!refusedBy) {
+        // One that waited keeps why and its line is still to be shown; a sheet that was left is old without a line;
+        // of each product's two groups the newest three are kept.
+        const aged = m.paid.pending.map((q): R.PendingQuote => (turns(q) ? { ...q, state: 'old', wait: q.state === 'waiting' ? q.wait : null, told: q.state !== 'waiting' } : q));
+        const kept = aged.filter((q, i) => q.state !== 'old' || aged.filter((o, k) => k > i && o.state === 'old' && o.product === q.product && (o.wait === null) === (q.wait === null)).length < 3);
+        expect(out.merge.paid.pending, `listing at ${clock}`).toEqual(kept);
+        if (kept.length < aged.length) count(run, 'listing:fourth');
+        expect(out.merge.paid.ledger).toBe(m.paid.ledger);
+        expect({ ...out, merge: { ...out.merge, paid: m.paid } }).toEqual(g);
+      }
+      break;
+    }
+    case 'seen': {
+      // The player taps a receipt: the oldest one waiting; now and then a purchase that needs none, or no purchase at all.
+      const unseen = R.paidUnseen(cfg, g);
+      const txId = unseen.length && r() < 0.8 ? unseen[0].txId : m.paid.ledger.length && r() < 0.5 ? m.paid.ledger[0].txId : 'tx-none';
+      out = R.markPaidSeen(cfg, g, txId);
+      refusedBy = !unseen.some((x) => x.txId === txId);
+      expect(unseen.map((x) => x.txId)).toEqual(m.paid.ledger.filter((e) => !e.seen).map((e) => e.txId));
+      if (!refusedBy) {
+        expect(R.paidUnseen(cfg, out).map((x) => x.txId)).toEqual(unseen.filter((x) => x.txId !== txId).map((x) => x.txId));
+        expect(out.merge.paid.pending).toBe(m.paid.pending);
+        expect({ ...out, merge: { ...out.merge, paid: m.paid } }).toEqual(g);
+      }
+      break;
+    }
+    case 'told': {
+      // The player closes the line "a purchase that was waiting has not arrived" of a product (one that shows it, mostly).
+      const now = wall(g);
+      const lapsed = QUOTED.filter((id) => R.paidView(cfg, g, id, now).lapsed);
+      const product = lapsed.length && r() < 0.8 ? lapsed[Math.floor(r() * lapsed.length)] : QUOTED[Math.floor(r() * QUOTED.length)];
+      out = R.markLapsedTold(cfg, g, product);
+      refusedBy = !lapsed.includes(product);
+      expect(lapsed.includes(product)).toBe(m.paid.pending.some((q) => q.product === product && q.state === 'old' && !q.told));
+      if (!refusedBy) {
+        expect(R.paidView(cfg, out, product, now).lapsed).toBe(false);
+        // The quotes are all still there, as matchable as before: only the mark moved.
+        expect(out.merge.paid.pending.map((q) => ({ ...q, told: false }))).toEqual(m.paid.pending.map((q) => ({ ...q, told: false })));
+        expect(out.merge.paid.ledger).toBe(m.paid.ledger);
+      }
+      break;
+    }
+    case 'claimCard': {
+      // The Loyalty Card's Claim: what its button shows (`cardView`) is what is given, once.
+      const v = R.cardView(cfg, g);
+      out = R.claimCard(cfg, g, ev);
+      refusedBy = v.waiting === 0;
+      if (!refusedBy) {
+        expect(R.stonesOf(out), `claim at ${clock}`).toBe(R.stonesOf(g) + v.claimStones);
+        expect(out.merge.luckySparks).toBe(m.luckySparks + v.claimSparks);
+        expect(out.merge.card).toEqual({ ...m.card, claimedFree: v.reached, claimedMoon: m.card.moon ? v.reached : m.card.claimedMoon });
+        expect(ev[0]).toEqual({ type: 'cardClaimed', free: v.claimFree, moon: v.claimMoon, stones: v.claimStones, sparks: v.claimSparks });
+        expect(out.merge.mstats.stones.card + out.merge.mstats.stones.moon).toBe(m.mstats.stones.card + m.mstats.stones.moon + v.claimStones);
+        expect(R.claimCard(cfg, out)).toBe(out);
+        expect(R.cardView(cfg, out).waiting).toBe(0);
+      }
+      break;
+    }
+    case 'nextCard': {
+      // "Next card": only a full card; it claims what is left, carries the marks beyond the last reward and never waits.
+      const v = R.cardView(cfg, g);
+      out = R.nextCard(cfg, g, ev);
+      refusedBy = !v.full;
+      expect(v.full).toBe(m.card.marks >= CARD_FULL);
+      if (!refusedBy) {
+        expect(out.merge.card, `next card at ${clock}`).toEqual({ n: m.card.n + 1, marks: m.card.marks - CARD_FULL, moon: m.card.banked > 0, banked: Math.max(0, m.card.banked - 1), claimedFree: 0, claimedMoon: 0 });
+        expect(R.stonesOf(out)).toBe(R.stonesOf(g) + v.claimStones);
+        expect(out.merge.luckySparks).toBe(m.luckySparks + v.claimSparks);
+        expect(ev.at(-1)).toEqual({ type: 'cardNext', n: m.card.n + 1 });
+        expect(ev.some((e) => e.type === 'cardClaimed')).toBe(v.waiting > 0);
+      }
       break;
     }
     case 'away': {
@@ -700,6 +1040,17 @@ function actOnce(run: Run, kind: Kind, r: () => number): void {
   }
   if (refusedBy) expect(out, `${kind} at ${clock}: refused must return the same object`).toBe(g);
   else expect(out, `${kind} at ${clock}: accepted must return a new object`).not.toBe(g);
+  // Only a paid ticket and a granted purchase move the Moon Pack, and only a paid ticket, a Claim, "Next card" and a granted
+  // Moon Card the Loyalty Card (a close pays no ticket; an ad's filled line is never a ticket's last). What a grant did to
+  // them is checked where it is made (`checkGranted`).
+  const grants = kind === 'buy' || kind === 'arrive';
+  if (!ev.some((e) => e.type === 'ticketPaid') && !grants) {
+    expect(out.merge.moonPack, `${kind} at ${clock}`).toEqual(m.moonPack);
+    if (kind !== 'claimCard' && kind !== 'nextCard') expect(out.merge.card, `${kind} at ${clock}`).toEqual(m.card);
+  }
+  // Nothing but the purchase actions touches merge.paid (the very object stays), and a purchase action has no events.
+  if (PAID_KINDS.includes(kind)) expect(ev, `${kind} at ${clock}`).toEqual([]);
+  else expect(out.merge.paid, `${kind} at ${clock}`).toBe(m.paid);
   for (const e of ev) run.events.add(e.type);
   const tally = refusedBy ? run.refused : run.accepted;
   tally.set(kind, (tally.get(kind) ?? 0) + 1);
@@ -709,6 +1060,10 @@ function actOnce(run: Run, kind: Kind, r: () => number): void {
 
 /** The Moonstone kinds of the mix (docs/design/market-monetization.md). */
 const STONE_KINDS: readonly Kind[] = ['pouch', 'sparks', 'adStones', 'stonesAd', 'giftDouble', 'daily'];
+/** The Loyalty Card's two actions (docs/design/market-round2.md 3.1). */
+const CARD_KINDS: readonly Kind[] = ['claimCard', 'nextCard'];
+/** The purchase actions (docs/design/market-round2.md 1.4). */
+const PAID_KINDS: readonly Kind[] = ['buy', 'quote', 'settle', 'arrive', 'listing', 'seen', 'told'];
 
 /** The mix of actions: mostly a hand that plays (deliveries, merges, purchases), and every other action now and then. */
 const MIX: [Kind, number][] = [
@@ -739,7 +1094,15 @@ const MIX: [Kind, number][] = [
   ['stonesAd', 0.8],
   ['giftDouble', 1.2],
   ['daily', 0.8],
-  ['pack', 0.15],
+  ['claimCard', 1.2],
+  ['nextCard', 0.6],
+  ['buy', 0.6],
+  ['quote', 0.9],
+  ['settle', 0.8],
+  ['arrive', 1.1],
+  ['listing', 0.4],
+  ['seen', 0.3],
+  ['told', 0.3],
 ];
 
 function pickKind(r: () => number): Kind {
@@ -754,7 +1117,7 @@ function pickKind(r: () => number): Kind {
 
 function play(start: R.MergeGame, seed: number, actions: number): Run {
   const r = testPrng(seed);
-  const run: Run = { g: start, seen: new Map(), accepted: new Map(), refused: new Map(), drawn: 0, events: new Set(), closes: 0, ticks: 0, splits: 0 };
+  const run: Run = { g: start, seen: new Map(), accepted: new Map(), refused: new Map(), drawn: 0, events: new Set(), closes: 0, ticks: 0, splits: 0, tx: 0, paid: new Map() };
   checkStep(run, start, start, 'start');
   for (let n = 0; n < actions; n++) {
     let kind = pickKind(r);
@@ -776,7 +1139,7 @@ function play(start: R.MergeGame, seed: number, actions: number): Run {
 describe('a long random-but-legal player, checked after every action and tick', () => {
   const report = (name: string, run: Run) =>
     console.log(
-      `[play] ${name}: ${run.ticks} ticks over ${(clockOf(run.g) / 3600).toFixed(2)} h of play, season ${run.g.merge.season + 1}, ${run.closes} closes, ${run.drawn} tickets drawn, ${run.g.merge.feats.tickets} paid, ${run.g.merge.mstats.setups} "Setting up…", cash ${run.g.cash}; accepted ${JSON.stringify(Object.fromEntries(run.accepted))}; refused ${JSON.stringify(Object.fromEntries(run.refused))}`,
+      `[play] ${name}: ${run.ticks} ticks over ${(clockOf(run.g) / 3600).toFixed(2)} h of play, season ${run.g.merge.season + 1}, ${run.closes} closes, ${run.drawn} tickets drawn, ${run.g.merge.feats.tickets} paid, ${run.g.merge.mstats.setups} "Setting up…", cash ${run.g.cash}; accepted ${JSON.stringify(Object.fromEntries(run.accepted))}; refused ${JSON.stringify(Object.fromEntries(run.refused))}; purchases ${JSON.stringify(Object.fromEntries([...run.paid].sort()))}; ${run.g.merge.paid.ledger.length} granted, ${run.g.merge.paid.pending.length} quotes kept`,
     );
 
   it('from a new game: 6,000 actions over hours of play', () => {
@@ -796,6 +1159,29 @@ describe('a long random-but-legal player, checked after every action and tick', 
     }
     for (const k of ['stones', 'pouch', 'sparksBought', 'dailyClaimed', 'adForStones'] as R.MergeEvent['type'][]) expect(run.events.has(k), `event ${k}`).toBe(true);
     expect(run.g.merge.mstats.coins.pouch).toBeGreaterThan(0);
+    // The Loyalty Card's Claim and "Next card": each taken and each refused at least once; the card's and the Moon Pack's events seen.
+    for (const k of CARD_KINDS) {
+      expect(run.accepted.get(k) ?? 0, `accepted ${k}`).toBeGreaterThan(0);
+      expect(run.refused.get(k) ?? 0, `refused ${k}`).toBeGreaterThan(0);
+    }
+    for (const k of ['cardMark', 'cardClaimed', 'cardNext', 'moonPackAdd'] as R.MergeEvent['type'][]) expect(run.events.has(k), `event ${k}`).toBe(true);
+    expect(run.g.merge.card.n).toBeGreaterThan(1);
+    expect(run.g.merge.mstats.stones.card).toBeGreaterThan(0);
+    // The purchases: every action taken and refused at least once ...
+    for (const k of PAID_KINDS) {
+      expect(run.accepted.get(k) ?? 0, `accepted ${k}`).toBeGreaterThan(0);
+      expect(run.refused.get(k) ?? 0, `refused ${k}`).toBeGreaterThan(0);
+    }
+    // ... each outcome of a sheet; a transaction with a fresh id, one already granted, one a quote knew, one the store dates
+    // before any Buy; a listing far in the future that makes quotes old; each of the three things given, and a Moon Card in
+    // each of its cases but the rarest.
+    const cases = ['settle:cancelled', 'settle:declined', 'settle:unavailable', 'settle:unsaved', 'settle:pending', 'settle:unconfirmed', 'arrive:fresh:granted', 'arrive:fresh:none', 'arrive:repeat:none', 'arrive:known:none', 'arrive:dated:none', 'listing:far:old', 'listing:idle:none', 'buy:sheet', 'quote:made', 'quote:notOnSale', 'gave:pack', 'gave:moonPack', 'gave:moonCard:on'];
+    for (const k of cases) expect(run.paid.get(k) ?? 0, k).toBeGreaterThan(0);
+    // Nothing of the Moon Pack is the player's until it is bought: what was booked from it is what its purchases gave
+    // (`checkStep`, after every step), and the packs' Moonstones are in the ledger like every other.
+    expect(run.g.merge.mstats.stones.pack).toBeGreaterThan(0);
+    expect(run.g.merge.paid.ledger.length).toBeGreaterThan(20);
+    expect(run.g.gems).toBe(total(run.g.merge.mstats.stones));
     expect(clockOf(run.g)).toBeGreaterThan(3 * 3600);
     expect(run.g.merge.chains.filter((ch) => ch.open).length).toBeGreaterThanOrEqual(3);
   }, 600_000);

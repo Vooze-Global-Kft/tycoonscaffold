@@ -11,7 +11,7 @@
  * the rule files: docs/design/market-build-plan.md, "The seam".
  */
 export type * from './merge/types';
-export { BOARD_COLS, BOARD_ROWS, BOARD_CELLS, CHAINS, TIERS, MAX_TICK, SITE, EVENT_KINDS, TARGET_NONE, TARGET_COUNTER, TARGET_FESTIVAL, TARGET_BASKET } from './merge/types';
+export { BOARD_COLS, BOARD_ROWS, BOARD_CELLS, CHAINS, TIERS, MAX_TICK, SITE, EVENT_KINDS, TARGET_NONE, TARGET_COUNTER, TARGET_FESTIVAL, TARGET_BASKET, COUNT_MAX } from './merge/types';
 export { NotBuiltError } from './merge/notBuilt';
 
 // --- 2.3 derived values and streams (MECHANICS) ---
@@ -104,7 +104,76 @@ export {
   welcomeOffer,
   markWelcomeShown,
   adSkipHint,
+  /** A price in Moonstones as money (market-round2.md 5.8), and the pack whose price it is measured in. */
+  smallestPack,
+  stonesInMoney,
 } from './merge/shop';
+
+// --- the Loyalty Card and the Moon Pack (docs/design/market-round2.md sections 3 and 4) ---
+export {
+  /** A new game's card. */
+  NEW_CARD,
+  /** Whether the card shows and tickets mark it; what a paid ticket marks; the mark itself (`payTicket` calls it). */
+  cardStarted,
+  cardMarksFor,
+  cardTicket,
+  /** The player's two actions: Claim, and "Next card". */
+  claimCard,
+  nextCard,
+  /** What a granted Moon Card transaction does (the purchase rules call it); it returns what it gave. */
+  giveMoonCard,
+  /** Everything the chip, the Shop's line and the card's screen show; the thirty rows. */
+  cardView,
+  cardRows,
+} from './merge/card';
+export {
+  /** Whether the Moon Pack shows and tickets add to it; what a paid ticket adds; the addition itself (`payTicket` calls it). */
+  moonPackStarted,
+  moonPackAddFor,
+  moonPackTicket,
+  /** What a granted Moon Pack transaction does (the purchase rules call it); it returns what it gave. */
+  giveMoonPack,
+  /** Everything its picture, its card and its button show. */
+  moonPackView,
+} from './merge/moonPack';
+/**
+ * What the rules of play ask about the consumables: what the merge block says a product is (a pack, the Moon Pack, the
+ * Moon Card), a pack's Moonstones, and of the quotes of `merge.paid`: a product's quotes, how many stand, whether one
+ * stands, whether any is kept.
+ */
+export { quotedKind, packStones, quotesOf, standingQuotes, quoteStands, quoteKept } from './merge/quotes';
+/** The three blocks as a new game has them and as a save is read back (each by its own reader: market-round2.md 1.4, "Repair"). */
+export { freshKept, freshMoonPack, freshPaid, readCard, readMoonPack, readPaid, readKept } from './merge/repairKept';
+
+// --- every consumable is sold by its transaction's id (docs/design/market-round2.md 1.4, Decision M59) ---
+export {
+  /** The numbers of these rules (constants, not content): quotes of a product that may stand, the 24 hours, the 72 store hours, the hour of the date rule, old quotes kept in each group, rows of the list. */
+  PAID_MAX_STANDING,
+  PAID_WAIT_MS,
+  PAID_OLD_MS,
+  PAID_DATE_MS,
+  PAID_MAX_OLD,
+  PAID_LIST_MAX,
+  /** Why a Buy would open no sheet (null: a quote would be made), and the quote itself (the same object exactly when refused). */
+  paidRefusal,
+  quotePaid,
+  /** What became of the quote's sheet (the shared store's settle). */
+  settlePaid,
+  /** A transaction arrived (the mode's grantProduct), and a listing was handed over (its afterListing). */
+  grantPaid,
+  afterListingPaid,
+  /** The shared store's quote and settle functions for one Buy of one product, with the id of the quote it made; and the ledger entry that took a quote. */
+  paidClosures,
+  paidEntry,
+  /** The player closed a receipt; the player closed the line of a purchase that has not arrived. */
+  markPaidSeen,
+  markLapsedTold,
+  /** What the screens ask: one product's purchases, the receipts not yet shown, the list "Purchases on this phone". */
+  paidView,
+  paidUnseen,
+  paidList,
+} from './merge/paid';
+export type { QuoteOutcome, PaidRefusal, PaidView, PaidReceipt, PaidWaitingRow, PaidDoneRow, PaidList, PaidClosures } from './merge/paid';
 
 // --- 2.9 time away (MECHANICS) ---
 export { mergeOffline, mergeIncome, mergeActiveIncome, awayReportAlone, mergeAwayReports, awaySeconds, awayClosedForm, awayByEvents } from './merge/offline';

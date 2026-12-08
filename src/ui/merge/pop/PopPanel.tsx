@@ -56,17 +56,24 @@ export function Badge({ count, tone = 'ember', size = 18, style }: { count: numb
   );
 }
 
-/** A progress track: `value` of `of`, in a tone. */
-export function Meter({ value, of, tone = 'gold', height = 14, style }: { value: number; of: number; tone?: Tone; height?: number; style?: StyleProp<ViewStyle> }) {
+/**
+ * A progress track: `value` of `of`, in a tone. `mark` (on the same scale) draws one ink line across
+ * the track at a threshold the words beside it name ("for sale from 300" of 600). The smallest
+ * fill is the track's own height in points (a round dot), never a share of the track: 3 of 600 must
+ * not be drawn as 36.
+ */
+export function Meter({ value, of, tone = 'gold', height = 14, style, mark }: { value: number; of: number; tone?: Tone; height?: number; style?: StyleProp<ViewStyle>; mark?: number }) {
   const t = TONES[tone];
   const share = of > 0 ? Math.max(0, Math.min(1, value / of)) : 0;
+  const at = mark !== undefined && of > 0 ? Math.max(0, Math.min(1, mark / of)) : null;
   return (
     <View style={[styles.meter, { height, borderRadius: height / 2 }, style]}>
       {share > 0 ? (
-        <View style={[styles.meterFill, { width: `${Math.max(6, share * 100)}%`, borderRadius: height / 2, backgroundColor: t.face }]}>
+        <View style={[styles.meterFill, { width: `${share * 100}%`, minWidth: height - 2 * EDGE, borderRadius: height / 2, backgroundColor: t.face }]}>
           <View pointerEvents="none" style={[styles.meterGloss, { backgroundColor: fade(t.lift, 0.8) }]} />
         </View>
       ) : null}
+      {at !== null && at > 0 && at < 1 ? <View pointerEvents="none" style={[styles.meterMark, { left: `${at * 100}%` }]} /> : null}
     </View>
   );
 }
@@ -96,6 +103,7 @@ const styles = StyleSheet.create({
   meter: { backgroundColor: POP.well, borderWidth: EDGE, borderColor: POP.ink, overflow: 'hidden' },
   meterFill: { height: '100%', overflow: 'hidden' },
   meterGloss: { position: 'absolute', left: 0, right: 0, top: 0, height: '45%' },
+  meterMark: { position: 'absolute', top: 0, bottom: 0, width: EDGE, marginLeft: -EDGE / 2, backgroundColor: POP.ink },
   heading: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   rule: { flex: 1, height: 2, borderRadius: 1, backgroundColor: fade(POP.panelEdge, 0.55) },
 });

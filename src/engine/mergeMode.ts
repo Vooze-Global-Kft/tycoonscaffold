@@ -33,6 +33,25 @@ const asState = (g: R.MergeGame) => g as GameState;
 /** A save of a merge game always has `merge` after reconcile; a bare shared state (a test) gets one. */
 const run = (cfg: R.MergeConfig, g: GameState): R.MergeGame => (asGame(g).merge ? asGame(g) : R.withMergeFields(cfg, g));
 
+/**
+ * The last resort of `reconcile`, should the rules' own repair ever throw: a fresh board on the kept
+ * shared fields, with the Loyalty Card, the Moon Pack and `merge.paid` read from the save by the
+ * same three readers the repair uses (docs/design/market-round2.md 1.4, "Repair": what a purchase
+ * paid for, the quotes still waiting and every granted id outlive any fault of the board), and
+ * WITHOUT a new game's start Moonstones: the saved ones are in the shared fields already.
+ */
+function lastResort(cfg: R.MergeConfig, base: GameState, raw: unknown): R.MergeGame {
+  let saved: unknown;
+  try {
+    saved = (raw as { merge?: unknown } | null | undefined)?.merge;
+  } catch {
+    saved = undefined;
+  }
+  const clock = base.stats?.playSeconds;
+  const merge = { ...R.createMerge(cfg, typeof clock === 'number' && Number.isFinite(clock) ? clock : 0, base.rng ?? 0), perks: R.perksFor(cfg, base.entitlements?.products), ...R.readKept(cfg, saved) };
+  return { ...base, merge };
+}
+
 export const mergeEngineMode: EngineMode = {
   id: 'merge',
   saveTag: 'merge1',
@@ -43,8 +62,8 @@ export const mergeEngineMode: EngineMode = {
     try {
       return asState(R.reconcileMerge(cfg, base, raw));
     } catch {
-      // Never throws (EngineMode contract): a save the rules cannot read starts afresh.
-      return asState(R.withMergeFields(cfg, base));
+      // Never throws (EngineMode contract): a save the rules cannot read starts its board afresh and keeps what was paid for.
+      return asState(lastResort(cfg, base, raw));
     }
   },
   tick: (cfg, state, dt, now, events) => (R.isMerge(cfg) ? asState(R.advanceMerge(cfg, run(cfg, state), dt, now, events as R.MergeEvent[] | undefined)) : state),
@@ -60,6 +79,12 @@ export const mergeEngineMode: EngineMode = {
   // The store's prestige gate (a merge game earns no prestige points): the Festival is filled (2.11).
   canPrestige: (cfg, state) => R.isMerge(cfg) && R.canCloseSeason(cfg, run(cfg, state)),
   entitle: (cfg, state, productId) => (R.isMerge(cfg) ? asState(R.entitleMerge(cfg, run(cfg, state), productId)) : state),
+  // Every consumable is granted by its transaction's id (docs/design/market-round2.md 1.4, Decision M59; src/engine/merge/paid.ts).
+  // The shared store tells "granted" from "not granted" by identity, so both hooks hand back THE VERY STATE they were given
+  // whenever the rules return their input, for a config that is not merge, and for a state without `merge`: they do not go
+  // through `run`, which would build fresh merge fields (a new object, and a new game's Moonstones).
+  grantProduct: (cfg, state, arrival) => (R.isMerge(cfg) && asGame(state).merge ? asState(R.grantPaid(cfg, asGame(state), arrival)) : state),
+  afterListing: (cfg, state, listing, now) => (R.isMerge(cfg) && asGame(state).merge ? asState(R.afterListingPaid(cfg, asGame(state), listing, now)) : state),
   mergeReport: R.mergeAwayReports,
   reportAlone: R.awayReportAlone,
   // Decision M8: the away report's ad adds merge.ads.awayBonus (+50 %), not a double.

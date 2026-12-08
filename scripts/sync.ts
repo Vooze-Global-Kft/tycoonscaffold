@@ -16,13 +16,21 @@
  * an earlier Apple submission there: a first version has no "What's New"). The App Review notes are
  * games/<id>/store/REVIEW-NOTES.md, written by hand and pasted into App Store Connect.
  *
+ * A game may have games/<id>/store/console.json, written by hand: for each product the name, the
+ * description and the review note to type into the stores' consoles, and its App Review picture
+ * (docs/design/market-round2.md section 6; scripts/lib/storeChecks.ts holds its shape). For such a
+ * game RATING-NOTES.md gains the table of every product: id, listed price, store type, and those
+ * texts. Change the file, then run sync again (validate compares the notes byte for byte).
+ *
  * A game that sells random items (meta.chestsForSale) gets the disclosure line at the top of
  * both store descriptions (research/policy.md checklist 1).
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { GameConfigSchema, type GameConfig } from '../src/config/schema';
+import { isNonConsumable } from '../src/engine/meta';
 import { promotionalTextOf, type ReleasesFile } from './lib/fingerprint';
+import { consoleEntries, mergeSells, storeTypeOf, type ConsoleFile } from './lib/storeChecks';
 
 const games = require('./lib/games.js');
 const build: Record<string, unknown> = {
@@ -112,7 +120,25 @@ function keptHandWritten(id: string): string {
   return text.slice(a + HAND_BEGIN.length, b).trim() || '_No hand-written answers yet._';
 }
 
-function ratingNotes(g: GameConfig): string {
+/** games/<id>/store/console.json as its entries, or null for a game without the file (or one that cannot be read: validate reports that). */
+export function consoleOf(id: string): ConsoleFile | null {
+  const f = path.join(games.gameDir(id), 'store', 'console.json');
+  if (!fs.existsSync(f)) return null;
+  try {
+    return consoleEntries(JSON.parse(fs.readFileSync(f, 'utf8')));
+  } catch {
+    return {};
+  }
+}
+
+/** A small count in words, as the rating notes say it ("six packs"). */
+const countWord = (n: number): string => ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'][n] ?? String(n);
+/** A product kind as the rating notes print it (docs/design/market-round2.md 1.2). */
+const kindWord = (kind: string): string => (kind === 'quoted' ? 'consumable, granted by transaction id' : kind);
+/** A text inside a table cell: one line, no column break. */
+const cell = (text: string | undefined): string => (text ?? '').replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|').trim();
+
+function ratingNotes(g: GameConfig, id: string = g.id): string {
   const m = g.meta;
   const gift = mergeGift(g);
   const decree = decreeGame(g);
@@ -122,6 +148,29 @@ function ratingNotes(g: GameConfig): string {
   const sellsRandom = m.chestsForSale;
   const earnedChests = m.chests.length > 0;
   const kinds = [...new Set(products.map((p) => p.kind))];
+  // docs/design/market-round2.md section 6: what a merge game's block says of its Loyalty Card, its Moon Pack and
+  // its packs (read as the rules read it), and the consoles' texts of a game that has a console.json.
+  const sells = g.mode === 'merge' ? mergeSells((g as unknown as { merge?: unknown }).merge, products) : null;
+  const titleOf = (productId: string) => products.find((p) => p.id === productId)?.title ?? productId;
+  const lasting = products.filter(isNonConsumable);
+  const consoleFile = consoleOf(id);
+  const purchasesRow = (() => {
+    if (!products.length) return 'No';
+    if (!sells || !sells.packs.length) return `Yes: ${products.length} products (${kinds.map(kindWord).join(', ')})`;
+    // A merge game that names packs: what is sold, by what it is (the kinds stand in the product table).
+    const named = new Set([...sells.packs, ...(sells.moonPackSold ? [sells.moonPackId] : []), ...(sells.moonCardSold ? [sells.moonCardId] : [])]);
+    const others = products.filter((p) => !isNonConsumable(p) && !named.has(p.id)).length;
+    const used = [
+      `${countWord(sells.packs.length)} pack${sells.packs.length === 1 ? '' : 's'} of the premium currency`,
+      ...(sells.moonPackSold ? [`the ${titleOf(sells.moonPackId)}`] : []),
+      ...(sells.moonCardSold ? [`the ${titleOf(sells.moonCardId)}`] : []),
+      ...(others ? [`${countWord(others)} other${others === 1 ? '' : 's'}`] : []),
+    ];
+    return `${products.length} products: ${used.join(', ')} (consumable)${lasting.length ? `; ${countWord(lasting.length)} that last for good` : ''}.`;
+  })();
+  const sellsCurrency = products.some((p) => p.kind === 'gems' || p.kind === 'starterPack') || (!!sells && (sells.packs.length > 0 || sells.moonPackSold || sells.moonCardSold));
+  const cardRewards = sells && sells.cardRewards > 0 ? [...(sells.cardStones ? ['the premium currency'] : []), ...(sells.cardSparks ? ['Lucky Sparks'] : [])].join(' and ') : '';
+  const timedDeals = m.deals.some((d) => d.durationHours);
   const gemPrices = m.dailyShop.offers.some((o) => o.gemCost > 0) || m.deals.some((d) => d.gemCost) || g.upgrades.some((u) => u.premium);
   const adFormats = ['rewarded (opt-in)', ...(ads.interstitials === false ? [] : ['interstitial']), ...(ads.showBanner ? ['banner'] : [])];
   const contentRating = { G: 'G (general audiences)', PG: 'PG (parental guidance)', T: 'T (teen)', MA: 'MA (mature)' }[ads.maxAdContentRating];
@@ -141,8 +190,8 @@ function ratingNotes(g: GameConfig): string {
     `|---|---|`,
     `| Mode | ${g.mode} |`,
     `| Ads | Yes: Google AdMob, ${adFormats.join(', ')}. Highest ad content rating: ${contentRating} (monetization.ads.maxAdContentRating) |`,
-    `| In-app purchases | ${products.length ? `Yes: ${products.length} products (${kinds.join(', ')})` : 'No'} |`,
-    `| Premium currency | ${products.some((p) => p.kind === 'gems' || p.kind === 'starterPack') ? `Yes: ${g.strings.gemName}, sold for money${gemPrices || gift?.spends ? ' and spent in the game' : ''}; never expires` : 'Not sold'} |`,
+    `| In-app purchases | ${purchasesRow} |`,
+    `| Premium currency | ${sellsCurrency ? `Yes: ${g.strings.gemName}, sold for money${gemPrices || gift?.spends ? ' and spent in the game' : ''}; never expires` : 'Not sold'} |`,
     ...(gift
       ? [
           `| Random items (chests) | 1 kind: gift boxes (a paper bag of ${gift.slots} slots${gift.lanternSlots ? `, ${gift.lanternSlots.slots} after lantern ${gift.lanternSlots.n}` : ''}) with random contents, earned one every ${gift.every} filled tickets (merge.gift.every); the odds and the coin amount are shown before a box is opened |`,
@@ -157,8 +206,19 @@ function ratingNotes(g: GameConfig): string {
           `| Random items (chests) | ${earnedChests ? `${m.chests.length} kind(s), with odds shown` : 'None'} |`,
           `| Random items SOLD (money or ${g.strings.gemName}) | ${sellsRandom ? `**Yes** (meta.chestsForSale; switched off in ${m.chestSalesBlockedIn.join(', ')})` : 'No: chests are only earned (timer, missions, rewarded ads)'} |`,
         ]),
-    `| Time-limited offers | ${m.deals.some((d) => d.durationHours) ? 'Yes, with real end times of 48 h or more that never return' : 'No'} |`,
+    `| Time-limited offers | ${timedDeals ? 'Yes, with real end times of 48 h or more that never return' : 'No'} |`,
     `| Daily rewards | ${gift ? (gift.daily ? 'Yes: a daily gift of the premium currency (merge.shop.daily), free, with no purchase' : 'No') : decree || salvage ? 'No' : 'Yes'} |`,
+    // A merge game's Loyalty Card (merge.shop.card.tiers) and its Moon Pack (merge.products.moonPack, when it is sold).
+    ...(sells && sells.cardRewards > 0
+      ? [
+          `| Loyalty Card | A free track moved by filled tickets: ${sells.cardRewards} fixed rewards of ${cardRewards}, one card at a time, nothing random, no end date.${
+            sells.moonCardSold ? " A consumable adds a second fixed reward to each step of one card; that side closes when the player starts the next card, by the player's own press, never by a clock or a stock." : ''
+          } |`,
+        ]
+      : []),
+    ...(sells && sells.moonPackSold
+      ? [`| ${titleOf(sells.moonPackId)} | A consumable at a fixed price for exactly the ${g.strings.gemName} its card shows (${sells.moonPackMin} to ${sells.moonPackCap}). It grows by play, stops at its cap, never empties or expires; nothing in it is random. |`]
+      : []),
     `| Chat, user-generated content, web browsing, location | No |`,
     `| Simulated gambling (casino games) | No |`,
   );
@@ -253,6 +313,16 @@ function ratingNotes(g: GameConfig): string {
     `- Digital purchases: ${yes(products.length > 0)}.`,
     `- In-game purchases of random items (loot boxes): **${sellsRandom ? 'Yes' : 'No'}**.${sellsRandom ? ' Expect PEGI 16 in Europe.' : ''}`,
     `- App content page, Ads: **Contains ads: Yes**.`,
+    // A merge game with a Loyalty Card or a Moon Pack: what the data says should the questionnaire ask about limited offers.
+    ...(sells && (sells.cardRewards > 0 || sells.moonPackSold)
+      ? [
+          `- If the questionnaire asks about offers limited in time or in number: ${[
+            ...(timedDeals ? [] : ['no offer has a clock or a stock']),
+            ...(sells.welcomeSold ? ['one pack is sold once'] : []),
+            ...(sells.cardRewards > 0 && sells.moonCardSold ? ["a card's second side closes when the player moves on"] : []),
+          ].join('; ')}. The owner reads the question as the console words it.`,
+        ]
+      : []),
   );
 
   h('Data safety (Play) and App Privacy (App Store)');
@@ -283,6 +353,34 @@ function ratingNotes(g: GameConfig): string {
     '   blocking controls too, paste the ids into monetization.ads and set forceTestAds false.',
     '4. Create every product id in App Store Connect, Play Console and RevenueCat, and attach the',
     '   in-app purchases to the first version you submit.',
+    // A game with a console.json: every product with its store type and the texts to type (market-round2.md section 6).
+    ...(consoleFile && products.length
+      ? [
+          `   The products, with what to type into the consoles (games/${id}/store/console.json, written by hand;`,
+          '   `npm run validate` holds its lengths and that every product has its entry):',
+          '',
+          '   | Product id | Listed price | Store type | Console name | Console description | Review note |',
+          '   |---|---|---|---|---|---|',
+          ...products.map((p) => {
+            const e = consoleFile[p.id];
+            const type = storeTypeOf(p);
+            return `   | \`${p.id}\` | ${cell(p.fallbackPrice)} | ${type.type} (${type.note}) | ${e ? cell(e.name) : '**no entry**'} | ${e ? cell(e.description) : '**no entry**'} | ${e?.reviewNote ? cell(e.reviewNote) : '(none)'} |`;
+          }),
+          '',
+          '   - App Store Connect: choose each product\'s type as the table says. The name takes at most 30 characters',
+          '     and the description at most 45; a review note goes into that product\'s own "Review Notes".',
+          ...(lasting.length
+            ? [
+                `   - RevenueCat: mark the ${countWord(lasting.length)} Non-Consumable product${lasting.length === 1 ? '' : 's'} as non-consumable for Google Play. It consumes every other one-time`,
+                '     product, so an unmarked one could be bought, and charged, a second time.',
+              ]
+            : []),
+          '   - Play Console: multi-quantity checkout off for every product (several units in one checkout are one',
+          '     transaction, and a consumable is given once a transaction).',
+          `   - One App Review screenshot a product, attached with it (games/${id}/store/iap/<productId>.png).`,
+          '   - A product id can never be changed or reused once a console holds it, on either store.',
+        ]
+      : []),
     '5. Privacy policy page live at the URL above, listing AdMob, Firebase and RevenueCat.',
     ...(fs.existsSync(path.join(games.gameDir(g.id), 'store', 'REVIEW-NOTES.md'))
       ? [
@@ -346,7 +444,7 @@ export function storeFiles(g: GameConfig, id: string = g.id): Record<string, str
     [path.join(play, 'title.txt')]: s.title + '\n',
     [path.join(play, 'short_description.txt')]: s.shortDescription + '\n',
     [path.join(play, 'full_description.txt')]: desc + '\n',
-    [path.join(storeDir, 'RATING-NOTES.md')]: ratingNotes(g),
+    [path.join(storeDir, 'RATING-NOTES.md')]: ratingNotes(g, id),
   };
 }
 

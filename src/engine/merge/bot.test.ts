@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { mergeState, mergeTestConfig } from '../fixtures/merge';
+import { mergeSellingConfig, mergeState, mergeTestConfig } from '../fixtures/merge';
 import * as R from '../merge';
 import * as B from './bot';
 
@@ -292,6 +292,46 @@ describe('measurements over a trace', () => {
     expect(B.awayMarks(12)).toEqual([1800, 3600, 7200, 14400, 21600, 28800, 36000, 43200]);
     expect(B.awayMarks(1)).toEqual([1800, 3600]);
   });
+
+  it('market-round2.md 3.1: filled tickets, gold ones and marks by the hour, in the order they were filled', () => {
+    const rule: B.MarkRule = { startAfter: 2, ticket: 1, gold: 3 };
+    const t = tr({
+      t1: 7200,
+      tickets: [
+        ticket({ id: 1, drawn: 0, filled: 3000 }), // drawn first, filled fourth: one mark
+        ticket({ id: 2, drawn: 5, filled: 10 }), // the first two filled mark nothing
+        ticket({ id: 3, drawn: 6, filled: 20, gold: true }),
+        ticket({ id: 4, drawn: 7, filled: 100, gold: true }), // the third filled: the gold ticket's three marks
+        ticket({ id: 5, drawn: 8, filled: null }), // still open
+        ticket({ id: 6, drawn: 9, filled: null, sentOff: true }), // sent off: never filled
+        ticket({ id: 7, drawn: 9, filled: 3600 }), // at the hour itself: the next hour's
+        ticket({ id: 8, drawn: 9, filled: 5000 }),
+      ],
+    });
+    expect(B.ticketCount(t, 3600, rule)).toEqual({ tickets: 4, gold: 2, marks: 4 });
+    expect(B.ticketsByHour(t, 2, rule)).toEqual([
+      { hour: 1, tickets: 4, gold: 2, marks: 4 },
+      { hour: 2, tickets: 6, gold: 2, marks: 6 },
+    ]);
+    // A game with no card (a ticket marks 0) still counts its tickets; no hour, no row.
+    expect(B.ticketCount(t, Infinity, { startAfter: 30, ticket: 0, gold: 0 })).toEqual({ tickets: 6, gold: 2, marks: 0 });
+    expect(B.ticketsByHour(t, 0, rule)).toEqual([]);
+    expect(B.ticketsByHour(tr(), 1, rule)).toEqual([{ hour: 1, tickets: 0, gold: 0, marks: 0 }]);
+  });
+
+  it('a trace carries the Moonstone ledger: every source of the rules, zero until a run ends', () => {
+    const g = mergeState(cfg, { chains: [{ c: 0 }] });
+    expect(Object.keys(tr().stones).sort()).toEqual(Object.keys(g.merge.mstats.stones).sort());
+    expect(Object.values(tr().stones).every((x) => x === 0)).toBe(true);
+  });
+
+  it('market-round2.md section 6: what a ledger holds from a pack, the Moon Pack or either side of the Loyalty Card', () => {
+    expect(B.PAID_STONE_SOURCES).toEqual(['pack', 'moonPack', 'card', 'moon']);
+    // What play gives by itself, a daily gift, a video and a spend are not a purchase or a claim of the card.
+    expect(B.paidStones({ ...tr().stones, start: 10, lantern: 25, season: 30, daily: 3, ad: 2, spend: -15 })).toEqual({});
+    expect(B.paidStones({ ...tr().stones, start: 10, pack: 80, moon: 35 })).toEqual({ pack: 80, moon: 35 });
+    expect(B.paidStones({ ...tr().stones, moonPack: 412, card: 4 })).toEqual({ moonPack: 412, card: 4 });
+  });
 });
 
 describe("the bot's view of the board", () => {
@@ -375,6 +415,61 @@ describe('the bot plays the real rules', () => {
     expect(B.unbookedCoins(run.trace).count).toBe(0);
     // the same seed gives the same trace
     expect(B.canonicalTrace(B.runMergeBot(cfg, { seed: 12345, hours: 1 / 60 }).trace)).toBe(B.canonicalTrace(run.trace));
+  });
+
+  it('market-round2.md section 6: a run ends with the rules\' own Moonstone ledger, and a bot holds nothing from a pack, the Moon Pack or the Loyalty Card', () => {
+    // The config that sells the second round: the card is on and the Moon Pack is sold, so tickets mark and add.
+    const selling = mergeSellingConfig();
+    const run = B.runMergeBot(selling, { seed: 12345, hours: 0.5 });
+    const ledger = run.game.merge.mstats.stones;
+    expect(run.trace.stones).toEqual(ledger);
+    expect(run.trace.stones).not.toBe(ledger);
+    // No bot buys, claims or watches anything: only what play gives by itself.
+    expect(run.trace.stones).toMatchObject({ start: selling.merge.shop.startStones, daily: 0, ad: 0, pack: 0, moonPack: 0, card: 0, moon: 0, spend: 0 });
+    expect(B.paidStones(run.trace.stones)).toEqual({});
+    expect(run.game.gems).toBe(Object.values(ledger).reduce((a, b) => a + b, 0));
+    // The card and the Moon Pack moved by filled tickets alone, exactly as the trace counts them (3.1, 4.1).
+    const shop = selling.merge.shop;
+    const rule: B.MarkRule = { startAfter: shop.startAfterTickets, ticket: R.cardMarksFor(selling, { gold: false }), gold: R.cardMarksFor(selling, { gold: true }) };
+    expect(rule).toEqual({ startAfter: 30, ticket: 1, gold: 3 });
+    const count = B.ticketCount(run.trace, Infinity, rule);
+    expect(count.tickets).toBe(run.game.merge.feats.tickets);
+    expect(count.gold).toBe(run.game.merge.feats.parades);
+    expect(count.tickets).toBeGreaterThan(shop.startAfterTickets);
+    expect(count.marks).toBeGreaterThan(0);
+    expect(run.game.merge.card).toEqual({ ...R.NEW_CARD, marks: count.marks });
+    expect(run.game.merge.moonPack).toEqual({ stones: Math.min(shop.moonPack.cap, shop.moonPack.start + count.marks), bought: 0 });
+    expect(run.game.merge.paid).toEqual({ pending: [], ledger: [], n: 0 });
+    // The plain test config has no card and sells no Moon Pack: the same bot marks and adds nothing.
+    const plain = B.runMergeBot(cfg, { seed: 12345, hours: 0.5 });
+    expect(plain.game.merge.card).toEqual(R.NEW_CARD);
+    expect(plain.game.merge.moonPack.bought).toBe(0);
+    expect(B.ticketCount(plain.trace, Infinity, { startAfter: cfg.merge.shop.startAfterTickets, ticket: R.cardMarksFor(cfg, { gold: false }), gold: R.cardMarksFor(cfg, { gold: true }) }).marks).toBe(0);
+    // ...and plays the very same game: the card and the Moon Pack change nothing a bot does.
+    expect(plain.trace.actions).toEqual(run.trace.actions);
+    expect(plain.trace.tickets).toEqual(run.trace.tickets);
+    expect(plain.game.cash).toBe(run.game.cash);
+  });
+
+  it('market-round2.md 3.1: the habit "neverClose" stays in a season whose Festival is filled and plays on', () => {
+    const start = mergeState(cfg, { chains: [{ c: 0 }, { c: 1 }], festivalFilled: true });
+    expect(R.canCloseSeason(cfg, start)).toBe(true);
+    const closes = (run: B.BotRun) => run.trace.actions.filter((a) => a.what === 'closeSeason').length;
+    const plain = B.runMergeBot(cfg, { seed: 12345, hours: 5 / 60, start });
+    expect(closes(plain)).toBe(1);
+    expect(plain.game.merge.feats.seasonsClosed).toBe(start.merge.feats.seasonsClosed + 1);
+    const stays = B.runMergeBot(cfg, { seed: 12345, hours: 5 / 60, start, habits: { neverClose: true } });
+    expect(closes(stays)).toBe(0);
+    expect(stays.game.merge.season).toBe(start.merge.season);
+    expect(stays.game.merge.feats.seasonsClosed).toBe(start.merge.feats.seasonsClosed);
+    expect(R.canCloseSeason(cfg, stays.game)).toBe(true);
+    // It goes on merging and filling tickets, and nothing it tried was refused.
+    expect(stays.trace.actions.length).toBeGreaterThan(20);
+    expect(stays.trace.tickets.some((t) => t.filled !== null)).toBe(true);
+    expect(stays.trace.refused).toEqual([]);
+    expect(stays.trace.habits).toEqual({ neverClose: true });
+    // Without the habit set, the bot is the plain bot.
+    expect(B.runMergeBot(cfg, { seed: 12345, hours: 5 / 60, start, habits: { neverClose: false } }).trace.actions).toEqual(plain.trace.actions);
   });
 
   it('acts only through the public interface: it imports the rules index and nothing else', () => {

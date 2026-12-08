@@ -58,6 +58,44 @@ function inked(px: Uint8Array): number {
   return n / (px.length / 4);
 }
 
+/** The strongest alpha on the four edges of a square picture `n` pixels wide: over 8, something reaches the square's edge. */
+function edgeAlpha(px: Uint8Array, n: number): number {
+  let m = 0;
+  for (let i = 0; i < n; i++) m = Math.max(m, px[i * 4 + 3], px[((n - 1) * n + i) * 4 + 3], px[i * n * 4 + 3], px[(i * n + n - 1) * 4 + 3]);
+  return m;
+}
+
+/**
+ * The sizes, in points, the Moon Pack's bar form is held to. In the top bar it is drawn at 13 pt in the 18 pt square
+ * of the small bar and at 17 pt in the 22 pt square of the tall one (market-round2.md 5.1, `moonPackBarSize`), never at
+ * the square's own size; 21 is what a 26 pt square would take. The others (14, 16, 18, 22, 26) hold the form to the
+ * same rules at whatever size under BAR_FORM_UNDER a screen may ask for.
+ */
+const MOON_PACK_BAR = [13, 14, 16, 17, 18, 21, 22, 26];
+/** The top bar's squares (points) the Moon Pack's picture sits in: the small bar's and the tall one's. */
+const MOON_PACK_SQUARES = [18, 22];
+/** The sizes it is drawn at in the Shop: 46 pt on its row while it is not for sale (5.4), 90 to 110 pt on its card. */
+const MOON_PACK_CARD = [46, 90, 100, 110];
+
+/**
+ * The icons of the second round (market-round2.md) with the sizes, in points, each is shown at:
+ * the wagonload on its card; the Moon Pack in the top bar's square and on its card; the Loyalty Card
+ * in its chip and on its screen; the Moon Card; one mark as it flies; the lock on a reward's locked
+ * side.
+ */
+const ROUND2_SIZES: Record<string, number[]> = {
+  'stones-6': [48, 62, 78, 80, 96, 100],
+  'moonpack-0': [...MOON_PACK_BAR, ...MOON_PACK_CARD],
+  'moonpack-1': [...MOON_PACK_BAR, ...MOON_PACK_CARD],
+  'moonpack-2': [...MOON_PACK_BAR, ...MOON_PACK_CARD],
+  'moonpack-3': [...MOON_PACK_BAR, ...MOON_PACK_CARD],
+  loyalty: [18, 20, 22, 40, 60],
+  mooncard: [24, 40, 60],
+  mark: [14, 16, 20],
+  lock: [12, 14, 16],
+};
+const ROUND2 = Object.keys(ROUND2_SIZES);
+
 describe('names used by the game have drawings', () => {
   it('every chain of game.json is a kit chain with eight tiers, in data order', () => {
     const chains = game.merge.chains as { id: string; tiers: string[]; minder: { beast: string } }[];
@@ -118,7 +156,15 @@ describe('names used by the game have drawings', () => {
   });
 
   it('the shop and the bars have their icons', () => {
-    for (const n of ['moonstone', 'stones-1', 'stones-2', 'stones-3', 'stones-4', 'stones-5', 'pouch-1', 'pouch-2', 'pouch-3', 'welcome', 'seal', 'bundle', 'daily', 'video', 'cog', 'coin-big', 'badge-up', 'badge-dot', 'heart', 'stamp-gold']) expect(K.hasMergeIcon(`art:${n}`), n).toBe(true);
+    for (const n of ['moonstone', 'stones-1', 'stones-2', 'stones-3', 'stones-4', 'stones-5', 'stones-6', 'pouch-1', 'pouch-2', 'pouch-3', 'welcome', 'seal', 'bundle', 'daily', 'video', 'cog', 'coin-big', 'badge-up', 'badge-dot', 'heart', 'stamp-gold']) expect(K.hasMergeIcon(`art:${n}`), n).toBe(true);
+    // The second round (market-round2.md): the Moon Pack at each of its steps, the Loyalty Card, the Moon Card, one mark, the lock.
+    for (const n of ROUND2) expect(K.hasMergeIcon(`art:${n}`), n).toBe(true);
+    // The Moon Pack has the four pictures the rules name by step (0 nearly empty, 1 some, 2 for sale, 3 full) and no more.
+    expect(K.MOON_PACK_STEPS).toBe(4);
+    expect(K.mergeIconNames().filter((n) => n.startsWith('art:moonpack'))).toEqual(['art:moonpack-0', 'art:moonpack-1', 'art:moonpack-2', 'art:moonpack-3']);
+    // Its icon by the rules' step: a step outside 0..3 names the nearest picture, never a missing icon.
+    expect([0, 1, 2, 3].map((k) => K.moonPackIcon(k))).toEqual(['art:moonpack-0', 'art:moonpack-1', 'art:moonpack-2', 'art:moonpack-3']);
+    expect([-1, 1.4, 2.5, 9, Number.NaN].map((k) => K.moonPackIcon(k))).toEqual(['art:moonpack-0', 'art:moonpack-1', 'art:moonpack-3', 'art:moonpack-3', 'art:moonpack-0']);
   });
 
   it('every icon draws something', () => {
@@ -347,6 +393,365 @@ describe('the board, the coin and the Moonstone', () => {
     expect(K.redShare(gold)).toBeLessThan(0.02);
     expect(K.filledStampPicture('FILLED', 18, true)).not.toBe(K.filledStampPicture('FILLED', 18));
     expect(K.filledStampPicture('FILLED', 18)).toBe(K.filledStampPicture('FILLED', 18, false));
+  });
+});
+
+describe('the second round: the wagonload, the Moon Pack, the Loyalty Card', () => {
+  type Canvas = import('@shopify/react-native-skia').SkCanvas;
+  /** Icon `art:<name>` at `size` points, `scale` pixels a point (3: what a phone shows). */
+  const icon = (name: string, size: number, scale = 3) => render((c) => K.mergeIcons()[`art:${name}`](c, size), size, scale);
+  /** The mean colour of the opaque pixels. */
+  const tone = (px: Uint8Array) => {
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    let n = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      if (px[i + 3] < 250) continue;
+      r += px[i];
+      g += px[i + 1];
+      b += px[i + 2];
+      n++;
+    }
+    return { r: r / n, g: g / n, b: b / n, luma: K.luma(r / n, g / n, b / n) };
+  };
+  /** The share of pixels at least as light as `level` and no warmer than they are blue (brass and gold are warmer). */
+  const light = (px: Uint8Array, level: number) => {
+    let n = 0;
+    for (let i = 0; i < px.length; i += 4) if (px[i + 3] > 200 && px[i + 2] >= px[i] && K.luma(px[i], px[i + 1], px[i + 2]) > level) n++;
+    return n / (px.length / 4);
+  };
+  /** Moonstone, lit or in the half shade of a heap (the Moon Pack's level behind its glass). */
+  const stone = (px: Uint8Array) => light(px, 140);
+  /** The paper white of a cut-out or a facet in full light. */
+  const pale = (px: Uint8Array) => light(px, 185);
+  const grey = (a: Uint8Array, b: Uint8Array) => K.greyDistance(K.lumaOf(a, 40), K.lumaOf(b, 40)).changed;
+  /** Whether a pixel is cream paper: light, and a little warmer than it is blue (a Moonstone is bluer than it is red, gold far yellower). */
+  const isCream = (px: Uint8Array, i: number) => px[i + 3] > 200 && K.luma(px[i], px[i + 1], px[i + 2]) > 200 && px[i] - px[i + 2] > 12 && px[i] - px[i + 2] < 70;
+  /** The share of the opaque pixels that are greener than they are red and no bluer than green: jade, teal and green (a Moonstone's blue is not). */
+  const greenShare = (px: Uint8Array) => {
+    let n = 0;
+    let all = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      if (px[i + 3] < 128) continue;
+      all++;
+      if (px[i + 1] > px[i] + 20 && px[i + 1] >= px[i + 2] - 12) n++;
+    }
+    return all ? n / all : 0;
+  };
+  /** The share of pixels that are neither the picture nor nothing: the soft edge of every shape, and all of a glow. */
+  const soft = (px: Uint8Array) => {
+    let n = 0;
+    for (let i = 3; i < px.length; i += 4) if (px[i] > 8 && px[i] < 200) n++;
+    return n / (px.length / 4);
+  };
+
+  it('none reaches the edge of its square: at the 40 pt the ink test draws, and at every size it is shown at on a 2x and a 3x phone', () => {
+    for (const n of ROUND2) {
+      expect(edgeAlpha(icon(n, 40, 1), 40), `${n} at 40`).toBeLessThanOrEqual(8);
+      for (const s of ROUND2_SIZES[n]) for (const scale of [2, 3]) expect(edgeAlpha(icon(n, s, scale), s * scale), `${n} at ${s} pt, ${scale} px a point`).toBeLessThanOrEqual(8);
+    }
+  });
+
+  it('each is a pure function of the canvas: drawn twice, the same picture', () => {
+    for (const n of ROUND2)
+      for (const s of [ROUND2_SIZES[n][0], ROUND2_SIZES[n][ROUND2_SIZES[n].length - 1]]) expect(Buffer.from(icon(n, s)).equals(Buffer.from(icon(n, s))), `${n} at ${s}`).toBe(true);
+  });
+
+  it('the Moon Pack\'s four steps are told apart in the top bar: at the 13 and 17 pt of its two squares (and at 18, 22 and up to 26) on a 2x and a 3x phone each shows more stone behind the glass, and another picture', () => {
+    // The sizes it is drawn at in the bar's two squares, and the 18 and 22 pt of the squares themselves.
+    for (const s of [...MOON_PACK_SQUARES.map((q) => K.moonPackBarSize(q)), ...MOON_PACK_SQUARES]) expect(MOON_PACK_BAR).toContain(s);
+    for (const s of MOON_PACK_BAR)
+      for (const scale of [2, 3]) {
+        const steps = [0, 1, 2, 3].map((k) => icon(`moonpack-${k}`, s, scale));
+        const held = steps.map(stone);
+        // Nearly empty shows a couple of stones and no more: nothing else in a bar's picture is as light and as blue.
+        expect(held[0], `step 0 at ${s} pt, ${scale} px a point`).toBeLessThan(0.03);
+        // Then every step lights at least 3 % of the whole picture more than the one before (the pane is a good quarter of
+        // it), 2 % of it in a facet's full light, and changes 5 % of its pixels in greyscale.
+        for (let k = 1; k < 4; k++) {
+          const at = `step ${k} at ${s} pt, ${scale} px a point`;
+          expect(held[k] - held[k - 1], at).toBeGreaterThan(0.03);
+          expect(pale(steps[k]) - pale(steps[k - 1]), at).toBeGreaterThan(0.02);
+          expect(grey(steps[k - 1], steps[k]), at).toBeGreaterThan(0.05);
+        }
+      }
+    // In the Shop (its row, its card) the same holds.
+    for (const s of MOON_PACK_CARD) {
+      const card = [0, 1, 2, 3].map((k) => stone(icon(`moonpack-${k}`, s)));
+      for (let k = 1; k < 4; k++) expect(card[k] - card[k - 1], `step ${k} at ${s} pt`).toBeGreaterThan(0.025);
+    }
+    // A step outside 0..3 draws the nearest picture and one that is no number step 0, in both forms: never nothing, never a throw.
+    for (const small of [false, true]) {
+      const shot = (step: number) => Buffer.from(render((c) => K.drawMoonPack(c, step, { small }), 48, 1));
+      expect(shot(9).equals(shot(3))).toBe(true);
+      expect(shot(-2).equals(shot(0))).toBe(true);
+      expect(shot(Number.NaN).equals(shot(0))).toBe(true);
+      expect(shot(1.4).equals(shot(1))).toBe(true);
+      expect(new Set([0, 1, 2, 3].map((k) => shot(k).toString('base64'))).size).toBe(4);
+    }
+  });
+
+  /**
+   * The sizes (points) and densities (pixels a point) the Moon Pack's outline and its tag are held at: the 13 and 17 pt
+   * of the top bar's two squares, the 14, 18, 22 and 26 pt beside them, the Shop's row and its card.
+   */
+  const MOON_PACK_HELD: readonly (readonly [number, number])[] = [[13, 2], [13, 3], [14, 2], [14, 3], [17, 2], [17, 3], [18, 2], [18, 3], [22, 2], [22, 3], [26, 3], [46, 3], [100, 3]];
+
+  it('a full Moon Pack is a full case and nothing else: every step has the same outline, only what is behind the glass changes, and nothing glows', () => {
+    for (const [s, scale] of MOON_PACK_HELD) {
+      const n = s * scale;
+      const steps = [0, 1, 2, 3].map((k) => icon(`moonpack-${k}`, s, scale));
+      for (let k = 1; k < 4; k++) {
+        const at = `step ${k} at ${s} pt, ${scale} px a point`;
+        let sameOutline = true;
+        let x0 = n;
+        let y0 = n;
+        let x1 = -1;
+        let y1 = -1;
+        for (let i = 0; i < steps[0].length; i += 4) {
+          if (steps[k][i + 3] !== steps[0][i + 3]) sameOutline = false;
+          if (steps[k][i] === steps[0][i] && steps[k][i + 1] === steps[0][i + 1] && steps[k][i + 2] === steps[0][i + 2]) continue;
+          const x = (i / 4) % n;
+          const y = Math.floor(i / 4 / n);
+          x0 = Math.min(x0, x);
+          y0 = Math.min(y0, y);
+          x1 = Math.max(x1, x);
+          y1 = Math.max(y1, y);
+        }
+        // To the pixel the outline of step 0: no stone outside the case, no sparkle over it, no halo round it.
+        expect(sameOutline, at).toBe(true);
+        // What changes lies behind the glass (the pane is the middle of the picture): the case's top, its base and its
+        // sides are one picture at every step.
+        expect(x0 / n, at).toBeGreaterThan(0.15);
+        expect((x1 + 1) / n, at).toBeLessThan(0.85);
+        expect(y0 / n, at).toBeGreaterThan(0.22);
+        expect((y1 + 1) / n, at).toBeLessThan(0.8);
+      }
+    }
+    // No glow in either form, at any step: drawn large (96 pt, 3 px a point) every pixel is the picture or nothing but
+    // for the soft edge of its shapes, under 2 % of them. The packs that glow (art:stones-1 to -5) hold 13 % and more.
+    const large = (k: number, small: boolean) =>
+      render(
+        (c) => {
+          c.scale(2, 2);
+          K.drawMoonPack(c, k, { small });
+        },
+        96,
+        3,
+      );
+    for (const small of [true, false]) for (let k = 0; k < 4; k++) expect(soft(large(k, small)), `step ${k}, ${small ? 'the bar form' : 'the full form'}`).toBeLessThan(0.02);
+    expect(soft(icon('stones-3', 96))).toBeGreaterThan(0.1);
+  });
+
+  it('the Moon Pack wears its price tag at every step: cream paper in its upper right corner, still a visible speck at the 13 pt of the small bar\'s square (and at 18)', () => {
+    for (const [s, scale] of MOON_PACK_HELD) {
+      const n = s * scale;
+      const tags: number[] = [];
+      for (let k = 0; k < 4; k++) {
+        const px = icon(`moonpack-${k}`, s, scale);
+        let tag = 0;
+        let elsewhere = 0;
+        for (let i = 0; i < px.length; i += 4) {
+          if (!isCream(px, i)) continue;
+          if ((i / 4) % n >= n / 2 && Math.floor(i / 4 / n) < n / 2) tag++;
+          else elsewhere++;
+        }
+        // The tag's paper is at least 2 % of the whole picture (at 18 pt on a 2x phone some 35 pixels, at 13 pt some 16), and nothing else in it is cream.
+        expect(tag / (n * n), `step ${k} at ${s} pt, ${scale} px a point`).toBeGreaterThan(0.02);
+        expect(elsewhere, `step ${k} at ${s} pt, ${scale} px a point`).toBe(0);
+        tags.push(tag);
+      }
+      // The same tag whatever the case holds: a full one wears it as an empty one does.
+      expect(new Set(tags).size, `at ${s} pt, ${scale} px a point`).toBe(1);
+    }
+  });
+
+  it('in the top bar\'s square the Moon Pack is drawn 5 pt under the square\'s side (13 pt in the 18 pt one, 17 pt in the 22 pt one), so the square\'s face shows on all four sides; at the square\'s own size it would not', () => {
+    expect([18, 22, 26].map((q) => K.moonPackBarSize(q))).toEqual([13, 17, 21]);
+    // Whatever it is asked: a whole size, 5 pt or more under the square's, never nothing.
+    for (const q of [0, 4, 12, 18.6, 20, 30, Number.NaN]) {
+      const s = K.moonPackBarSize(q);
+      expect(Number.isInteger(s) && s >= 1, `square ${q}`).toBe(true);
+      if (q >= 6) expect(s, `square ${q}`).toBeLessThanOrEqual(q - 5);
+    }
+    /**
+     * How far, in points, the square's face reaches past the solid part of the picture on each side, the picture centred
+     * on the face. The face is what the top bar leaves of a square of side `square`: an ink edge of 1.5 round it and a
+     * lip of 3 as its bottom edge, so it is 3 pt narrower and 4.5 pt lower than the square.
+     */
+    const room = (square: number, size: number, step: number, scale: number) => {
+      const n = size * scale;
+      const px = icon(`moonpack-${step}`, size, scale);
+      let x0 = n;
+      let y0 = n;
+      let x1 = -1;
+      let y1 = -1;
+      for (let i = 0; i < px.length; i += 4) {
+        if (px[i + 3] < 128) continue;
+        const x = (i / 4) % n;
+        const y = Math.floor(i / 4 / n);
+        x0 = Math.min(x0, x);
+        y0 = Math.min(y0, y);
+        x1 = Math.max(x1, x);
+        y1 = Math.max(y1, y);
+      }
+      const w = (square - 3 - size) / 2;
+      const h = (square - 4.5 - size) / 2;
+      return { left: w + x0 / scale, right: w + size - (x1 + 1) / scale, above: h + y0 / scale, below: h + size - (y1 + 1) / scale };
+    };
+    for (const square of MOON_PACK_SQUARES)
+      for (const scale of [2, 3])
+        for (const step of [2, 3]) {
+          const at = `step ${step} in the ${square} pt square, ${scale} px a point`;
+          // The face that says "for sale" on all four sides of the case: more than a point at each side, more than half a point above and below.
+          const fits = room(square, K.moonPackBarSize(square), step, scale);
+          expect(Math.min(fits.left, fits.right), at).toBeGreaterThan(1.2);
+          expect(Math.min(fits.above, fits.below), at).toBeGreaterThan(0.5);
+          // At the square's own size the case is wider and taller than the face: none of it is left on any side.
+          const own = room(square, square, step, scale);
+          expect(Math.max(own.left, own.right, own.above, own.below), at).toBeLessThan(0);
+        }
+  });
+
+  it('the Moon Pack\'s top is a plain slab in both forms: every row of it is one tone from end to end (nothing on it has the shape of a slot)', () => {
+    const scale = 8;
+    const n = 48 * scale;
+    for (const small of [false, true])
+      for (const k of [0, 3]) {
+        const px = render((c) => K.drawMoonPack(c, k, { small }), 48, scale);
+        // The slab between its ink lines (in both forms 19.6 to 17.6 above the centre of the 48 pt drawing), from
+        // inside its left end to short of the string that is tied round its right end.
+        let rows = 0;
+        for (let y = Math.ceil((24 - 19.6) * scale); y <= Math.floor((24 - 17.6) * scale); y++) {
+          let lo = 255;
+          let hi = 0;
+          let lacquer = true;
+          for (let x = Math.ceil((24 - 17.5) * scale); x <= Math.floor((24 + 11) * scale); x++) {
+            const i = (y * n + x) * 4;
+            const l = K.luma(px[i], px[i + 1], px[i + 2]);
+            lo = Math.min(lo, l);
+            hi = Math.max(hi, l);
+            // Violet lacquer, lit or not: opaque, and bluer than it is red.
+            if (px[i + 3] !== 255 || px[i + 2] <= px[i]) lacquer = false;
+          }
+          const at = `row ${y}, step ${k}, ${small ? 'the bar form' : 'the full form'}`;
+          expect(lacquer, at).toBe(true);
+          expect(hi - lo, at).toBeLessThanOrEqual(4);
+          rows++;
+        }
+        expect(rows).toBeGreaterThan(12);
+      }
+  });
+
+  it('under the wagon\'s tilt nothing is gold but the lantern: no trim that would show as two specks beside it', () => {
+    const size = 96;
+    const scale = 3;
+    const n = size * scale;
+    /** Pixels a unit of the 48 pt drawing. */
+    const u = n / 48;
+    const px = icon('stones-6', size, scale);
+    let gold = 0;
+    let beside = 0;
+    // From the top of the tilt's inside down to the heap's shoulders (18.5 to 9 above the centre). The lantern hangs
+    // 0.9 left of the middle and is 6 wide: whatever is gold here lies within 3.2 of its line.
+    for (let y = Math.round((24 - 18.5) * u); y < Math.round((24 - 9) * u); y++)
+      for (let x = 0; x < n; x++) {
+        const i = (y * n + x) * 4;
+        // Gold, brass and amber: opaque, light, and far warmer than they are blue (cloth, stones and sparkles are not).
+        if (px[i + 3] < 200 || px[i] - px[i + 2] < 70 || K.luma(px[i], px[i + 1], px[i + 2]) < 140) continue;
+        gold++;
+        if (Math.abs((x + 0.5) / u - 24 + 0.9) > 3.2) beside++;
+      }
+    // The lantern is there (some 900 pixels of it), and nothing else.
+    expect(gold).toBeGreaterThan(400);
+    expect(beside).toBe(0);
+  });
+
+  it('the Moon Pack and the two cards draw their bar form under BAR_FORM_UNDER points (the 13 and 17 pt of the top bar\'s squares, and 18 pt, too) and their full form from there on', () => {
+    const forms: [string, (c: Canvas, small: boolean) => void][] = [
+      ['moonpack-2', (c, small) => K.drawMoonPack(c, 2, { small })],
+      ['loyalty', (c, small) => K.drawLoyaltyCard(c, { small })],
+      ['mooncard', (c, small) => K.drawMoonCard(c, { small })],
+    ];
+    const at = (size: number, draw: (c: Canvas) => void) =>
+      render(
+        (c) => {
+          c.scale(size / 48, size / 48);
+          draw(c);
+        },
+        size,
+        2,
+      );
+    /** How much of two pictures' outlines is shared: the pixels both cover over the pixels either covers. */
+    const overlap = (a: Uint8Array, b: Uint8Array) => {
+      let both = 0;
+      let either = 0;
+      for (let i = 3; i < a.length; i += 4) {
+        if (a[i] > 128 && b[i] > 128) both++;
+        if (a[i] > 128 || b[i] > 128) either++;
+      }
+      return both / either;
+    };
+    expect(K.BAR_FORM_UNDER).toBeGreaterThan(26);
+    for (const [n, draw] of forms) {
+      for (const [size, small] of [[13, true], [17, true], [18, true], [22, true], [K.BAR_FORM_UNDER - 1, true], [K.BAR_FORM_UNDER, false], [46, false], [100, false]] as const) expect(Buffer.from(icon(n, size, 2)).equals(Buffer.from(at(size, (c) => draw(c, small)))), `${n} at ${size}`).toBe(true);
+      // The two forms are two pictures of one thing: they differ, and they cover the same ground (two different icons of
+      // the kit share about two thirds of it; the two forms more than four fifths).
+      const bar = at(48, (c) => draw(c, true));
+      const full = at(48, (c) => draw(c, false));
+      expect(grey(bar, full), n).toBeGreaterThan(0.01);
+      expect(overlap(bar, full), n).toBeGreaterThan(0.8);
+      // The cards' forms are close in greyscale too. The Moon Pack's differ more: in a bar the case fills its square with
+      // the tag over its corner and holds a few large stones; on a card the tag hangs beside it and the stones are many.
+      if (n !== 'moonpack-2') expect(grey(bar, full), n).toBeLessThan(0.3);
+    }
+  });
+
+  it('the Loyalty Card is paper with red marks, the Moon Card night without any, one mark is red, the lock and the Moon Pack are not', () => {
+    for (const s of [20, 48]) {
+      const card = icon('loyalty', s);
+      const moon = icon('mooncard', s);
+      // Red stays an accent on the card (4.6), and it is there: the marks are what the card is read by.
+      expect(K.redShare(card), `loyalty at ${s}`).toBeGreaterThan(0.06);
+      expect(K.redShare(card), `loyalty at ${s}`).toBeLessThan(0.3);
+      expect(K.redShare(moon), `mooncard at ${s}`).toBeLessThan(0.01);
+      // Paper is light; the Moon Card is dark, and bluer than it is red.
+      expect(tone(card).luma).toBeGreaterThan(tone(moon).luma + 40);
+      expect(tone(moon).b).toBeGreaterThan(tone(moon).r + 10);
+      expect(grey(card, moon), `the two cards at ${s}`).toBeGreaterThan(0.2);
+    }
+    expect(K.redShare(icon('mark', 16))).toBeGreaterThan(0.6);
+    // The mark is cut through to the paper: a lantern's worth of light pixels in the red.
+    expect(pale(icon('mark', 16))).toBeGreaterThan(0.03);
+    for (const n of ['lock', 'moonpack-0', 'moonpack-3', 'stones-6']) expect(K.redShare(icon(n, 48)), n).toBeLessThan(0.01);
+    // The lock is brass: warmer than it is blue.
+    expect(tone(icon('lock', 14)).r).toBeGreaterThan(tone(icon('lock', 14)).b + 15);
+  });
+
+  it('the Moon Pack is its own thing: violet-night lacquer, never jade, teal, green or red, and far in greyscale from the other packs\' vessels, the gifts and a till', () => {
+    // Violet: over the whole case blue leads, and red stays above green (jade, teal and the indigo of art:stones-2 have green above red).
+    const lacquer = tone(icon('moonpack-0', 48));
+    expect(lacquer.b).toBeGreaterThan(lacquer.g + 15);
+    expect(lacquer.r).toBeGreaterThan(lacquer.g);
+    // No pixel of it is jade, teal or green (in this kit the colour of free things: art:badge-up is nearly half that), none the close button's red.
+    expect(greenShare(icon('badge-up', 48))).toBeGreaterThan(0.3);
+    for (const k of [0, 1, 2, 3])
+      for (const s of [18, 48, 100]) {
+        expect(greenShare(icon(`moonpack-${k}`, s)), `step ${k} at ${s}`).toBe(0);
+        expect(K.redShare(icon(`moonpack-${k}`, s)), `step ${k} at ${s}`).toBe(0);
+      }
+    // Far from the vessels of the packs (art:stones-2 to -5), from the wrapped gifts and the gift bag (never for sale), and from a stall's till.
+    const till = render((c) => {
+      c.scale(2, 2);
+      K.drawTill(c, 3);
+    }, 40, 2);
+    for (const k of [0, 3]) {
+      for (const other of ['stones-2', 'stones-3', 'stones-4', 'stones-5', 'daily', 'welcome', 'giftbag-3', 'giftbag-4']) expect(grey(icon(`moonpack-${k}`, 40, 2), icon(other, 40, 2)), `step ${k} and ${other}`).toBeGreaterThan(0.25);
+      expect(grey(icon(`moonpack-${k}`, 40, 2), till), `step ${k} and a till`).toBeGreaterThan(0.25);
+    }
+    // And the wagon is not the cart drawn again.
+    expect(grey(icon('stones-6', 40, 2), icon('stones-5', 40, 2))).toBeGreaterThan(0.25);
   });
 });
 

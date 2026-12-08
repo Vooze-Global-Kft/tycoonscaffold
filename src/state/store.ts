@@ -147,10 +147,14 @@ interface Store {
   claimDaily(): void;
   gemTimeWarp(): void;
   dismissStory(): void;
-  /** Resolves true when the product was paid for and granted. A `hoursOfIncome` product is refused here (buyQuoted sells it). */
+  /**
+   * Resolves true when the product was paid for and granted. A product its mode grants by quote (meta
+   * `isModeGranted`: `hoursOfIncome`, `quoted`) is refused here (buyQuoted sells it).
+   */
   purchase(product: IapProduct): Promise<boolean>;
   /**
-   * Sells a `hoursOfIncome` product with the mode's quote (yard-stage2.md 2.15.4, B6; RULING2 section 15):
+   * Sells a product its mode grants (`hoursOfIncome`, `quoted`) with the mode's quote (yard-stage2.md
+   * 2.15.4, B6; RULING2 section 15; market-round2.md 1.2):
    * the store's listing is read afresh (a live store that cannot be asked, or whose listing is not fresh
    * or has no request time of its own, opens no sheet: 15.12 e) and handed over; `quote` adds the mode's
    * quote with the product's `known` ids and that listing's request time as `askedMs` (same object:
@@ -158,7 +162,9 @@ interface Store {
    * the save is written; only then the store's sheet opens, and that product's later arrivals are held
    * until it answers; paid, the id the purchase's listing shows new against `known` goes to the mode's
    * grantProduct as that quote's own; otherwise `settle` tells the mode the outcome of THAT quote.
-   * The mode's shop calls this from its Buy; nothing else does.
+   * A store that has not answered the listing within BUY_LISTING_LIMIT_MS opens no sheet either
+   * ('failed', with the "Store not reachable" notice): no quote exists yet, and its answer is handed
+   * over when it comes. The mode's shop calls this from its Buy; nothing else does.
    */
   buyQuoted(product: IapProduct, quote: QuoteFn, settle: SettleFn): Promise<QuotedOutcome>;
   restorePurchases(): Promise<number>;
@@ -202,6 +208,21 @@ const PRESTIGE_AD_DELAY_MS = 1000;
 const MAX_TICK_SECONDS = 5;
 /** Time in the background shorter than the offline popup threshold, and at most this long, is simulated as one long tick. */
 const MAX_CATCH_UP_SECONDS = 300;
+/**
+ * How long the start waits for the services that need the network. In a game without the grant route it
+ * is the remote config's alone, as it always was. On the grant route (a game whose mode grants products
+ * by quote) it is the ONE limit of the whole start, counted from its beginning, for the remote config,
+ * iap.init() and the first listing together: the purchase service may not hold the game back
+ * (market-round2.md 1.2). An answer within it is applied before the first frame; a listing that answers
+ * later is handed over when it arrives, by the listener's path.
+ */
+export const START_LIMIT_MS = 2500;
+/**
+ * How long a Buy waits for the store's fresh listing before the quote (buyQuoted; market-round2.md 1.2).
+ * Without an answer by then no sheet opens ("Store not reachable", outcome 'failed'): no quote exists yet,
+ * so giving up costs nothing, and the answer is handed over when it arrives.
+ */
+export const BUY_LISTING_LIMIT_MS = 8000;
 
 /**
  * Runs one engine call that may fail (the meta systems are still being written, and a bug in
@@ -228,6 +249,47 @@ async function once(key: string, fn: () => Promise<void>): Promise<void> {
   }
 }
 
+/** What a wait under a time limit comes to when the limit passed first. The work goes on: its answer is the caller's to hand over. */
+const LATE = Symbol('late');
+
+/**
+ * One time limit that several waits can share. `late` resolves (it never rejects) once `ms` have passed;
+ * `clear` stops the timer as soon as nothing waits for it any more, so no timer outlives its use.
+ */
+function timeLimit(ms: number): { late: Promise<void>; clear(): void } {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const late = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      timer = null;
+      resolve();
+    }, ms);
+  });
+  return {
+    late,
+    clear() {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+    },
+  };
+}
+
+/**
+ * `work`'s answer when it comes before the limit has passed, else LATE. Decided once: the caller either
+ * uses the answer here or, on LATE, hands the same promise's answer over when it arrives, never both.
+ */
+function within<T>(work: Promise<T>, late: Promise<void>): Promise<T | typeof LATE> {
+  return Promise.race([work, late.then((): typeof LATE => LATE)]);
+}
+
+/** Asks a service whose call must never throw into the asker: a throw of the call itself becomes a rejection of the promise. */
+function ask<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return Promise.resolve(call());
+  } catch (e) {
+    return Promise.reject(e);
+  }
+}
+
 /**
  * iap.purchase's result. A bare boolean (the stand-in purchase services of tests written before the
  * result carried a transaction) reads as paid or not, with no listing.
@@ -241,14 +303,14 @@ function asPurchase(r: PurchaseResult | boolean): PurchaseResult {
 const grantedTx = new Set<string>();
 
 /**
- * Hands one store transaction of a `hoursOfIncome` product to the mode (meta.grantPurchase, src/engine/mode.ts
- * grantProduct), as the own result of the quote made at `own.atMs`, or (own null) as a later arrival. The mode
- * grants it once by id at its saved quote and returns the same object otherwise. Any other product, an unknown
- * one or an id the store did not give: unchanged.
+ * Hands one store transaction of a product its mode grants (meta.isModeGranted: `hoursOfIncome`, `quoted`)
+ * to the mode (meta.grantPurchase, src/engine/mode.ts grantProduct), as the own result of the quote made at
+ * `own.atMs`, or (own null) as a later arrival. The mode grants it once by id at its saved quote and returns
+ * the same object otherwise. Any other product, an unknown one or an id the store did not give: unchanged.
  */
 export function grantTransaction(cfg: GameConfig, game: GameState, t: StoreTransaction, now: number, own: { atMs: number } | null = null): GameState {
   const p = cfg.monetization.iap.products.find((x) => x.id === t.productId);
-  if (!p || p.kind !== 'hoursOfIncome' || !t.txId) return game;
+  if (!p || !M.isModeGranted(p) || !t.txId) return game;
   const next = safe('meta.grantPurchase', () => M.grantPurchase(cfg, game, p, { txId: t.txId, purchasedMs: t.purchasedMs, own }, now).state, game);
   if (next !== game) grantedTx.add(t.txId);
   return next;
@@ -256,9 +318,9 @@ export function grantTransaction(cfg: GameConfig, game: GameState, t: StoreTrans
 
 /**
  * One listing of the store account's transactions, on the grant route (RULING2 15.5, 15.6, 15.7): each
- * `hoursOfIncome` transaction to the mode as a later arrival; each non-consumable not yet owned applied
- * now (a look approved later appears at once, as boot's owned() does at the next start); then the
- * mode's afterListing. `granted`: how many purchases were granted or applied.
+ * transaction of a product the mode grants to the mode as a later arrival; each non-consumable not yet
+ * owned applied now (a look approved later appears at once, as boot's owned() does at the next start); then
+ * the mode's afterListing. `granted`: how many purchases were granted or applied.
  */
 function applyListing(cfg: GameConfig, game: GameState, l: StoreListing, now: number): { game: GameState; granted: number } {
   let g = game;
@@ -267,13 +329,26 @@ function applyListing(cfg: GameConfig, game: GameState, l: StoreListing, now: nu
     const p = cfg.monetization.iap.products.find((x) => x.id === t.productId);
     if (!p) continue;
     const before = g;
-    if (p.kind === 'hoursOfIncome') g = grantTransaction(cfg, g, t, now);
+    if (M.isModeGranted(p)) g = grantTransaction(cfg, g, t, now);
     else if (M.isNonConsumable(p) && !M.productOwned(g, p)) g = safe('meta.applyProduct', () => applyProductNow(cfg, g, p, now).state, g);
     if (g !== before) granted++;
   }
   const at = g;
   g = safe('meta.afterListing', () => M.afterListing(cfg, at, l, now), at);
   return { game: g, granted };
+}
+
+/**
+ * The non-consumables among `ids` (what the store says this account owns: a reinstall, a new device)
+ * that the game does not own yet, each applied once by its id.
+ */
+function applyOwned(cfg: GameConfig, game: GameState, ids: Iterable<string>, now: number): GameState {
+  let g = game;
+  for (const id of ids) {
+    const p = cfg.monetization.iap.products.find((x) => x.id === id);
+    if (p && M.isNonConsumable(p) && !M.productOwned(g, p)) g = safe('meta.applyProduct', () => applyProductNow(cfg, g, p, now).state, g);
+  }
+  return g;
 }
 
 /** Products whose store sheet is open on the grant route: their arrivals are held until it answers (RULING2 15.5). */
@@ -302,7 +377,10 @@ export type QuotedOutcome =
   | 'refused'
   /** The player closed the store's sheet: the quote is withdrawn. */
   | 'cancelled'
-  /** Nothing was charged: the store refused (not allowed, invalid, not for sale), the product is unavailable, or the store could not be reached before any quote. The store showed why. */
+  /**
+   * Nothing was charged: the store refused (not allowed, invalid, not for sale), the product is unavailable, or the
+   * store could not be reached before any quote (also: it did not answer within BUY_LISTING_LIMIT_MS). The store showed why.
+   */
   | 'failed'
   /** The save could not be written: the quote is withdrawn and no sheet opened. */
   | 'unsaved';
@@ -429,10 +507,12 @@ export const useGame = create<Store>((set, get, api) => {
   };
 
   /**
-   * A listing the store reports (the listener, the check after subscribing, the read at Buy): handed
+   * A listing the store reports (the listener, the check after subscribing, the read at Buy, and a
+   * listing of the start or of a Buy that answered after its time limit: market-round2.md 1.2): handed
    * over by applyListing and saved when anything changed. Arrivals of a product whose sheet is open
    * are held and replayed when it has answered (15.5), and meanwhile no listing counts as fresh, so
-   * the mode withdraws no quote whose arrival is held.
+   * the mode withdraws no quote whose arrival is held. Every grant is by id against the mode's saved
+   * ledger, so the order in which listings arrive, and the same listing arriving again, changes nothing.
    */
   const routeListing = (l: StoreListing) => {
     if (!get().hydrated) return;
@@ -475,6 +555,19 @@ export const useGame = create<Store>((set, get, api) => {
     if (txs.length === 0) return;
     for (const t of txs) held.delete(t.txId);
     routeListing({ txs, fresh, requestMs });
+  };
+
+  /**
+   * What iap.owned() names when it answers after the start has stopped waiting for it (the grant route
+   * asks it without waiting: market-round2.md 1.2). Its non-consumables are applied to the running game
+   * as the start applies them: once by id, with no notice and no sound, and the game is saved when
+   * anything changed. Before the save is loaded nothing is done.
+   */
+  const routeOwned = (ids: Iterable<string>) => {
+    if (!get().hydrated) return;
+    const before = get().game;
+    const next = update((s, cfg) => applyOwned(cfg, s, ids, Date.now()));
+    if (next !== before) get().save();
   };
 
   const waitingBanner = () => {
@@ -598,6 +691,13 @@ export const useGame = create<Store>((set, get, api) => {
       }
       booting = (async () => {
         const now = Date.now();
+        // The grant route (yard-stage2.md 2.15.5; market-round2.md 1.2): a game that lists a product its mode
+        // grants by quote. It follows from the game's own data and its installed mode, which the remote
+        // overrides never touch, so it is known before anything is awaited. On that route the purchase
+        // service may not hold the game back: ONE limit, counted from here, for the remote config, iap.init()
+        // and the first listing together. A game without the route never starts that clock: it starts as before.
+        const grants = M.grantsHoursOfIncome(baseGame);
+        const limit = grants ? timeLimit(START_LIMIT_MS) : null;
         let game = E.createInitialState(baseGame, now);
         let returning = false;
         try {
@@ -610,11 +710,42 @@ export const useGame = create<Store>((set, get, api) => {
           crash.record(e, 'load-save');
         }
 
-        // Remote Config, ads and IAP in parallel; none of them may block play.
-        const [overrides] = await Promise.all([
-          Promise.race([fetchRemoteOverrides(remoteDefaults(baseGame)), new Promise<{}>((r) => setTimeout(() => r({}), 2500))]),
-          iap.init(),
-        ]);
+        let overrides: Parameters<typeof applyRemoteOverrides>[1];
+        /** The grant route's first listing: the store's answer within the limit (null: it cannot be asked), or LATE. */
+        let first: StoreListing | null | typeof LATE = null;
+        /** That listing's promise when it is LATE: its answer is handed over once the listener is subscribed (below). */
+        let firstLate: Promise<StoreListing | null> | null = null;
+        /** iap.owned() on the grant route: its answer until the start has used it; an answer after that goes to routeOwned. */
+        const owned = { ids: null as Iterable<string> | null, used: false };
+        if (!limit) {
+          // Remote Config, ads and IAP in parallel; none of them may block play.
+          [overrides] = await Promise.all([
+            Promise.race([fetchRemoteOverrides(remoteDefaults(baseGame)), new Promise<{}>((r) => setTimeout(() => r({}), START_LIMIT_MS))]),
+            iap.init(),
+          ]);
+        } else {
+          const config = fetchRemoteOverrides(remoteDefaults(baseGame));
+          // init() configures the service before it first waits; its product fetch goes on in the background
+          // (prices appear through the service's change listener) and is waited for only within the limit.
+          const init = ask(() => iap.init()).catch((e) => crash.record(e, 'iap.init'));
+          // Still asked, no longer waited for: it answers from the store's cache, also with no network. What it
+          // names is applied when it answers: below if the answer is here by then, else by routeOwned.
+          ask(() => iap.owned())
+            .then((ids) => (owned.used ? routeOwned(ids) : void (owned.ids = ids)))
+            .catch((e) => crash.record(e, 'iap.owned'));
+          const listing = init
+            .then(() => iap.listing())
+            .catch((e): StoreListing | null => {
+              crash.record(e, 'iap.listing');
+              return null;
+            });
+          try {
+            [overrides, first] = await Promise.all([within(config, limit.late).then((o) => (o === LATE ? {} : o)), within(listing, limit.late)]);
+          } finally {
+            limit.clear();
+          }
+          if (first === LATE) firstLate = listing;
+        }
         const cfg = applyRemoteOverrides(baseGame, overrides);
         ads.firstInterstitialAfterSec = cfg.monetization.ads.firstInterstitialAfterSec;
         ads.interstitialCooldownSec = cfg.monetization.ads.interstitialCooldownSec;
@@ -623,25 +754,21 @@ export const useGame = create<Store>((set, get, api) => {
 
         const at = Date.now();
         game = E.clampClock(cfg, game, at);
-        // Re-grant non-consumables the store says this account owns (reinstall, new device).
-        for (const id of await iap.owned()) {
-          const p = cfg.monetization.iap.products.find((x) => x.id === id);
-          if (p && M.isNonConsumable(p) && !M.productOwned(game, p)) game = safe('meta.applyProduct', () => applyProductNow(cfg, game, p, at).state, game);
-        }
-        // The check at start (yard-stage2.md 2.15.5, RULING2 15.5, 15.8): a game whose mode grants hours of
-        // income hands it the store's listing, read afresh; the mode grants what it holds a standing quote for
-        // and has not granted, then may withdraw old quotes (afterListing). Games without such a product
-        // never ask (their start is as before).
-        const grants = M.grantsHoursOfIncome(cfg);
-        if (grants) {
-          let l: StoreListing | null = null;
-          try {
-            l = await iap.listing();
-          } catch (e) {
-            crash.record(e, 'iap.listing');
-          }
-          if (l) game = applyListing(cfg, game, l, at).game;
-        }
+        // Re-grant non-consumables the store says this account owns (reinstall, new device). Without the grant
+        // route the start waits for the answer, as before. With it, an answer that is already here is applied
+        // now, before the first frame, and a later one when it comes (routeOwned), in exactly the same way.
+        let ownedIds: Iterable<string>;
+        if (limit) {
+          ownedIds = owned.ids ?? [];
+          owned.used = true;
+        } else ownedIds = await iap.owned();
+        game = applyOwned(cfg, game, ownedIds, at);
+        // The check at start (yard-stage2.md 2.15.5, RULING2 15.5, 15.8): a game on the grant route hands its
+        // mode the store's listing, read afresh; the mode grants what it holds a standing quote for and has
+        // not granted, then may withdraw old quotes (afterListing). An answer within the start's limit is
+        // handed over here, before the first frame; a later one when it arrives (below, by the listener's
+        // path). Games without such a product never ask (their start is as before).
+        if (first !== LATE && first) game = applyListing(cfg, game, first, at).game;
         game = safe('meta.registerSession', () => M.registerSession(game, at), game);
         game = safe('meta.startFreeChestTimer', () => M.startFreeChestTimer(cfg, game, at), game);
         game = refreshMeta(cfg, game, at);
@@ -672,8 +799,10 @@ export const useGame = create<Store>((set, get, api) => {
           const slot = globalThis as UnsubscribeSlot;
           safe('iap.unsubscribe', () => slot[UNSUBSCRIBE_SLOT]?.(), undefined);
           slot[UNSUBSCRIBE_SLOT] = safe('iap.onTransactions', () => iap.onTransactions(routeListing), undefined);
-          iap
-            .listing()
+          // The first listing, when the start's limit passed before it answered: handed over when it arrives,
+          // by the same path as the listener's reports (and only here: it was not applied above).
+          firstLate?.then((l) => l && routeListing(l)).catch((e) => crash.record(e, 'iap.listing'));
+          ask(() => iap.listing())
             .then((l) => l && routeListing(l))
             .catch((e) => crash.record(e, 'iap.listing'));
         }
@@ -1230,13 +1359,14 @@ export const useGame = create<Store>((set, get, api) => {
         const seq = grantSeq;
         return get().buyDeal(deal.id).then(() => grantSeq > seq);
       }
-      // Hours of income are sold only with the mode's quote, saved first (buyQuoted): never a sheet without one.
-      if (product.kind === 'hoursOfIncome') {
+      // A product its mode grants (hours of income, a quoted consumable) is sold only with the mode's quote,
+      // saved first (buyQuoted): never a sheet without one.
+      if (M.isModeGranted(product)) {
         fx.play('ui_denied');
         return Promise.resolve(false);
       }
       const seq = grantSeq;
-      // A game that sells hours of income (the grant route) holds this product's arrivals while its sheet is
+      // A game that sells such a product (the grant route) holds this product's arrivals while its sheet is
       // open, and says "Waiting for approval" / "not confirmed" instead of "did not go through" (RULING2 15.7).
       // The other games: exactly as before.
       const grants = M.grantsHoursOfIncome(get().cfg);
@@ -1274,7 +1404,7 @@ export const useGame = create<Store>((set, get, api) => {
     async buyQuoted(product, quote, settle) {
       const key = `iap:${product.id}`;
       const { cfg } = get();
-      if (product.kind !== 'hoursOfIncome' || !M.grantsHoursOfIncome(cfg) || !get().hydrated || inFlight.has(key)) {
+      if (!M.isModeGranted(product) || !M.grantsHoursOfIncome(cfg) || !get().hydrated || inFlight.has(key)) {
         fx.play('ui_denied');
         return 'refused';
       }
@@ -1285,12 +1415,25 @@ export const useGame = create<Store>((set, get, api) => {
         // for an older quote is granted before this quote exists). A real store that cannot be asked, or whose
         // answer is not fresh (the cache could not be cleared and read anew) or carries no request time of its
         // own: no quote, no sheet (15.3, 15.12 e).
-        let l: StoreListing | null = null;
-        try {
-          l = await iap.listing();
-        } catch (e) {
+        const listing = ask(() => iap.listing()).catch((e): StoreListing | null => {
           crash.record(e, 'iap.listing');
+          return null;
+        });
+        // The purchase service may not hold the game back (market-round2.md 1.2): a store that has not
+        // answered within the limit opens no sheet either. No quote exists yet, so giving up costs nothing;
+        // `known` is never made from an answer that did not come, and the answer, when it does come, is
+        // handed over by the listener's path (held, like any arrival, while a sheet of its product is open).
+        const limit = timeLimit(BUY_LISTING_LIMIT_MS);
+        const answer = await within(listing, limit.late);
+        limit.clear();
+        if (answer === LATE) {
+          listing.then((late) => late && routeListing(late)).catch((e) => crash.record(e, 'iap.listing'));
+          unreachableBanner();
+          return 'failed';
         }
+        // From the answer to the hold below nothing is awaited: no other listing can be handed over between
+        // `known` and the moment this product's arrivals start to wait for the sheet.
+        const l: StoreListing | null = answer;
         if (l) routeListing(l);
         if (iap.live && (!l || !l.fresh || l.requestMs == null)) {
           unreachableBanner();

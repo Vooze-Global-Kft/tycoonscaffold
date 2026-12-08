@@ -9,13 +9,17 @@
  * - the daily gift's table: streaks, gaps, the cycle, the clock moved back and forward, doubling;
  * - ownership through the Night Owl Bundle, the Master's Seal on every price (never lower), the
  *   Opening Night Pack's Lucky Sparks, the starter offer's state, the ad-skip hint;
- * - a save from before all this loads, and a season close keeps and clears what it must.
+ * - a save from before all this loads, and a season close keeps and clears what it must;
+ * - since docs/design/market-round2.md: the consumables are of the kind `quoted` and named by the
+ *   merge block (the product lint of sections 1.3, 2 and 6), and a price in Moonstones says what it
+ *   is in money (`stonesInMoney`, 5.8). The Loyalty Card and the Moon Pack: card.test.ts,
+ *   moonPack.test.ts; their saves: repairKept.test.ts.
  * Every rule is the real one, on the frozen test content (its `shop` block is the schema's defaults).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { MergeSchema, lintMerge, lintMergeProducts } from '../../config/schema.merge';
+import { MergeSchema, lintMerge, lintMergeProducts, listedPrice } from '../../config/schema.merge';
 import * as E from '../economy';
-import { FIXTURE_NOW, MERGE_TEST_CONTENT, baseGameState, fixtureProblems, freshState, mergeFixtures, mergeState, mergeTestConfig } from '../fixtures/merge';
+import { FIXTURE_NOW, MERGE_TEST_CONTENT, MERGE_TEST_PRODUCTS, MERGE_TEST_ROUND2, baseGameState, fixtureProblems, freshState, mergeFixtures, mergeSellingConfig, mergeState, mergeTestConfig } from '../fixtures/merge';
 import * as R from '../merge';
 import * as M from '../meta';
 import { mergeEngineMode } from '../mergeMode';
@@ -54,7 +58,7 @@ describe('Moonstones: the shared gems, moved only through commitStones', () => {
     expect(shop.startStones).toBe(10);
     expect(g.gems).toBe(10);
     expect(R.stonesOf(g)).toBe(10);
-    expect(g.merge.mstats.stones).toEqual({ start: 10, daily: 0, lantern: 0, season: 0, ad: 0, spend: 0 });
+    expect(g.merge.mstats.stones).toEqual({ start: 10, daily: 0, lantern: 0, season: 0, ad: 0, pack: 0, moonPack: 0, card: 0, moon: 0, spend: 0 });
     expect(g.merge.daily).toEqual({ day: 0, streak: 0 });
     expect(g.merge.perks).toEqual({ pay: 1 });
     expect(g.merge.welcomeShown).toBe(false);
@@ -189,7 +193,7 @@ describe('coin pouches: Moonstones for coins, shown = paid', () => {
     const cheaper = { ...parsed, shop: { ...parsed.shop, pouches: [{ stones: 30, pace: 60 }, { stones: 20, pace: 240 }] } };
     expect(lintMerge(cheaper).join('\n')).toMatch(/not more than the pouch before it/);
     const same = { ...parsed, products: { ...parsed.products, bundle: parsed.products.seal } };
-    expect(lintMerge(same).join('\n')).toMatch(/six product ids/);
+    expect(lintMerge(same).join('\n')).toMatch(/the product ids the rules read must differ/);
   });
 });
 
@@ -623,7 +627,7 @@ describe('saves: before Moonstones, reloaded, unreadable', () => {
     const g = mergeFixtures(cfg).festivalNear;
     const back = E.reconcileState(cfg, oldSave(g), FIXTURE_NOW) as R.MergeGame;
     expect(back.gems).toBe(0);
-    expect(back.merge.mstats.stones).toEqual({ start: 0, daily: 0, lantern: 0, season: 0, ad: 0, spend: 0 });
+    expect(back.merge.mstats.stones).toEqual({ start: 0, daily: 0, lantern: 0, season: 0, ad: 0, pack: 0, moonPack: 0, card: 0, moon: 0, spend: 0 });
     expect(back.merge.mstats.adsWatched).toBe(0);
     expect(back.merge.mstats.coins.pouch).toBe(0);
     expect(back.merge.daily).toEqual({ day: 0, streak: 0 });
@@ -698,7 +702,7 @@ describe('saves: before Moonstones, reloaded, unreadable', () => {
     expect(back.merge.daily).toEqual({ day: 0, streak: 0 });
     expect(back.merge.gift.bonus).toBe(0);
     expect(back.merge.welcomeShown).toBe(false);
-    expect(back.merge.mstats.stones).toEqual({ start: 0, daily: 0, lantern: 0, season: 0, ad: 0, spend: -12 });
+    expect(back.merge.mstats.stones).toEqual({ start: 0, daily: 0, lantern: 0, season: 0, ad: 0, pack: 0, moonPack: 0, card: 0, moon: 0, spend: -12 });
     expect(back.merge.mstats.adsWatched).toBe(0);
     expect(fixtureProblems(cfg, back, { afterPlay: true })).toEqual([]);
   });
@@ -759,6 +763,115 @@ describe('what is sold against what the rules read (the game-data lint)', () => 
     expect(problems([{ id: 'night_stones_x', kind: 'gems', value: 2.5 }])).toMatch(/whole positive "value"/);
     expect(problems([{ id: P.seal, kind: 'unlock' }])).toMatch(/product id twice/);
     expect(lintMergeProducts({ ...parsed, shop: { ...parsed.shop, pouches: [], sparks: [] } }, sold).join('\n')).toMatch(/nothing to spend them on/);
+  });
+});
+
+describe('the consumables are sold by quote (docs/design/market-round2.md 1.3, 2 and 6): the game-data lint', () => {
+  const round2 = MergeSchema.parse(JSON.parse(JSON.stringify({ ...MERGE_TEST_CONTENT, ...MERGE_TEST_ROUND2 })));
+  /** The test content as it is: no pack named, no card (the schema's defaults). */
+  const parsedDefaults = MergeSchema.parse(JSON.parse(JSON.stringify(MERGE_TEST_CONTENT)));
+  type Sold = { id: string; kind: string; value?: number; fallbackPrice?: string; contents?: { type: string; amount?: number }[] };
+  const fourteen: Sold[] = MERGE_TEST_PRODUCTS.map((p) => ({ ...p }));
+  const P2 = round2.products;
+  const problems = (list: Sold[], m = round2) => lintMergeProducts(m, list).join('\n');
+  const change = (id: string, patch: Partial<Sold>) => fourteen.map((p) => (p.id === id ? { ...p, ...patch } : p));
+
+  it('the fourteen products lint clean: six that last for good, six packs, the Moon Pack and the Moon Card, all eight consumables of kind quoted', () => {
+    expect(fourteen).toHaveLength(14);
+    expect(fourteen.filter((p) => p.kind === 'quoted').map((p) => p.id)).toEqual([...P2.packs, P2.moonPack, P2.moonCard]);
+    expect(P2.packs.map((id) => fourteen.find((p) => p.id === id)!.value)).toEqual([80, 260, 480, 1050, 2300, 6500]);
+    expect(lintMerge(round2)).toEqual([]);
+    expect(lintMergeProducts(round2, fourteen)).toEqual([]);
+    // Each of the three new things alone beside the old products, and the packs alone.
+    const base = fourteen.filter((p) => p.kind !== 'quoted');
+    const packs = fourteen.filter((p) => P2.packs.includes(p.id));
+    expect(lintMergeProducts(round2, [...base, ...packs])).toEqual([]);
+    expect(lintMergeProducts(round2, [...base, ...packs, fourteen.find((p) => p.id === P2.moonPack)!])).toEqual([]);
+    expect(lintMergeProducts(round2, [...base, ...packs, fourteen.find((p) => p.id === P2.moonCard)!])).toEqual([]);
+    expect(lintMergeProducts(round2, [...base, fourteen.find((p) => p.id === P2.moonCard)!])).toEqual([]);
+    // The game as it shipped before this round (packs of kind gems, no quoted product, the schema's defaults): still clean.
+    expect(lintMergeProducts(parsedDefaults, [...base, { id: 'night_stones_80', kind: 'gems', value: 80, fallbackPrice: '$0.99' }, { id: 'night_stones_260', kind: 'gems', value: 260, fallbackPrice: '$2.99' }])).toEqual([]);
+  });
+
+  it('a quoted product must be named by the merge block, and a named one must be quoted', () => {
+    expect(problems([...fourteen, { id: 'night_stones_9000', kind: 'quoted', value: 9000, fallbackPrice: '$99.99' }])).toMatch(/product "night_stones_9000" \(quoted\) is named by no field of merge\.products \(packs, moonPack, moonCard\): no rule could quote or grant it/);
+    expect(problems(change(P2.moonPack, { kind: 'unlock' }))).toMatch(/product "night_moon_pack" must be of kind quoted \(it is unlock\)/);
+    expect(problems(change(P2.moonCard, { kind: 'cosmetic' }))).toMatch(/product "night_moon_card" must be of kind quoted/);
+    expect(problems(change(P2.packs[2], { kind: 'gems' }))).toMatch(/product "night_stones_480" must be of kind quoted \(it is gems\)/);
+    // The ids the rules read must differ: a pack listed twice, or a pack that is also the Moon Pack.
+    expect(lintMerge({ ...round2, products: { ...P2, packs: [...P2.packs, P2.packs[0]] } }).join('\n')).toMatch(/the product ids the rules read must differ/);
+    expect(lintMerge({ ...round2, products: { ...P2, moonPack: P2.packs[1] } }).join('\n')).toMatch(/the product ids the rules read must differ/);
+    expect(lintMerge({ ...round2, products: { ...P2, moonCard: P2.seal } }).join('\n')).toMatch(/the product ids the rules read must differ/);
+  });
+
+  it('a game that sells a quoted product sells no gems and no timeWarp product', () => {
+    expect(problems([...fourteen, { id: 'night_stones_old', kind: 'gems', value: 100, fallbackPrice: '$0.99' }])).toMatch(/product "night_stones_old" is of kind gems in a game that sells a quoted product/);
+    expect(problems([...fourteen, { id: 'night_warp', kind: 'timeWarp', value: 4 }])).toMatch(/product "night_warp" is of kind timeWarp in a game that sells a quoted product/);
+    // Without a quoted product a pack of the shared kind gems is as before.
+    expect(lintMergeProducts(parsedDefaults, [{ id: 'night_stones_old', kind: 'gems', value: 100 }])).toEqual([]);
+  });
+
+  it('a pack holds a whole positive number of Moonstones and has a listed price', () => {
+    expect(problems(change(P2.packs[0], { value: 80.5 }))).toMatch(/product "night_stones_80": a pack of Moonstones needs a whole positive "value"/);
+    expect(problems(change(P2.packs[3], { fallbackPrice: 'soon' }))).toMatch(/product "night_stones_1050" has no listed price to read/);
+    expect(problems(change(P2.moonPack, { fallbackPrice: undefined }))).toMatch(/product "night_moon_pack" has no listed price to read/);
+    // A listed price is read as a number, whatever is written around it.
+    expect(['$4.99', '4,99 €', 'US$19.99', 'free', '', undefined].map(listedPrice)).toEqual([4.99, 4.99, 19.99, null, null, null]);
+  });
+
+  it('the packs come smallest first, and a larger pack is never fewer Moonstones a dollar', () => {
+    // Today: 80.8, 87.0, 96.2, 105.1, 115.1 and 130.0 a dollar.
+    const rate = P2.packs.map((id) => fourteen.find((p) => p.id === id)!).map((p) => p.value! / listedPrice(p.fallbackPrice)!);
+    expect(rate.map((r) => Math.round(r * 10) / 10)).toEqual([80.8, 87, 96.2, 105.1, 115.1, 130]);
+    // A Wagonload of 5,700 Moonstones at $49.99 is 114.0 a dollar: fewer than the Cartful's 115.1.
+    expect(problems(change(P2.packs[5], { value: 5700 }))).toMatch(/product "night_stones_6500" is 114\.0 Moonstones a dollar at the listed prices, fewer than the pack before it \(115\.1\): a larger pack is never fewer Moonstones a dollar/);
+    expect(problems(change(P2.packs[5], { value: 5752 }))).not.toMatch(/fewer than the pack before it/);
+    // The block's order is the packs' order: a smaller pack after a larger one is refused.
+    const swapped = { ...round2, products: { ...P2, packs: [P2.packs[1], P2.packs[0], ...P2.packs.slice(2)] } };
+    expect(problems(fourteen, swapped)).toMatch(/products\.packs: "night_stones_80" holds 80 Moonstones, not more than the pack before it \(260\): the packs come smallest first/);
+    // A pack the block names and the game does not sell is skipped, not an error (a named product need not be sold).
+    expect(lintMergeProducts(round2, fourteen.filter((p) => p.id !== P2.packs[1]))).toEqual([]);
+  });
+});
+
+describe('a price in Moonstones says what it is in money (market-round2.md 5.8)', () => {
+  const selling2 = mergeSellingConfig();
+
+  it('the Moonstones times the smallest pack\'s price divided by its Moonstones', () => {
+    expect(R.smallestPack(selling2)).toEqual({ id: 'night_stones_80', stones: 80 });
+    // At the listed prices: the pouches, the Lucky Sparks and the ads' rewards taken for Moonstones.
+    const about = (stones: number) => R.stonesInMoney(selling2, stones, 0.99)!.toFixed(2);
+    expect([30, 100, 320, 15, 60, 4, 6, 10].map(about)).toEqual(['0.37', '1.24', '3.96', '0.19', '0.74', '0.05', '0.07', '0.12']);
+    expect(R.stonesInMoney(selling2, 80, 0.99)).toBeCloseTo(0.99, 12);
+    expect(R.stonesInMoney(selling2, 0, 0.99)).toBe(0);
+    // In the store's own currency: the pack's price there, never the listed dollars.
+    expect(R.stonesInMoney(selling2, 160, 119)).toBe(238);
+  });
+
+  it('what a product is comes from the merge block, never from its kind; a pack holds its listed value', () => {
+    const p = selling2.merge.products;
+    expect(p.packs.map((id) => R.quotedKind(selling2, id))).toEqual(['pack', 'pack', 'pack', 'pack', 'pack', 'pack']);
+    expect(R.quotedKind(selling2, p.moonPack)).toBe('moonPack');
+    expect(R.quotedKind(selling2, p.moonCard)).toBe('moonCard');
+    for (const id of [p.awnings, p.welcome, p.seal, p.bundle, 'night_unknown', '']) expect(R.quotedKind(selling2, id), id).toBeNull();
+    expect(p.packs.map((id) => R.packStones(selling2, id))).toEqual([80, 260, 480, 1050, 2300, 6500]);
+    expect(R.packStones(selling2, 'night_unknown')).toBeNull();
+    // The plain test content names the Moon Pack and the Moon Card (a named product need not be sold) and no pack.
+    expect(R.quotedKind(cfg, 'night_stones_80')).toBeNull();
+    expect(R.quotedKind(cfg, cfg.merge.products.moonPack)).toBe('moonPack');
+    expect(R.packStones(cfg, 'night_stones_80')).toBeNull();
+  });
+
+  it('nothing without a price or without a pack', () => {
+    for (const price of [null, undefined, 0, -1, NaN, Infinity]) expect(R.stonesInMoney(selling2, 30, price), String(price)).toBeNull();
+    for (const stones of [-1, NaN, Infinity]) expect(R.stonesInMoney(selling2, stones, 0.99), String(stones)).toBeNull();
+    // A game that names no pack, or sells none of those it names.
+    expect(R.smallestPack(cfg)).toBeNull();
+    expect(R.stonesInMoney(cfg, 30, 0.99)).toBeNull();
+    const unsold: R.MergeConfig = { ...selling2, monetization: { ...selling2.monetization, iap: { ...selling2.monetization.iap, products: selling2.monetization.iap.products.filter((p) => p.id !== 'night_stones_80') } } };
+    // The smallest pack that IS sold then sets the rate.
+    expect(R.smallestPack(unsold)).toEqual({ id: 'night_stones_260', stones: 260 });
+    expect(R.stonesInMoney(unsold, 260, 2.99)).toBeCloseTo(2.99, 12);
   });
 });
 

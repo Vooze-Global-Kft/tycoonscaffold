@@ -1,18 +1,19 @@
 /**
  * The shop's drawings: the Moonstone (the game's second currency: a pale blue-white faceted stone
- * with a crescent glint, never amber, never round like the coin), the five Moonstone packs (a
- * handful, a bowl, a jar, a lantern-shaped vessel, a cart), the three coin pouches, the one-time
- * Opening Night Pack, the Master's Seal, the Night Owl Bundle, the daily gift, the mark of a
- * rewarded video and the settings cog.
+ * with a crescent glint, never amber, never round like the coin), the six Moonstone packs (a
+ * handful, a bowl, a jar, a lantern-shaped vessel, a cart, a covered wagon),
+ * the Moon Pack at its four steps (a display case with a price tag),
+ * the three coin pouches, the one-time Opening Night Pack, the Master's Seal, the Night Owl Bundle,
+ * the daily gift, the mark of a rewarded video and the settings cog.
  *
  * Every piece is centred on the origin of a 48 pt square (half size 24) unless it takes a radius;
  * icons.ts fits them to any size from 20 to 96 pt. Names of things (what a pack is called) come
  * from game.json and strings.ts: this file holds shapes only. Pure Skia.
  */
-import type { SkCanvas } from '@shopify/react-native-skia';
+import { PathOp, Skia, type SkCanvas, type SkPath } from '@shopify/react-native-skia';
 import { drawLantern } from './lantern.draw';
 import { NIGHT, alpha, shade } from './palette';
-import { INK, arc, at, blob, builder, circle, clip, curve, fill, glow, line, lit, oval, poly, rrect, shape, sparkle, stroke } from './pen';
+import { INK, arc, at, blob, builder, circle, clip, curve, fill, glow, line, lit, oval, poly, rrect, seeded, shape, sparkle, stroke } from './pen';
 import { drawCoin, drawLuckySpark } from './street.draw';
 
 // ---------------------------------------------------------------------------
@@ -73,9 +74,17 @@ export function drawMoonstone(c: SkCanvas, r = 7.5, o: { glow?: number; glint?: 
   if (o.glint !== false) sparkle(c, r * 0.72, -r * 0.74, r * 0.3, NIGHT.white);
 }
 
-/** A few stones of a heap: [x, y, r] each, back ones first; no glow of their own, no sparkle. */
-function stones(c: SkCanvas, list: readonly (readonly [number, number, number])[]): void {
-  for (const [x, y, r] of list) at(c, x, y, 1, 0, (q) => drawMoonstone(q, r, { glow: 0, glint: r >= 5.5 }));
+/**
+ * A few stones of a heap: [x, y, r] each, back ones first; no glow of their own. A stone of 5.5 pt
+ * or more wears its crescent glint; a fourth entry says so for a smaller (or larger) one.
+ */
+function stones(c: SkCanvas, list: readonly (readonly [number, number, number, boolean?])[]): void {
+  for (const [x, y, r, g] of list) at(c, x, y, 1, 0, (q) => drawMoonstone(q, r, { glow: 0, glint: g ?? r >= 5.5 }));
+}
+
+/** `a` with `b` cut out of it (`a` itself if the path operation fails). */
+function cut(a: SkPath, b: SkPath): SkPath {
+  return Skia.Path.MakeFromOp(a, b, PathOp.Difference) ?? a;
 }
 
 /** `art:stones-1`: a handful, three loose stones. */
@@ -171,6 +180,281 @@ export function drawStonesCart(c: SkCanvas): void {
   shape(c, circle(-4.6, 15.4, 1.9), NIGHT.brassLight, 0.9);
   sparkle(c, 14.5, -17.5, 3.4, NIGHT.white);
   sparkle(c, -20.5, -15, 2.2, NIGHT.white);
+}
+
+/** A half oval standing on y0: from (cx - rx, y0) over its top (cx, y0 - ry) to (cx + rx, y0), closed along the chord. */
+function halfOval(cx: number, y0: number, rx: number, ry: number): SkPath {
+  const k = 0.5523;
+  return builder()
+    .moveTo(cx - rx, y0)
+    .cubicTo(cx - rx, y0 - ry * k, cx - rx * k, y0 - ry, cx, y0 - ry)
+    .cubicTo(cx + rx * k, y0 - ry, cx + rx, y0 - ry * k, cx + rx, y0)
+    .close()
+    .build();
+}
+
+/** A wagon wheel: a wooden rim in a brass tyre, eight spokes, a brass hub. */
+function wagonWheel(c: SkCanvas, x: number, y: number, r: number): void {
+  c.drawPath(circle(x, y, r), fill(NIGHT.woodDeep));
+  c.drawPath(circle(x, y, r), stroke(INK, 1.5));
+  c.drawPath(circle(x, y, r - 1.35), stroke(NIGHT.brass, 1));
+  c.drawPath(circle(x, y, r * 0.6), stroke(NIGHT.woodLight, 1.4));
+  for (let i = 0; i < 4; i++) at(c, x, y, 1, i * 45 + 12, (q) => q.drawPath(line(-r * 0.58, 0, r * 0.58, 0), stroke(alpha(NIGHT.woodLight, 0.9), 1)));
+  shape(c, circle(x, y, r * 0.28), NIGHT.brassLight, 0.9);
+}
+
+/** Inside the wagon's tilt: the far cloth, in shade. */
+const TILT_SHADE = '#141936';
+
+/**
+ * `art:stones-6`: a wagonload: a covered market wagon on two spoked wheels, larger and grander than
+ * the hand cart. Its load is heaped wider than the cart's and up to the lantern that hangs under
+ * the tilt: moon-white cloth striped in blue silk over hoops, rolled open behind the heap, its
+ * inside plain and in shade. A blue silk panel with a brass moon on its side. Made for 80 to 100 pt.
+ */
+export function drawStonesWagon(c: SkCanvas): void {
+  const cx = -0.9;
+  const y0 = 1;
+  glow(c, cx, -2, 21.6, MOONSTONE.glow, 0.75);
+  // The pole it is drawn by.
+  c.drawPath(line(14, 14, 20.2, 7.2), stroke(INK, 4.2));
+  c.drawPath(line(14, 14, 20.2, 7.2), stroke(NIGHT.woodLight, 2));
+  // The tilt, behind the load: inside it the far cloth in shade, lit by the lantern and otherwise
+  // plain (the heap hides all of it but a patch on either side of the lantern: any trim there would
+  // show as two specks beside a round thing, which is a face).
+  const outer = halfOval(cx, y0, 20.3, 22.8);
+  const inner = halfOval(cx, y0, 16.4, 18.6);
+  c.drawPath(inner, fill(TILT_SHADE));
+  c.save();
+  clip(c, inner);
+  glow(c, cx, -12.6, 13, NIGHT.amber, 0.38);
+  c.restore();
+  // The cloth: moon-white, striped in blue silk.
+  const tilt = cut(outer, inner);
+  c.drawPath(tilt, fill(NIGHT.paperLight));
+  c.save();
+  clip(c, tilt);
+  for (let i = 0; i < 9; i++) {
+    const a = Math.PI * (1 + (i + 0.5) / 9);
+    const [a0, a1] = [a - 0.078, a + 0.078];
+    c.drawPath(poly([cx + Math.cos(a0) * 12, y0 + Math.sin(a0) * 13, cx + Math.cos(a1) * 12, y0 + Math.sin(a1) * 13, cx + Math.cos(a1) * 24, y0 + Math.sin(a1) * 27, cx + Math.cos(a0) * 24, y0 + Math.sin(a0) * 27]), fill(alpha(NIGHT.silkLight, 0.92)));
+  }
+  // Its far side turns from the light.
+  c.drawRect({ x: cx + 8.6, y: -24, width: 14, height: 26 }, fill(alpha(INK, 0.13)));
+  c.restore();
+  c.drawPath(tilt, stroke(INK, 1.5));
+  c.drawPath(arc(cx, y0 - 1.6, 18.4, 205, 38), stroke(alpha(NIGHT.white, 0.75), 1.1));
+  // The load, heaped before the tilt from rail to rail: back rows first.
+  stones(c, [
+    [-8.8, -10.4, 5.2], [7, -10.6, 5.2],
+    [-12.2, -6, 5.6], [-4.8, -6.6, 5.8], [2.8, -6.6, 5.8], [10.2, -6, 5.6],
+    [-15.8, -1.2, 5.4], [-8.4, -1.8, 5.8], [-0.9, -2.2, 6], [6.6, -1.8, 5.8], [14, -1.2, 5.4],
+  ]);
+  // The lantern that hangs under the tilt, over the top of the heap.
+  c.drawPath(line(cx, -17.4, cx, -16), stroke(INK, 0.9));
+  at(c, cx, -12.6, 1, 0, (q) => drawLantern(q, 3, { look: 'lit', glow: 0, tassel: false }));
+  // The bed: planks, a blue silk panel with a brass moon and two stars, a rail with brass ends.
+  const bed = builder().moveTo(-20.6, 1.8).lineTo(18.9, 1.8).lineTo(16.8, 13.2).lineTo(-18.5, 13.2).close().build();
+  lit(c, bed, NIGHT.woodDeep, NIGHT.wood, 0, -1.6, 0);
+  c.save();
+  clip(c, bed);
+  for (const x of [-14.4, 12.4]) c.drawPath(line(x, 1.8, x - 0.3, 13.4), stroke(alpha(INK, 0.4), 0.9));
+  c.restore();
+  c.drawPath(bed, stroke(INK, 1.5));
+  const panel = rrect(-10.6, 4.9, 19.6, 6.4, 1.6);
+  c.drawPath(panel, fill(NIGHT.silk));
+  c.drawPath(panel, stroke(NIGHT.brassLight, 0.9));
+  c.drawPath(cut(circle(cx, 8.1, 2.3), circle(cx + 1.2, 7.4, 1.95)), fill(NIGHT.brassLight));
+  for (const x of [-6.8, 5]) c.drawPath(circle(x, 8.1, 0.7), fill(alpha(NIGHT.moon, 0.9)));
+  lit(c, rrect(-21.9, -0.4, 42.2, 4.2, 1.8), NIGHT.woodDeep, NIGHT.woodLight, 0, -1.3, 1.3);
+  for (const x of [-21.9, 17.5]) lit(c, rrect(x, -0.4, 2.8, 4.2, 1.2), NIGHT.brassDeep, NIGHT.brassLight, 0, -1, 1);
+  // The wheels: the hind one larger.
+  wagonWheel(c, -11.2, 14.6, 7.2);
+  wagonWheel(c, 10.2, 15.8, 6);
+  sparkle(c, 18.8, -19.2, 3, NIGHT.white);
+  sparkle(c, -19.8, -17.8, 2.3, NIGHT.white);
+}
+
+// ---------------------------------------------------------------------------
+// The Moon Pack
+// ---------------------------------------------------------------------------
+
+/**
+ * The Moon Pack's lacquer: a deep violet-night under a bright gold frame. No pack's vessel wears it
+ * (`art:stones-2` is indigo lacquer under brass, the others glass or plain wood); it is far from the
+ * jade of free things, from the ember of the close button and from the pale paper of the gift bag;
+ * and it is darker than the gold square it sits on in the top bar while it is for sale, and than
+ * the plum one of the plus: it reads on both.
+ */
+const CASE = { deep: '#2E1C6C', base: '#5032A8', top: '#7052CE' } as const;
+/** Behind its glass: the dark inside of the case, and its floor. */
+const CASE_INSIDE = '#0E1030';
+const CASE_FLOOR = '#1C1F4C';
+/** Its price tag: cream paper (the lightest thing in the picture), and the string it hangs by. */
+const PRICE_TAG = { paper: '#FBF0D6', shade: '#DCC797', string: '#F6E7BE' } as const;
+
+/** The steps `drawMoonPack` knows, as the rules name them: 0 nearly empty, 1 some, 2 for sale, 3 full. */
+export const MOON_PACK_STEPS = 4;
+
+/** One stone of the heap behind the glass: [x, y, r]. */
+type HeapStone = readonly [number, number, number];
+
+/**
+ * The glass front and what stands behind it, for the two forms of the case. `cx` is the case's
+ * centre line (on a card the price tag hangs at its right, so the case stands a little left of the
+ * middle; in a bar the case is centred and the tag lies over its corner), `x` the pane's half
+ * width, `top` and `bottom` its edges; `level` the y at which the stones' level stands at each
+ * step; `stones` the stones at each step, back ones first. On a card the pane holds many small
+ * stones; in a bar a few large ones: at a bar's size (13 to 18 pt) the level is what is read.
+ */
+interface MoonPackGlass {
+  cx: number;
+  x: number;
+  top: number;
+  bottom: number;
+  level: readonly number[];
+  stones: readonly (readonly HeapStone[])[];
+}
+
+/**
+ * `rows` rows of stones of radius r heaped from `floor` up, back rows first: rows of `across` and of
+ * `across` + 1 in turn (the pane cuts the outer two of the wider row), `px` apart in a row and `py`
+ * from row to row. `jitter`: how far a stone may lie off its place, in points (seeded: the same heap
+ * every time).
+ */
+function heap(cx: number, floor: number, r: number, across: number, rows: number, px: number, py: number, jitter = 0, seed = 1): HeapStone[] {
+  const rnd = seeded(seed);
+  const out: HeapStone[] = [];
+  for (let k = rows - 1; k >= 0; k--) {
+    const n = k % 2 === 0 ? across : across + 1;
+    for (let i = 0; i < n; i++) out.push([cx + (i - (n - 1) / 2) * px + (rnd() - 0.5) * jitter * 2, floor - r - 0.1 - k * py + (rnd() - 0.5) * jitter * 1.4, r - rnd() * jitter * 0.6]);
+  }
+  return out;
+}
+
+const CARD_CX = -2.2;
+const BAR_CX = 0;
+const MOON_PACK_GLASS: Record<'card' | 'bar', MoonPackGlass> = {
+  card: {
+    cx: CARD_CX,
+    x: 12,
+    top: -13,
+    bottom: 11.6,
+    level: [11.6, 6.4, -2.6, -13],
+    stones: [
+      [[CARD_CX - 7.4, 8.5, 3], [CARD_CX - 1.7, 9, 2.5]],
+      [[CARD_CX - 6.1, 3.6, 3.1], [CARD_CX + 0.2, 3.3, 3.3], ...heap(CARD_CX, 11.6, 3.3, 4, 1, 6, 4.75, 0.3, 3)],
+      heap(CARD_CX, 11.6, 3.3, 4, 3, 6, 4.75, 0.3, 5),
+      heap(CARD_CX, 11.6, 3.3, 4, 5, 6, 4.75, 0.3, 8),
+    ],
+  },
+  bar: {
+    cx: BAR_CX,
+    x: 14.9,
+    top: -11.8,
+    bottom: 12.2,
+    level: [12.2, 6, -1.2, -11.8],
+    stones: [
+      [[BAR_CX - 9.6, 8.7, 3.4], [BAR_CX - 3.2, 9.3, 2.8]],
+      heap(BAR_CX, 12.2, 4.6, 3, 1, 9.4, 7.2),
+      heap(BAR_CX, 12.2, 4.6, 3, 2, 9.4, 7.2),
+      heap(BAR_CX, 12.2, 4.6, 3, 4, 9.4, 7.2),
+    ],
+  },
+};
+
+/**
+ * The paper price tag on its string: cream paper with two cut corners, hanging by its punched hole
+ * at (hx, hy), `deg` askew. The string is tied round the end of the case's top (at x = sx, from y0
+ * down to y1) and runs on to the hole. The tag is blank but for a tiny dash on a card: never a
+ * letter, never a digit (the price is the store's, in text beside the picture).
+ */
+function priceTag(c: SkCanvas, small: boolean, hx: number, hy: number, deg: number, sx: number, y0: number, y1: number): void {
+  // The string: round the top (its ends flush with the top's edges: it goes on behind), then down to the tag.
+  const cord = (p: SkPath, round: boolean) => {
+    c.drawPath(p, stroke(INK, small ? 2.6 : 2.1, round));
+    c.drawPath(p, stroke(PRICE_TAG.string, small ? 1.1 : 0.9, round));
+  };
+  cord(line(sx, y0, sx + 0.5, y1), false);
+  cord(curve([[sx + 0.5, y1], [sx + (hx - sx) * 0.62, y1 + (hy - y1) * 0.42], [hx, hy]]), true);
+  at(c, hx, hy, 1, deg, (q) => {
+    const w = small ? 5.3 : 4.2;
+    const h = small ? 12.2 : 11;
+    const cutX = small ? 2.5 : 2;
+    const top = small ? -2.7 : -2.3;
+    const tag = poly([-w, top + cutX * 1.1, -cutX, top, cutX, top, w, top + cutX * 1.1, w, top + h, -w, top + h]);
+    lit(q, tag, PRICE_TAG.shade, PRICE_TAG.paper, -0.7, -0.8, small ? 1.9 : 1.2);
+    q.drawPath(circle(0, 0, small ? 1.25 : 0.95), fill(INK));
+    if (!small) q.drawPath(line(-1.9, top + h - 3.4, 1.9, top + h - 3.4), stroke(alpha(INK, 0.55), 1));
+  });
+}
+
+/**
+ * `art:moonpack-0` to `-3`: the Moon Pack at its four steps (`step` 0 nearly empty: a couple of
+ * stones on the floor; 1 some: a row and a little more, well under the middle; 2 for sale: about
+ * two thirds; 3 full to the top of the glass). Goods on a shelf: a small display case of
+ * violet-night lacquer standing on its base, its glass front in a bright gold frame so the
+ * Moonstones in it are seen, and a paper price tag on a string at every step. What is in it is the
+ * Shop's until it is bought, so the case has no slot, no lock, no clasp, no keyhole and no lid: its
+ * top is a flat, plain slab like its base (on a card one thin light runs along its whole upper
+ * edge; nothing short lies on it, light or dark). Full is a full case and nothing else: every step
+ * has the same outline, and nothing glows, sparkles or lies outside the glass at any of them.
+ *
+ * `small`: the form for a bar (about 30 pt and under): the same case in thicker ink, filling the
+ * picture from edge to edge, with a larger pane, a few large stones and no fine fittings, so the
+ * four steps are told apart at 13 pt (and up to 26): two small stones; one row; two rows; the pane
+ * full. The tag is larger and lies over the case's upper right corner, cream on the dark lacquer:
+ * a speck of paper that shows on the plum square and on the gold one alike. Because the case
+ * fills its picture, the picture is drawn smaller than the top bar's square it sits in (icons.ts
+ * `moonPackBarSize`: 13 pt in the 18 pt square, 17 pt in the 22 pt one), so the square's face
+ * shows round it. A step that is no number draws step 0; one outside 0..3 the nearest.
+ */
+export function drawMoonPack(c: SkCanvas, step: number, o: { small?: boolean } = {}): void {
+  const k = Math.max(0, Math.min(MOON_PACK_STEPS - 1, Math.round(Number.isFinite(step) ? step : 0)));
+  const small = o.small === true;
+  const w = small ? 2.2 : 1.5;
+  const g = MOON_PACK_GLASS[small ? 'bar' : 'card'];
+  const cx = g.cx;
+  // Two low gold feet (a card's form only).
+  if (!small) for (const x of [cx - 14.8, cx + 9.8]) lit(c, rrect(x, 19, 5, 2.8, 1.2), NIGHT.goldDeep, NIGHT.gold, 0, -0.9, 1.2);
+  // The case: lacquer round the glass.
+  const hw = small ? 18.8 : 16.2;
+  lit(c, rrect(cx - hw, -17, hw * 2, 33.4, 1.2), CASE.deep, CASE.base, -1.3, -1.3, w);
+  if (!small) c.drawPath(line(cx - hw + 1.6, -12.4, cx - hw + 1.6, 11), stroke(alpha(NIGHT.white, 0.3), 0.9));
+  // The glass front in its gold frame.
+  const b = small ? 1.9 : 2;
+  lit(c, rrect(cx - g.x - b, g.top - b, g.x * 2 + b * 2, g.bottom - g.top + b * 2, 2.8), NIGHT.goldDeep, NIGHT.gold, 0, -1.1, small ? 0 : 1);
+  if (!small) c.drawPath(line(cx - g.x + 0.4, g.top - b + 0.8, cx + g.x - 5, g.top - b + 0.8), stroke(alpha(NIGHT.goldLight, 0.95), 0.75));
+  const pane = rrect(cx - g.x, g.top, g.x * 2, g.bottom - g.top, 1.4);
+  c.drawPath(pane, fill(CASE_INSIDE));
+  c.save();
+  clip(c, pane);
+  if (!small) c.drawPath(poly([cx - g.x, g.bottom, cx + g.x, g.bottom, cx + g.x - 3, g.bottom - 3.4, cx - g.x + 3, g.bottom - 3.4]), fill(CASE_FLOOR));
+  // A couple of stones lie on the floor; from the second step they stand as a level: those further back fill it, the front ones stand before them.
+  if (g.level[k] < g.bottom) c.drawRect({ x: cx - g.x, y: g.level[k], width: g.x * 2, height: g.bottom - g.level[k] + 1 }, fill(small ? alpha(MOONSTONE.mid, 0.8) : alpha(MOONSTONE.deep, 0.62)));
+  // Plain stones: none wears a glint behind the glass, at any step.
+  for (const [x, y, r] of g.stones[k]) at(c, x, y, 1, 0, (q) => drawMoonstone(q, r, { glow: 0, glint: false }));
+  // The glass: the shade of the case's top along its upper edge, and slanted streaks of light, the same at every step.
+  if (!small) c.drawRect({ x: cx - g.x, y: g.top, width: g.x * 2, height: 1.5 }, fill(alpha(INK, 0.35)));
+  c.drawPath(poly([cx - g.x, g.top + 6, cx - g.x + 6.6, g.top, cx - g.x + 10.2, g.top, cx - g.x, g.top + 9.4]), fill(alpha(NIGHT.white, 0.2)));
+  if (!small) c.drawPath(poly([cx - g.x, g.top + 11.8, cx - g.x + 13.2, g.top, cx - g.x + 14.6, g.top, cx - g.x, g.top + 13.2]), fill(alpha(NIGHT.white, 0.12)));
+  c.restore();
+  c.drawPath(pane, stroke(INK, small ? 1.5 : 1.1));
+  // Its top and its base: two flat slabs a little wider than the case (a top that is one with the case: nothing to lift).
+  const sw = small ? 20.7 : 18.4;
+  const capTop = small ? -20.9 : -21;
+  const capH = small ? 5.2 : 4.4;
+  lit(c, rrect(cx - sw, capTop, sw * 2, capH, small ? 1.8 : 1.5), CASE.base, CASE.top, 0, -1.4, w);
+  // The top is plain. On a card one thin light runs along its WHOLE upper edge, as down the left wall; a bar's
+  // form has none. Never a short bar on it, light or dark: that is the shape of a slot.
+  if (!small) c.drawPath(line(cx - sw + 2.4, capTop + w / 2 + 0.6, cx + sw - 2.4, capTop + w / 2 + 0.6), stroke(alpha(NIGHT.white, 0.3), 0.75));
+  const baseTop = small ? 15.5 : 14.8;
+  const baseH = small ? 5.4 : 4.8;
+  lit(c, rrect(cx - sw - 0.2, baseTop, sw * 2 + 0.4, baseH, small ? 1.9 : 1.6), CASE.deep, CASE.base, 0, -1.5, w);
+  if (!small) c.drawPath(line(cx - sw + 2.6, baseTop + baseH / 2 + 0.1, cx + sw - 2.6, baseTop + baseH / 2 + 0.1), stroke(NIGHT.gold, 0.9));
+  // The price tag, tied round the end of the top: there at every step.
+  if (small) priceTag(c, true, 15.8, -13.2, 11, cx + sw - 4.1, capTop, capTop + capH);
+  else priceTag(c, false, 17.6, -10.2, 10, cx + sw - 2.6, capTop, capTop + capH);
 }
 
 // ---------------------------------------------------------------------------

@@ -1,8 +1,9 @@
 /**
  * Moonstones and what they buy (docs/design/market-monetization.md): the premium currency of
  * Lantern Row, kept in the shared `gems` (whole numbers, never reset by a season close), bought in
- * packs (products of the shared kind `gems`, granted by the shared store) or given by the game (a
- * new game's first few, the daily gift, each lantern lit, each season closed, a rewarded ad).
+ * packs (the products `merge.products.packs` names, granted by their transaction's id since
+ * docs/design/market-round2.md: ./paid.ts) or given by the game (a new game's first few, the daily
+ * gift, each lantern lit, each season closed, a rewarded ad, the Loyalty Card: ./card.ts).
  *
  * What they buy, all of it named and exact (nothing random is sold, no gift box, no timer):
  * - a coin pouch: `roundCoins(pace × U)` coins, U the pace unit of 2.3 (the unit a gift box's coin
@@ -26,6 +27,7 @@
 import { adReward, canTakeAd, commitCash } from './actions';
 import { MAX_CASH, paceUnit, roundCoins } from './params';
 import { commitStones, giveStones, onSale, owns, stonesOf } from './perks';
+import { packStones } from './quotes';
 import type { MergeAdKind, MergeConfig, MergeEvent, MergeGame } from './types';
 
 export { commitStones, giveStones, onSale, owns, ownsIn, perksFor, stonesOf } from './perks';
@@ -138,6 +140,35 @@ export function claimDaily(cfg: MergeConfig, g: MergeGame, now: number, doubled:
   events?.push({ type: 'dailyClaimed', index: v.index, stones, sparks, doubled });
   x = giveStones(x, stones, 'daily', events);
   return x;
+}
+
+// ----------------------------------------------------------------------------- a price in Moonstones, in money
+
+/**
+ * The smallest pack of Moonstones the game sells: the first id of `merge.products.packs` that is on
+ * sale, with its Moonstones (the product's `value`); null in a game that sells none. Its price is
+ * the rate with no quantity discount, which `stonesInMoney` uses.
+ */
+export function smallestPack(cfg: MergeConfig): { id: string; stones: number } | null {
+  for (const id of cfg.merge.products.packs ?? []) {
+    const stones = packStones(cfg, id);
+    if (stones !== null) return { id, stones };
+  }
+  return null;
+}
+
+/**
+ * What `stones` Moonstones are in money (docs/design/market-round2.md 5.8): Moonstones can be
+ * bought, so beside every price in Moonstones stands its price in money, the Moonstones times the
+ * smallest pack's price divided by its Moonstones. `price` is that pack's price as a number (the
+ * screens pass the store's own, in the store's currency, for the product `smallestPack(cfg).id`;
+ * the tests the listed one). null without a price or without a pack: nothing is shown then. Not
+ * rounded: the screen prints it in the store's currency ("about $0.37").
+ */
+export function stonesInMoney(cfg: MergeConfig, stones: number, price: number | null | undefined): number | null {
+  const pack = smallestPack(cfg);
+  if (!pack || typeof price !== 'number' || !Number.isFinite(price) || !(price > 0) || !Number.isFinite(stones) || stones < 0) return null;
+  return (stones * price) / pack.stones;
 }
 
 // ----------------------------------------------------------------------------- offers the screens ask about

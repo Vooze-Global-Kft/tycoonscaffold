@@ -207,6 +207,18 @@ export function lintGameConfig(cfg: GameConfig, artIcons: readonly string[] = ar
       problems.push(`IAP product "${p.id}" has kind "deal" and must be used by exactly one deal`);
     }
   }
+  // A consumable its mode grants by quote (src/engine/meta.ts isModeGranted) can be sold only where a mode
+  // has the rules for it (EngineMode.grantProduct): `quoted` in a merge game, `hoursOfIncome` in a salvage
+  // game. Listed anywhere else it would be on sale and could never be sold (the shared store refuses it
+  // before any sheet opens), and nothing else refuses it (market-round2.md 1.2).
+  const QUOTE_MODE = { quoted: 'merge', hoursOfIncome: 'salvage' } as const;
+  for (const p of cfg.monetization.iap.products) {
+    if (p.kind !== 'quoted' && p.kind !== 'hoursOfIncome') continue;
+    const seller = QUOTE_MODE[p.kind];
+    if (cfg.mode !== seller) {
+      problems.push(`IAP product "${p.id}" has kind "${p.kind}", which only a ${seller} game can sell (its mode grants it by quote): in a ${cfg.mode} game it would be on sale and could never be sold`);
+    }
+  }
   for (const o of meta.dailyShop.offers) checkReward(`daily offer "${o.id}"`, o.reward);
 
   const kw = cfg.store.keywords.join(',');

@@ -1,0 +1,86 @@
+{
+  "night_awnings": {
+    "name": "Blue Silk Awnings",
+    "description": "Blue silk awnings on every stall. Looks only.",
+    "reviewNote": "Non-consumable. It changes only how the stalls look: blue silk awnings and moon lanterns on every stall. Nothing in the rules changes. Where: Shop on the bottom row, then the For good tab. It can be restored from the Shop and from Settings.",
+    "screenshot": "games/night-market/store/iap/night_awnings.png"
+  },
+  "night_late_hours": {
+    "name": "Late Hours",
+    "description": "Your minders keep the stalls 4 more hours.",
+    "reviewNote": "Non-consumable. The minders, one per stall, put a snack's price into the till while the app is closed, for up to 4 hours at a time; with Late Hours they do so for 4 hours more. Where: Shop on the bottom row, then the For good tab. It can be restored from the Shop and from Settings.",
+    "screenshot": "games/night-market/store/iap/night_late_hours.png"
+  },
+  "night_quiet_evening": {
+    "name": "Quiet Evening",
+    "description": "Every ad reward at once, with no video.",
+    "reviewNote": "Non-consumable. Every \"Watch ad\" button gives its reward at once, without playing the video; what each button gives and how long it waits between uses stay the same. Where: Shop on the bottom row, then the For good tab. It can be restored from the Shop and from Settings.",
+    "screenshot": "games/night-market/store/iap/night_quiet_evening.png"
+  },
+  "night_welcome": {
+    "name": "Opening Night Pack",
+    "description": "250 Moonstones and 5 Lucky Sparks. Sold once.",
+    "reviewNote": "Non-consumable, sold once: 250 Moonstones (the game's second currency) and 5 Lucky Sparks, added at once. It is shown once by itself after the twelfth filled ticket of a game and then stays in Shop > Offers until it is bought. It has no timer and never returns as a new offer. Nothing in it is random.",
+    "screenshot": "games/night-market/store/iap/night_welcome.png"
+  },
+  "night_masters_seal": {
+    "name": "Master's Seal",
+    "description": "Every snack is worth half as much again.",
+    "reviewNote": "Non-consumable. Every snack is worth half as much again, for good: every ticket, every till sale and every Basket sale pays 50 % more coins. Where: Shop on the bottom row, then the For good tab. It can be restored from the Shop and from Settings.",
+    "screenshot": "games/night-market/store/iap/night_masters_seal.png"
+  },
+  "night_owl_bundle": {
+    "name": "Night Owl Bundle",
+    "description": "The four purchases that last, in one.",
+    "reviewNote": "Non-consumable. The four purchases that last for good as one product: Blue Silk Awnings, Late Hours, Quiet Evening and the Master's Seal. A player who owns the bundle owns the four. Where: Shop on the bottom row, then the For good tab (and Shop > Offers while it costs less than the parts not yet owned). It can be restored from the Shop and from Settings.",
+    "screenshot": "games/night-market/store/iap/night_owl_bundle.png"
+  },
+  "night_stones_80": {
+    "name": "Handful of Moonstones",
+    "description": "A handful: 80 Moonstones.",
+    "reviewNote": "Consumable: 80 Moonstones, the game's second currency, added to the purse at once. One of six packs. Where: tap the Moonstones pill in the top bar (or Shop on the bottom row, then the Stones tab). Nothing in it is random and it has no clock. Moonstones buy a pouch of coins, Lucky Sparks, or the reward of an ad without its video, each with its exact amount shown before the tap. The game is saved on the device with no account, so Moonstones do not come back after a reinstall; the Stones tab says so before a purchase.",
+    "screenshot": "games/night-market/store/iap/night_stones_80.png"
+  },
+  "night_stones_260": {
+    "name": "Bowl of Moonstones",
+    "description": "A bowl: 260 Moonstones.",
+    "reviewNote": "Consumable: 260 Moonstones, the game's second currency, added to the purse at once. One of six packs. Where: tap the Moonstones pill in the top bar (or Shop on the bottom row, then the Stones tab). Nothing in it is random and it has no clock. Moonstones buy a pouch of coins, Lucky Sparks, or the reward of an ad without its video, each with its exact amount shown before the tap. The game is saved on the device with no account, so Moonstones do not come back after a reinstall; the Stones tab says so before a purchase.",
+    "screenshot": "games/night-market/store/iap/night_stones_260.png"
+  },
+  "night_stones_480": {
+    "name": "Jar of Moonstones",
+    "description": "A jar: 480 Moonstones.",
+    "reviewNote": "Consumable: 480 Moonstones, the game's second currency, added to the purse at once. One of six packs. Where: tap the Moonstones pill in the top bar (or Shop on the bottom row, then the Stones tab). Nothing in it is random and it has no clock. Moonstones buy a pouch of coins, Lucky Sparks, or the reward of an ad without its video, each with its exact amount shown before the tap. The game is saved on the device with no account, so Moonstones do not come back after a reinstall; the Stones tab says so before a purchase.",
+    "screenshot": "games/night-market/store/iap/night_stones_480.png"
+  },
+  "night_stones_1050": {
+    "name": "Lantern of Moonstones",
+    "description": "A lantern full: 1,050 Moonstones.",
+    "reviewNote": "Consumable: 1,050 Moonstones, the game's second currency, added to the purse at once. One of six packs. Where: tap the Moonstones pill in the top bar (or Shop on the bottom row, then the Stones tab). Nothing in it is random and it has no clock. Moonstones buy a pouch of coins, Lucky Sparks, or the reward of an ad without its video, each with its exact amount shown before the tap. The game is saved on the device with no account, so Moonstones do not come back after a reinstall; the Stones tab says so before a purchase.",
+    "screenshot": "games/night-market/store/iap/night_stones_1050.png"
+  },
+  "night_stones_2300": {
+    "name": "Cartful of Moonstones",
+    "description": "A cartful: 2,300 Moonstones.",
+    "reviewNote": "Consumable: 2,300 Moonstones, the game's second currency, added to the purse at once. One of six packs. Where: tap the Moonstones pill in the top bar (or Shop on the bottom row, then the Stones tab). Nothing in it is random and it has no clock. Moonstones buy a pouch of coins, Lucky Sparks, or the reward of an ad without its video, each with its exact amount shown before the tap. The game is saved on the device with no account, so Moonstones do not come back after a reinstall; the Stones tab says so before a purchase.",
+    "screenshot": "games/night-market/store/iap/night_stones_2300.png"
+  },
+  "night_stones_6500": {
+    "name": "Wagonload of Moonstones",
+    "description": "A wagonload: 6,500 Moonstones.",
+    "reviewNote": "Consumable: 6,500 Moonstones, the game's second currency, added to the purse at once. It is the largest of six packs. Where: tap the Moonstones pill in the top bar (or Shop on the bottom row, then the Stones tab). It is the last card of that tab, one wide card under the five smaller packs. It is on sale from the first second of a new game. Nothing brings it up by itself: no notice, no offer and no clock, and it is never first in the tab. Nothing in it is random. Moonstones buy a pouch of coins, Lucky Sparks, or the reward of an ad without its video, each with its exact amount shown before the tap. The game is saved on the device with no account, so Moonstones do not come back after a reinstall; the Stones tab says so before a purchase.",
+    "screenshot": "games/night-market/store/iap/night_stones_6500.png"
+  },
+  "night_moon_pack": {
+    "name": "Moon Pack of Moonstones",
+    "description": "A pack of 300 to 600 Moonstones, as shown.",
+    "reviewNote": "Consumable. The Moon Pack is a pack of Moonstones, the game's second currency, that the Shop sells (\"Moon\" is the currency's name). The pack grows by play: each order ticket the player fills adds 1 Moonstone to it, the paper dragon's gold ticket 3. It holds at most 600 and is for sale from 300. Its card shows the exact count before the purchase, and the purchase gives exactly that count (300 to 600) to the purse at once; the next pack then starts at 0. The price is the same whatever the pack holds. Until a pack is bought, what is in it is not counted among the player's Moonstones on any screen. Nothing in it is random. It has no clock: it never empties, a full pack only stops growing, and nothing changes by waiting. Where: tap the Moonstones pill in the top bar (or Shop on the bottom row, then the Stones tab); the Moon Pack is the first card of that tab. When: it appears after the 30th filled ticket of a game (about 10 minutes), as a row with its count and the words \"For sale from 300\"; its price button appears when it holds 300. The first pack of a new game starts with 200 in it, so that is after about 125 filled tickets, about 40 minutes of play. A reviewer may therefore not reach the purchase in a short session (guideline 2.1): the attached screenshot shows the card while it is for sale. The game is on the device with no account, so a pack bought, or one still growing, does not come back after a reinstall; its card says so before the purchase.",
+    "screenshot": "games/night-market/store/iap/night_moon_pack.png"
+  },
+  "night_moon_card": {
+    "name": "Moon Card for one Loyalty Card",
+    "description": "A second reward for each reward of one card.",
+    "reviewNote": "Consumable, for ONE Loyalty Card. The Loyalty Card itself is part of play and costs nothing: it appears after the 30th filled order ticket of a game (about 10 minutes) as a chip in the top bar. Each ticket the player fills marks the card once, the paper dragon's gold ticket three times; no purchase marks it. The card has 30 rewards at fixed counts of marks, each a fixed amount of Moonstones or Lucky Sparks. It is not a loyalty programme: nothing outside the game is given. The Moon Card adds a second fixed reward beside each of the 30 rewards of the card it is bought for, those already reached included: these can be claimed at once, the others as the card fills. A whole card's second rewards are 1,200 Moonstones and 15 Lucky Sparks; the screen says before the purchase how much of that comes now and how much as the card fills. Nothing is random. The Moon Card has no duration and no clock: it belongs to one card and is used up with it, a full card waits as long as the player likes, and the next card needs a new Moon Card. That is why it is a consumable, bought again for another card, and not a purchase for a length of time. \"Moon\" is the name of the game's currency, the Moonstone. Where: tap the Loyalty Card chip in the top bar (left of the gift bag), or Shop, Offers, \"See the card\". The Moon Card's price button is on the card's screen, under the next three rewards. The game is on the device with no account, so a Moon Card does not come back after a reinstall; the screen says so before the purchase.",
+    "screenshot": "games/night-market/store/iap/night_moon_card.png"
+  }
+}

@@ -1,5 +1,5 @@
 {
-  "_comment": "Lantern Row store listing (spec 7.1, 7.3, 7.4, 5.7; decisions M7, M11). Owned by the store package (label: listing); build-night.py copies every field that does not start with an underscore into game.json store, EXCEPT `products`, which it must move into monetization.iap.products (it is not a store field). promotionalText is Apple's promotional text (170 max), read from the raw game.json as for Orbit Haulers. Release notes are per version in games/night-market/store/releases.json. Every number in these texts is a number of the specification; the list of which number comes from which rule, and which are (tune), is in `_numbers`: when build-night.py moves a tuned value, update the text here and run npm run sync. Revision 2 (after the store review): seasons sentence made true to 2.11, purchases named in the description, paragraph order changed (no 'X is a ... game' opener; seasons, lanterns and the Parade before the idle part), 'tycoon' dropped, keywords no longer repeat subtitle words, the cosmetic product renamed away from 'Lamplighter', fallback prices back to 5.7's. Revision 3 (2 December 2026, docs/design/market-monetization.md): Moonstones, the premium currency (packs of the shared kind gems), the Opening Night Pack (starterPack), the Master's Seal and the Night Owl Bundle (unlock) join the three products of M13; the description's last paragraphs say what is sold, what Moonstones buy and how the game gives them, in the same plain voice; gift boxes are still earned only and nothing random is sold.",
+  "_comment": "Lantern Row store listing (spec 7.1, 7.3, 7.4, 5.7; decisions M7, M11). Owned by the store package (label: listing); build-night.py copies every field that does not start with an underscore into game.json store, EXCEPT `products`, which it must move into monetization.iap.products (it is not a store field). promotionalText is Apple's promotional text (170 max), read from the raw game.json as for Orbit Haulers. Release notes are per version in games/night-market/store/releases.json. Every number in these texts is a number of the specification; the list of which number comes from which rule, and which are (tune), is in `_numbers`: when build-night.py moves a tuned value, update the text here and run npm run sync. Revision 2 (after the store review): seasons sentence made true to 2.11, purchases named in the description, paragraph order changed (no 'X is a ... game' opener; seasons, lanterns and the Parade before the idle part), 'tycoon' dropped, keywords no longer repeat subtitle words, the cosmetic product renamed away from 'Lamplighter', fallback prices back to 5.7's. Revision 3 (2 December 2026, docs/design/market-monetization.md): Moonstones, the premium currency (packs of the shared kind gems), the Opening Night Pack (starterPack), the Master's Seal and the Night Owl Bundle (unlock) join the three products of M13; the description's last paragraphs say what is sold, what Moonstones buy and how the game gives them, in the same plain voice; gift boxes are still earned only and nothing random is sold. Revision 4 (2 December 2026, docs/design/market-round2.md, Decisions M59 to M62): fourteen products. The five packs change kind from gems to the shared kind `quoted` (a consumable the mode grants once by the store's transaction id; ids, titles, values and prices unchanged) and three `quoted` products join them: night_stones_6500 (the Wagonload, a sixth pack), night_moon_pack (the Moon Pack) and night_moon_card (the Moon Card of one Loyalty Card). The merge block names what each one is (merge.products.packs, moonPack, moonCard, written from src/config/merge.content.ts), so the two that are not packs carry no `value`, and their `description` is the consoles' own (games/night-market/store/console.json holds every product's console name, description and review note). The description says 'six packs' and gains three paragraphs after the Moonstones paragraph, word for word from market-round2.md section 6: the Loyalty Card with its Moon Card, the Moon Pack, and where the game is saved. What the listing never prints (section 6): a percentage or a rate, a time to fill a card or the Moon Pack, a price, the first Moon Pack's 200, 'free' or 'earn' beside the Moon Pack or the Moon side, 'tips', 'nothing expires', 'pass', 'season' for the card, 'member', 'VIP', or any word of backup or sync; scripts/lib/storeChecks.ts holds these and the word rules of 7.2 for `npm run validate`.",
   "_numbers": {
     "description: 'eight steps up'": "8 tiers per chain, spec 2.2 (rule)",
     "description: 'one to three snacks'": "1 to 3 lines per ticket, spec 2.1 line 3 (rule)",
@@ -11,7 +11,7 @@
     "description: 'up to 6 snacks'": "shelf cap 6, spec 2.4 (rule); 8 with lantern 3 (covered by 'some lanterns ... raise these numbers')",
     "description: 'one lantern adds 2 more hours'": "lantern 6, away cap +2 h, spec 2.9 and 5.3 (rule)",
     "description and products: Late Hours '4 more hours'": "Late Hours +4 h on the away cap, spec 2.9 and 5.7 (rule)",
-    "products: fallback prices": "spec 5.7 and decision M13: $2.99, $3.99 and $4.99; market-monetization.md: $1.99 (Opening Night Pack), $9.99 (Master's Seal), $12.99 (Night Owl Bundle: the four permanent purchases, $21.96 bought one by one), and the five pack prices (ordinary store tiers; a shared price tier is not a 4.3 signal, as the store review noted)",
+    "products: fallback prices": "spec 5.7 and decision M13: $2.99, $3.99 and $4.99; market-monetization.md: $1.99 (Opening Night Pack), $9.99 (Master's Seal), $12.99 (Night Owl Bundle: the four permanent purchases, $21.96 bought one by one), and the five pack prices (ordinary store tiers; a shared price tier is not a 4.3 signal, as the store review noted); market-round2.md 1.3: $49.99 (the Wagonload), $2.99 (the Moon Pack) and $4.99 (the Moon Card). They are the US prices to set in the consoles: the lints of src/config/schema.merge.ts compare them, and the preview computes its percentages from them (a phone computes them from the store's own prices)",
     "description: 'Gift boxes are earned by filling tickets'": "no number on purpose: one box every merge.gift.every filled tickets is a tuned value (M24, 15 to 40), so the text names none and cannot drift",
     "description: 'every 4 seconds'": "gear interval T = 4 s, a rule (decision M3)",
     "description: 'a few each day you look in'": "the daily gift, merge.shop.daily: 3, 4, 5, 6, 8, 10, 20 Moonstones over seven days in a row (docs/design/market-monetization.md); no number in the text on purpose",
@@ -21,7 +21,12 @@
     "description: 'Four purchases last for good'": "Blue Silk Awnings, Late Hours, Quiet Evening (decision M13) and the Master's Seal (market-monetization.md); the Night Owl Bundle is the four in one product",
     "description and products: the Master's Seal 'half as much again' / '50 % more'": "merge.shop.sealPay = 1.5 on every good's value (tickets, the till, the Basket): update both texts if it moves",
     "description and products: the Opening Night Pack '250 Moonstones and 5 Lucky Sparks'": "the product's contents (gems 250) and merge.shop.welcomeSparks = 5: update both texts if either moves",
-    "products: Moonstone packs": "80, 260, 480, 1,050 and 2,300 Moonstones at $0.99, $2.99, $4.99, $9.99 and $19.99: each product's `value` is the amount its title's sentence names; a larger pack is never fewer Moonstones a dollar (80.8, 87.0, 96.2, 105.1, 115.1)"
+    "products: Moonstone packs": "80, 260, 480, 1,050, 2,300 and 6,500 Moonstones at $0.99, $2.99, $4.99, $9.99, $19.99 and $49.99: each product's `value` is the amount its title's sentence names; a larger pack is never fewer Moonstones a dollar (80.8, 87.0, 96.2, 105.1, 115.1, 130.0; lintMergeProducts holds it for the six ids of merge.products.packs). A pack's id, kind and `value` are promises once shipped: another amount is a new product id",
+    "description: 'six packs'": "merge.products.packs names six products of this file (market-round2.md 1.3 and section 2): update the word if a pack is added",
+    "description: 'its 30 rewards' and 'each of that card's 30'": "merge.shop.card.tiers holds 30 rewards (market-round2.md 3.1, a rule; a promise once shipped: no reward is removed). The text prints neither their counts of marks nor their amounts: both sides are shown on the card's screen",
+    "description and products: the Moon Pack 'for sale from 300'": "merge.shop.moonPack.min = 300 (market-round2.md 4.1, a rule; a promise once shipped: never raised): update both texts if it moves",
+    "description and products: the Moon Pack 'holding up to 600'": "merge.shop.moonPack.cap = 600 (market-round2.md 4.1, a rule; a promise once shipped: never lowered): update both texts if it moves",
+    "description: the Moon Pack, no other number on purpose": "what a ticket adds (merge.shop.moonPack.ticket and gold), the first Moon Pack's 200 (start), how long a Moon Pack or a card takes to fill, and every rate or percentage are left out of the listing (market-round2.md section 6): the Moon Pack's own card shows the exact count before a purchase"
   },
   "title": "Lantern Row",
   "subtitle": "Merge snacks, fill each order",
@@ -41,7 +46,7 @@
   ],
   "shortDescription": "Merge street snacks at dusk and fill each paper order, one line at a time.",
   "promotionalText": "Lantern Row opens at dusk. Merge street snacks on the board and fill paper orders, one by one.",
-  "description": "Drag a snack onto its twin and the two become one finer snack. A Pepper Skewer turns into a Twin Skewer, then a Glazed Skewer, and eight steps up into a Dragon Grill Board. Each stall's gear drops a fresh snack onto the board below the street every 4 seconds.\n\nCustomers step up to the counters holding paper tickets: a fox, a hedgehog, a badger, an otter. Each ticket asks for one to three snacks, and you drag each snack onto its line. A ticket pays its printed price only once every line is filled; then it is stamped and folds into a paper lantern. Who is waiting decides what you merge next.\n\nCoins open new stalls and more of the board, and make each stall's gear finer: higher levels drop better snacks, never faster ones. Six stalls light up in turn: grill, tea, steamer, sweets, noodles, and puffs from the second season.\n\nEach season ends with a Festival ticket on the street banner. Fill it, and close the season when you choose: coins, stalls and levels start again, while board space, lanterns, the Ladder Book and seasoned gear stay. Seasons change the street: a moon gate one season, braziers in the corners another, fireflies over the stalls.\n\nTwenty lanterns hang on the Lantern Gate, each lit once by something you did. The Ladder Book keeps every snack you have made. Now and then a paper dragon comes down the street with a gold ticket that pays double.\n\nThe idle part, in full: minders you hire put a house snack's price in the till every 15 seconds, while you play and while the app is closed, for up to 4 hours at a time; in those hours away your gear fills its shelf with up to 6 snacks. Some lanterns and seasons raise these numbers: one lantern adds 2 more hours away. Look in a few times a day and most of your coins will come from the till. What the till cannot do is merge, fill a ticket, light a lantern or close a season: every merge, and the last line of every ticket, is yours to place.\n\nNo energy. Orders never time out. Ads are optional, and gift box odds are shown before you open one. Gift boxes are earned by filling tickets; none are for sale, and nothing random is sold.\n\nMoonstones are a second currency. The game gives them as you play: a few each day you look in, 5 for each lantern you light, 10 for each season you close, and a few for an optional ad. They are also sold in packs. Moonstones buy pouches of coins and Lucky Sparks, or the reward of an optional ad without its video. Coins start again with each season; Moonstones stay.\n\nFour purchases last for good: Blue Silk Awnings for every stall (looks only), Late Hours for 4 more hours away, Quiet Evening, which gives every ad reward without the video, and the Master's Seal, which makes every snack worth half as much again. The Night Owl Bundle holds all four. The Opening Night Pack, sold once, holds 250 Moonstones and 5 Lucky Sparks.",
+  "description": "Drag a snack onto its twin and the two become one finer snack. A Pepper Skewer turns into a Twin Skewer, then a Glazed Skewer, and eight steps up into a Dragon Grill Board. Each stall's gear drops a fresh snack onto the board below the street every 4 seconds.\n\nCustomers step up to the counters holding paper tickets: a fox, a hedgehog, a badger, an otter. Each ticket asks for one to three snacks, and you drag each snack onto its line. A ticket pays its printed price only once every line is filled; then it is stamped and folds into a paper lantern. Who is waiting decides what you merge next.\n\nCoins open new stalls and more of the board, and make each stall's gear finer: higher levels drop better snacks, never faster ones. Six stalls light up in turn: grill, tea, steamer, sweets, noodles, and puffs from the second season.\n\nEach season ends with a Festival ticket on the street banner. Fill it, and close the season when you choose: coins, stalls and levels start again, while board space, lanterns, the Ladder Book and seasoned gear stay. Seasons change the street: a moon gate one season, braziers in the corners another, fireflies over the stalls.\n\nTwenty lanterns hang on the Lantern Gate, each lit once by something you did. The Ladder Book keeps every snack you have made. Now and then a paper dragon comes down the street with a gold ticket that pays double.\n\nThe idle part, in full: minders you hire put a house snack's price in the till every 15 seconds, while you play and while the app is closed, for up to 4 hours at a time; in those hours away your gear fills its shelf with up to 6 snacks. Some lanterns and seasons raise these numbers: one lantern adds 2 more hours away. Look in a few times a day and most of your coins will come from the till. What the till cannot do is merge, fill a ticket, light a lantern or close a season: every merge, and the last line of every ticket, is yours to place.\n\nNo energy. Orders never time out. Ads are optional, and gift box odds are shown before you open one. Gift boxes are earned by filling tickets; none are for sale, and nothing random is sold.\n\nMoonstones are a second currency. The game gives them as you play: a few each day you look in, 5 for each lantern you light, 10 for each season you close, and a few for an optional ad. They are also sold in six packs. Moonstones buy pouches of coins and Lucky Sparks, or the reward of an optional ad without its video. Coins start again with each season; Moonstones stay.\n\nThe Loyalty Card is part of the game and free: every ticket you fill marks it, and its 30 rewards are Moonstones and Lucky Sparks. It has no clock: a full card waits until you start the next one. The Moon Card is a purchase for one Loyalty Card: it adds a second reward beside each of that card's 30, those you have already reached included.\n\nThe Moon Pack is a purchase too: a pack of Moonstones that grows as you fill tickets, for sale from 300 and holding up to 600. Its card shows the exact count, and that count is what you buy; until then what is in it is not yours.\n\nThe game is saved on your device: Moonstones, the Moon Pack and the Loyalty Card do not move to a new phone. The purchases that last for good can be restored.\n\nFour purchases last for good: Blue Silk Awnings for every stall (looks only), Late Hours for 4 more hours away, Quiet Evening, which gives every ad reward without the video, and the Master's Seal, which makes every snack worth half as much again. The Night Owl Bundle holds all four. The Opening Night Pack, sold once, holds 250 Moonstones and 5 Lucky Sparks.",
   "_privacy": "privacyPolicyUrl is this app's own placeholder path until the owner gives the real policy page (both stores require one for an app with ads and purchases; validate warns while it is a placeholder, and validate --release refuses it). The owner's release list carries it.",
   "privacyPolicyUrl": "https://example.com/lantern-row/privacy",
   "primaryCategory": "GAMES",
@@ -100,7 +105,7 @@
     },
     {
       "id": "night_stones_80",
-      "kind": "gems",
+      "kind": "quoted",
       "title": "Handful of Moonstones",
       "description": "A handful: 80 Moonstones.",
       "value": 80,
@@ -108,7 +113,7 @@
     },
     {
       "id": "night_stones_260",
-      "kind": "gems",
+      "kind": "quoted",
       "title": "Bowl of Moonstones",
       "description": "A bowl: 260 Moonstones.",
       "value": 260,
@@ -116,7 +121,7 @@
     },
     {
       "id": "night_stones_480",
-      "kind": "gems",
+      "kind": "quoted",
       "title": "Jar of Moonstones",
       "description": "A jar: 480 Moonstones.",
       "value": 480,
@@ -124,7 +129,7 @@
     },
     {
       "id": "night_stones_1050",
-      "kind": "gems",
+      "kind": "quoted",
       "title": "Lantern of Moonstones",
       "description": "A lantern full: 1,050 Moonstones.",
       "value": 1050,
@@ -132,11 +137,33 @@
     },
     {
       "id": "night_stones_2300",
-      "kind": "gems",
+      "kind": "quoted",
       "title": "Cartful of Moonstones",
       "description": "A cartful: 2,300 Moonstones.",
       "value": 2300,
       "fallbackPrice": "$19.99"
+    },
+    {
+      "id": "night_stones_6500",
+      "kind": "quoted",
+      "title": "Wagonload of Moonstones",
+      "description": "A wagonload: 6,500 Moonstones.",
+      "value": 6500,
+      "fallbackPrice": "$49.99"
+    },
+    {
+      "id": "night_moon_pack",
+      "kind": "quoted",
+      "title": "Moon Pack",
+      "description": "A pack of 300 to 600 Moonstones, as shown.",
+      "fallbackPrice": "$2.99"
+    },
+    {
+      "id": "night_moon_card",
+      "kind": "quoted",
+      "title": "Moon Card",
+      "description": "A second reward for each reward of one card.",
+      "fallbackPrice": "$4.99"
     }
   ]
 }

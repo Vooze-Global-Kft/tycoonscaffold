@@ -24,6 +24,7 @@
              --procs 3 (parallel bot processes; at most 3 on the shared machine)   --set path=value (an extra override, repeatable)
              --hours 16 --seasons 10 --days 21 (the full run's length: ten seasons close in 16 h)
              --acts 1.5,2,2.5 (with --check: the check at each action time, M30 (1))
+             --no-tickets (leaves out the ticket measurement of market-round2.md 3.1: its aim lines, never a gate)
 
 This script is the only source of the game's numbers (AGENTS.md: never hand-edit the table). The
 names and starting values are src/config/merge.content.ts (MERGE_STARTING_CONTENT, read through
@@ -38,6 +39,16 @@ the `shop` block of src/config/merge.content.ts: rules, not knobs (no RANGES ent
 The bot is scripts/content/merge-bot.ts (src/engine/merge/bot.ts): every bot of 8.2 with M6 playing
 the real rules. Coins enter only through the named sources on every trace (2.3; asserted here on
 every trace of every seed before anything is written).
+
+Since docs/design/market-round2.md (section 6): each trace also hands over its Moonstone ledger, and a
+trace that holds a Moonstone from a pack, the Moon Pack or either side of the Loyalty Card is REFUSED
+like a missed hard gate: the gates measure the game without paying and without claiming (no bot buys
+or claims any of it; the card's and the Moon Pack's numbers are rules of the `shop` block, never
+tuned). After the gates the script also runs `merge-bot.ts --tickets` on the five named seeds (12 hours
+of the active bot three times a seed: plain, with the habit notTonight, with the habit neverClose) and
+prints ONE AIM LINE A HABIT: the median over the seeds of the habit's filled tickets at hour 12 against
+the plain bot's is at most 1.20 (3.1: both habits fill more tickets, and so mark the card faster,
+without moving the game on; about an eighth each when measured). An aim, never a gate.
 """
 import json
 import os
@@ -68,6 +79,20 @@ PASS_NEEDED = 13
 # BOT_SOURCES below is what a bot's trace may really hold.
 SOURCES = {'ticket', 'gift', 'till', 'basket', 'away', 'pouch', 'undo', 'spend'}
 BOT_SOURCES = SOURCES - {'pouch'}
+# docs/design/market-round2.md section 6: the Moonstone ledger of a trace (the rules' `mstats.stones`: what was
+# given by source, and 'spend'). A bot buys nothing and claims nothing, so a trace that holds a Moonstone from
+# a pack, the Moon Pack or either side of the Loyalty Card is refused: the gates must keep measuring the game
+# without paying and without claiming. What play gives by itself (the start, lanterns, season closes) and the
+# two a player takes without paying (the daily gift, the video) are allowed names; a name outside the list is
+# refused like a coin from an unknown source, and so is a spend (no bot uses anything Moonstones buy).
+STONE_SOURCES = {'start', 'daily', 'lantern', 'season', 'ad', 'pack', 'moonPack', 'card', 'moon', 'spend'}
+PAID_STONES = {'pack': 'a pack', 'moonPack': 'the Moon Pack', 'card': "the Loyalty Card's free side", 'moon': "the Loyalty Card's Moon side"}
+# market-round2.md 3.1: the two habits that fill more tickets without moving the game on, and the aim on the
+# median over the named seeds of habit / plain at hour 12. The median, because single seeds range far wider
+# (the specification's own measurement saw up to 1.28; on the five named seeds, 2 December 2026: notTonight
+# 1.06 to 1.25, neverClose 1.11 to 1.64, where a season that is never closed runs on small quick tickets).
+TICKET_HABITS = ('notTonight', 'neverClose')
+TICKET_RATIO_AIM = 1.20
 # The premium currency's name (the shared `strings.gemName`): written on every run, like the listing.
 GEM_NAME = 'Moonstones'
 
@@ -205,6 +230,12 @@ def stopped(results):
     return out
 
 
+def who(t):
+    """A trace's bot for a message: 'active bot', 'active bot (notTonight)'."""
+    habits = t.get('habits') or []
+    return '%s bot%s' % (t['kind'], ' (%s)' % ', '.join(habits) if habits else '')
+
+
 def coin_assertion(results):
     """2.3: coins enter only through the named sources, on every trace of every seed."""
     bad = []
@@ -213,14 +244,38 @@ def coin_assertion(results):
             if t is None:
                 continue
             if t['unbooked']['count']:
-                bad.append('seed %d, %s bot: %d cash change(s) booked under no source (%.0f c)' % (r['seed'], t['kind'], t['unbooked']['count'], t['unbooked']['amount']))
+                bad.append('seed %d, %s: %d cash change(s) booked under no source (%.0f c)' % (r['seed'], who(t), t['unbooked']['count'], t['unbooked']['amount']))
             extra = set(t['sources']) - SOURCES
             if extra:
-                bad.append('seed %d, %s bot: coins from %s' % (r['seed'], t['kind'], ', '.join(sorted(extra))))
+                bad.append('seed %d, %s: coins from %s' % (r['seed'], who(t), ', '.join(sorted(extra))))
             # market-monetization.md: the bots buy nothing with Moonstones, so the pacing is the game's own.
             bought = set(t['sources']) - BOT_SOURCES
             if bought:
-                bad.append('seed %d, %s bot: a bot bought %s (the gates must measure the game without Moonstone purchases)' % (r['seed'], t['kind'], ', '.join(sorted(bought))))
+                bad.append('seed %d, %s: a bot bought %s (the gates must measure the game without Moonstone purchases)' % (r['seed'], who(t), ', '.join(sorted(bought))))
+    return bad
+
+
+def stone_assertion(results):
+    """market-round2.md section 6: no trace of any seed holds a Moonstone from a pack, the Moon Pack or either
+    side of the Loyalty Card (nor from a source this script does not know, nor a spend). A trace that hands
+    over no ledger cannot be checked and is refused too."""
+    bad = []
+    for r in results:
+        for t in r.get('traces', []):
+            if t is None:
+                continue
+            ledger = t.get('stones')
+            if not isinstance(ledger, dict):
+                bad.append('seed %d, %s: the trace hands over no Moonstone ledger, so what the bot was given cannot be checked (merge-bot.ts traceFacts)' % (r['seed'], who(t)))
+                continue
+            held = [(s, ledger[s]) for s in sorted(PAID_STONES) if ledger.get(s)]
+            if held:
+                bad.append('seed %d, %s: the bot holds %s (the gates must measure the game without paying and without claiming)' % (r['seed'], who(t), ', '.join('%s Moonstone(s) from %s' % (n, PAID_STONES[s]) for s, n in held)))
+            unknown = sorted(s for s, n in ledger.items() if n and s not in STONE_SOURCES)
+            if unknown:
+                bad.append('seed %d, %s: Moonstones from %s (a source this script does not know: name it in STONE_SOURCES, and in PAID_STONES if a bot may never hold it)' % (r['seed'], who(t), ', '.join(unknown)))
+            if ledger.get('spend'):
+                bad.append('seed %d, %s: the bot spent %s Moonstone(s) (the gates must measure the game without Moonstone purchases)' % (r['seed'], who(t), abs(ledger['spend'])))
     return bad
 
 
@@ -449,6 +504,46 @@ def print_gates(results, act=None):
     return hard, aims
 
 
+def ticket_aims(block, act, procs):
+    """market-round2.md 3.1 and section 6: `merge-bot.ts --tickets` on the five named seeds (the active bot for
+    12 hours three times a seed: plain, with the habit notTonight, with the habit neverClose). Returns
+    (lines, missed, hard): one aim line a habit (the MEDIAN over the seeds of the habit's filled tickets at
+    hour 12 against the plain bot's is at most TICKET_RATIO_AIM), the aims missed among them, and what refuses
+    the run (a trace of these runs that holds a Moonstone it could only have bought or claimed)."""
+    t0 = time.time()
+    res = run_seeds(block, ['--tickets', '--act', str(act)], procs)
+    done = [r for r in res if isinstance(r.get('ratios'), dict)]
+    lines, missed = [], []
+    for habit in TICKET_HABITS:
+        xs = [r['ratios'].get(habit) for r in done]
+        xs = [x for x in xs if isinstance(x, (int, float)) and x == x]
+        if not xs:
+            text = 'tickets, habit %s: not measured on any seed (aim at most %.2f)' % (habit, TICKET_RATIO_AIM)
+            ok = False
+        else:
+            m = median(xs)
+            # Every named seed must have been measured: a median over fewer seeds is not the aim's.
+            ok = m <= TICKET_RATIO_AIM + 1e-9 and len(xs) == len(res)
+            text = 'tickets, habit %s: filled tickets at hour 12 against the plain active bot, median of %d seed(s) %.3f (seeds %s; aim at most %.2f)' % (habit, len(xs), m, ' '.join('%.3f' % x for x in xs), TICKET_RATIO_AIM)
+        lines.append(('  aim met:     ' if ok else '  aim missed:  ') + text)
+        if not ok:
+            missed.append(text)
+    # What makes the measurement itself doubtful is said as a missed aim too, never passed over.
+    notes = []
+    for r in res:
+        if r not in done:
+            notes.append('tickets: the bot did not finish on seed %d, so the habits are not measured there: %s' % (r['seed'], str(r.get('error', '?'))[-300:]))
+    for r in done:
+        for player, own in sorted((r.get('rules') or {}).items()):
+            if not own.get('agrees'):
+                last = (r.get('tickets', {}).get(player) or [{}])[-1]
+                notes.append("tickets: seed %d, %s: the trace counts %s filled tickets and %s marks, the rules' own state %s and %s" % (r['seed'], player, last.get('tickets'), last.get('marks'), own.get('tickets'), own.get('marks')))
+    print('tickets of the habits on seeds %s at %s s an action (market-round2.md 3.1; 12 h, three runs a seed): %.0f s' % (', '.join(map(str, SEEDS)), act, time.time() - t0))
+    for line in lines + ['  aim missed:  ' + n for n in notes]:
+        print(line)
+    return lines, missed + notes, coin_assertion(done) + stone_assertion(done)
+
+
 def gates(act, procs, extra, write):
     hours, seasons, days = arg('--hours', '16'), arg('--seasons', '10'), arg('--days', '21')
     block = block_with(extra)
@@ -459,13 +554,19 @@ def gates(act, procs, extra, write):
     if st:
         print('REFUSED: the bot did not finish on every seed, so no gate is known:\n  ' + '\n  '.join(st))
         return 1
-    coin = coin_assertion(res)
+    coin = coin_assertion(res) + stone_assertion(res)
     hard, aims = print_gates(res, act)
     print('aims on the %d check seeds (pass counts):' % len(res))
     for name, c in sorted(pass_counts(res).items()):
         print('  %d/%d %s' % (c['pass'], c['n'], name))
     for a in aims:
         print('  aim missed:  ' + a)
+    # market-round2.md 3.1: the two habits that fill more tickets, one aim line each (never a gate); the traces
+    # of these runs are held to the same refusals as every other trace.
+    if '--no-tickets' not in sys.argv:
+        _, tmissed, thard = ticket_aims(block, act, procs)
+        aims += tmissed
+        coin += thard
     for h in coin + hard:
         print('  HARD MISSED: ' + h)
     if write and '--no-paired' not in sys.argv:
@@ -498,7 +599,8 @@ def paired(act, procs, extra, n, quiet=False):
     if st:
         print('the comparison did not finish:\n  ' + '\n  '.join(st))
         return 1, ['the paired comparison did not finish']
-    hard = []
+    # The bots of the comparison are held to the same refusals as the gates' (market-round2.md section 6).
+    hard = coin_assertion(res) + stone_assertion(res)
 
     def stat(xs):
         m = sum(xs) / len(xs)

@@ -8,15 +8,27 @@ dark-indigo ink outlines (`INK`, 1.25 pt), one flat light per shape (`lit`), lan
 gradients. No blur or mask filters, no image files, nothing from another mode's folders.
 
 - Pure Skia (no React; run in the app and in Node): `palette.ts`, `pen.ts`, `letters.ts`,
-  `*.draw.ts` (the shop's drawings are `shop.draw.ts`), `atlas.ts`, `icons.ts`, `measure.ts`,
-  `gallery.draw.ts`, `mock.draw.ts`.
+  `*.draw.ts` (the shop's drawings are `shop.draw.ts`, the Loyalty Card's `card.draw.ts`),
+  `atlas.ts`, `icons.ts`, `measure.ts`, `gallery.draw.ts`, `mock.draw.ts`.
 - React: `MergeIcon.tsx` (parts.Icon), `Gallery.tsx` (dev view `merge-art`, via `devViews.ts`).
 - `index.ts` re-exports the pure parts. Import the components by path.
 
-Look at it: `npx tsx scripts/art/merge-sheets.ts <outDir> [goods sections mock grey real atlas json]`
+Look at it: `npx tsx scripts/art/merge-sheets.ts <outDir> [goods sections mock grey real round2 atlas json]`
 (contact sheets, mock screens, atlases, the red share and the greyscale distances, about 30 s;
 `real` writes the true-size sheets `real-street.png`, `real-busts.png`, `real-icons.png` at 3 px a
-point: what a phone shows); `?view=merge-art` in the preview (port 8302).
+point: what a phone shows; `round2` writes the second round's icons: `round2-96.png` (each at 96 pt
+on the Shop's dark blue), `round2-small.png` (each at its small size, 3 px a point: the Moon Pack's
+four steps on the gold and the plum of its square at the 13 and 17 pt it is drawn at in the top bar
+and at 18 and 22 pt, the others beside `art:moonstone` and `art:stones-5` at their own size on the
+bar's dark and the Shop's blue) and `round2-places.png` (the Moonstones' pill of both top bars with
+its plus and, for sale, with the Moon Pack on gold at 13 pt in the 18 pt square and at 17 pt in the
+22 pt one, those two squares four times larger, and what is never done: the picture at the square's
+own size; the Moon Pack's four steps in squares of 18, 22 and 26 pt, plum and gold, the picture 5 pt
+under the square's side; at 100 pt on the Shop's card faces and at 46 pt on its row; the Loyalty
+Card in its chip, marking on the night face and with rewards waiting on jade under the kit's
+badge; the mark on paper, the bar, the chip's two faces and the Shop tile's gold; the lock on a
+reward's row; the wagon on the card faces));
+`?view=merge-art` in the preview (port 8302).
 App icons: `npx tsx scripts/art/icons/night.build.ts preview <outDir>` / `final`.
 
 **Conventions.** Sizes are points. "Centred" pieces draw round the origin; pieces that take a
@@ -192,7 +204,39 @@ On a counter the bust is drawn at about 0.82 behind the ticket's top.
   (art.test.ts holds the two apart). fx `moonstone` draws r = 6.4, the icon r = 9.
 - The packs, clearly growing: `drawStonesHandful` (three loose stones), `drawStonesBowl` (a lacquer
   bowl with a brass rim), `drawStonesJar` (a glass jar under a brass lid), `drawStonesLantern` (a
-  glass lantern in a brass frame, glowing), `drawStonesCart` (a hand cart heaped high).
+  glass lantern in a brass frame, glowing), `drawStonesCart` (a hand cart heaped high),
+  `drawStonesWagon` (a covered market wagon on two spoked wheels, the hind one larger: eleven
+  stones heaped from rail to rail, wider than the cart's nine, up to the lit lantern that hangs
+  under the tilt; the tilt, moon-white cloth striped in blue silk, stands rolled open behind the
+  heap, its inside plain and in shade: no fringe or other trim there, which the heap would cut to
+  two specks beside the lantern, and that is a face (art.test.ts: nothing under the tilt is gold
+  but the lantern); a blue silk panel with a brass moon on its side. Made for 80 to 100 pt; it
+  stays inside its box at every size).
+- The Moon Pack: `drawMoonPack(c, step 0..3, { small? })`, `MOON_PACK_STEPS` (4, as the rules name
+  them: 0 nearly empty, a couple of stones on the floor; 1 some, a row and a little more, well
+  under the middle; 2 for sale, about two thirds; 3 full to the top of the glass). Goods on a
+  shelf: a small display case of violet-night lacquer standing on its base, a glass front in a
+  bright gold frame through which the Moonstones in it are seen, and a paper price tag at EVERY
+  step (cream, on a string tied round the end of the case's top; blank but for a tiny dash on a
+  card: never a letter or a digit). What is in it is the Shop's until it is bought, so the case
+  has no slot, no lock, no clasp, no keyhole and no lid: its top is a flat, plain slab like its
+  base (on a card one thin light runs along its whole upper edge; a bar's form has none; nothing
+  short lies on it, light or dark, for that is the shape of a slot), and full is a full case and
+  nothing else: all four steps have the same outline to the pixel, only what is behind the glass
+  changes, and nothing glows or sparkles at any of them (art.test.ts pins each of these). Its
+  colour is none of the kit's meanings: not jade, teal or green (free things), not ember (the
+  close button), not the pale paper of the gift bag; and it is the vessel of no pack
+  (`art:stones-2` is indigo lacquer under brass, the others glass or wood) and no stall's till.
+  `small` is its **bar form** (see icons.ts): thicker ink (2.2), the case filling the picture from
+  edge to edge, a larger pane, a few large stones (two small ones; one row; two rows; the pane full),
+  no fine fittings, and a larger tag over the case's upper right corner (cream on the dark
+  lacquer), so the steps and the tag are read at the 13 pt it is drawn at in the small bar
+  (art.test.ts holds them apart from 13 to 26 pt on a 2x and a 3x phone). A step outside 0..3
+  draws the nearest picture, one that is no number step 0. It is darker than the gold square it
+  sits on in the top bar while it is for sale (market-round2.md 5.1), and than the plum one the
+  plus keeps: it reads on both. On a dark ground without a square its sides are quiet and the
+  gold frame, the stones and the tag carry it: its card may wear any face of the Shop, and it is
+  strongest on the gold, the rose and the teal one.
 - Coin pouches in the purse's blue cloth: `drawPouchSmall` (tied, one coin beside it),
   `drawPouchFull` (open on a heap of coins), `drawPouchHeap` (overflowing, a stack and loose coins).
 - `drawWelcomePack` (a rice-paper parcel tied with an amber cord and bow, a lit lantern behind it,
@@ -203,6 +247,23 @@ On a counter the bust is drawn at about 0.82 behind the ticket's top.
   lantern on it), `drawVideoMark` (a lit paper screen on wooden rails with a play triangle),
   `drawCog` (eight teeth, paper-pale).
 What a pack is called comes from game.json and strings.ts; this file holds shapes only.
+
+## card.draw.ts (the two cards centred in a 48 pt square; the mark takes a radius, the lock a side)
+- `drawLoyaltyCard(c, { small? })`: the Loyalty Card: a paper card (38 x 28.5 pt, rounded corners,
+  7 degrees askew, a shadow under it), a tiny lantern printed in its corner beside the lines of its
+  name, and two rows of four round marks: five made (seals in the kit's red), three still empty rings.
+  `small` (the bar form): thicker ink (2.3), one line for the name and two rows of three larger
+  marks (four made, two empty): "a card with marks" at 18 pt.
+- `drawMoonCard(c, { small? })`: the Moon Card: the same card in deep night blue running to plum, a
+  crescent moon and one Moonstone, a few stars, a fine gold edge inside its ink outline. `small`:
+  thicker ink and gold, no stars, one glint.
+- `drawMark(c, r = 8)`: one mark as it flies from a paid ticket to the card: a round red seal as a
+  hand presses it (12 degrees askew, an uneven edge with two nicks, the ink thicker along one side)
+  with a lantern (body, caps, cord and tassel) cut out of it in the paper's colour. No ink outline
+  and no white rim: it is an impression, never the badge dot or the waiting pip. Made for 14 to 20 pt.
+- `drawLock(c, s = 24)`: a small padlock for a reward side that is locked: a brass body with its
+  keyhole under a steel shackle, in a firm ink edge. Made for 12 to 16 pt.
+What a card is called comes from game.json and strings.ts; this file holds shapes only.
 
 ## spokes.draw.ts
 - Ladder Book: `drawBambooPole(c, h, w, node)` (from (0,0) down), `drawRung(c, w, 'found' | 'next' | 'unknown', {r, best})`
@@ -281,7 +342,11 @@ an atlas once). Per frame only transforms, opacities and atlas sprites change.
 | Street, gear rail, banner, tickets | pictures re-recorded on a STATE change (a lantern lit, a ticket drawn), never per frame |
 
 ## icons.ts and MergeIcon.tsx
-`mergeIcons()` (name → `(c, size) => void`, centred), `mergeIconNames()`, `hasMergeIcon(name)`.
+`mergeIcons()` (name → `(c, size) => void`, centred), `mergeIconNames()`, `hasMergeIcon(name)`,
+`moonPackIcon(step)` (→ `art:moonpack-<0..3>` for the rules' step, `moonPackView().step`; a step
+outside 0..3 names the nearest picture), `moonPackBarSize(square)` (→ the size in points the Moon
+Pack's picture is drawn at in the top bar's square of that side: 13 for the 18 pt square, 17 for
+the 22 pt one), `BAR_FORM_UNDER`.
 `<MergeIcon icon size fallback? />`, `mergeIconUri(name, size)`: cached PNG images, no canvas per row.
 `warmMergeIcons(names, size)`: draws a sheet's icons before it opens (about 7 ms each the first time).
 - **A customer is never a bare species name**: `customerIcon(species, coat)` → `beast:<species>-<coat>`
@@ -294,16 +359,44 @@ an atlas once). Per frame only transforms, opacities and atlas sprites change.
   `art:shutter`, `art:season-<0..3>`, `art:undo`, `art:new`, `art:stamp`, `art:book`, `art:gate`, `art:scroll`, `art:shop`,
   `art:awnings`, `art:late-hours`, `art:quiet-evening`.
 - The shop and the bars (good from 18 to 96 pt): `art:moonstone` (the second currency), `art:stones-1`
-  … `art:stones-5` (a handful, a bowl, a jar, a lantern-shaped vessel, a cart of Moonstones),
-  `art:pouch-1` … `art:pouch-3` (a small, a full, an overflowing pouch of coins), `art:welcome` (the
-  Opening Night Pack), `art:seal` (the Master's Seal), `art:bundle` (the Night Owl Bundle),
-  `art:daily` (the daily gift), `art:video` (a rewarded video), `art:cog` (settings), `art:coin-big`,
-  `art:badge-up`, `art:badge-dot`, `art:heart`, `art:stamp-gold` (the gold stamp on a slip of paper).
+  … `art:stones-6` (a handful, a bowl, a jar, a lantern-shaped vessel, a cart and a covered wagon of
+  Moonstones; the wagon is made for 80 to 100 pt), `art:pouch-1` … `art:pouch-3` (a small, a full,
+  an overflowing pouch of coins), `art:welcome` (the Opening Night Pack), `art:seal` (the Master's
+  Seal), `art:bundle` (the Night Owl Bundle), `art:daily` (the daily gift), `art:video` (a rewarded
+  video), `art:cog` (settings), `art:coin-big`, `art:badge-up`, `art:badge-dot`, `art:heart`,
+  `art:stamp-gold` (the gold stamp on a slip of paper).
+- The second round (market-round2.md): `art:moonpack-0` … `art:moonpack-3` (the Moon Pack at its
+  four steps: nearly empty, some, for sale, full; 13 pt and 17 pt in the top bar's two squares,
+  46 pt on its row in the Shop, 90 to 110 pt on its card), `art:loyalty` (the Loyalty Card; 18 to 22 pt in
+  its chip, 40 to 60 pt on its screen), `art:mooncard` (the Moon Card; 24 to 60 pt), `art:mark`
+  (one mark of the card; 14 to 20 pt), `art:lock` (a locked reward side; 12 to 16 pt). None of
+  them is an atlas sprite: they are icons only.
+- **Bar forms.** The Moon Pack and the two cards are drawn in their bar form (thicker ink, fewer
+  details: `{ small: true }`) when the size asked for is under `BAR_FORM_UNDER` (32) points, and in
+  full from there on: the same name serves the top bar and a 100 pt card. An icon drawn at 31 pt
+  and one at 32 pt are therefore two pictures; ask for the size that is shown, never scale an
+  image across that line.
+- The new icons stay inside their square at every size they are shown at (art.test.ts: no edge
+  pixel over alpha 8), glows included, so nothing is cut flat by the image.
+- **The Moon Pack in the top bar's square: 13 pt in the 18 pt square, 17 pt in the 22 pt one**
+  (`moonPackBarSize(square)`, 5 pt under the square's side; market-round2.md 5.1), centred on the
+  square's face. The square at the Moonstones' right end is 18 pt on the 40 pt bar and 22 pt on
+  the 46 pt one (hud/TopBar.tsx), and its face, inside the ink edge and above the lip, is
+  15 x 13.5 pt and 19 x 17.5 pt. In the bar form the case reaches to within 2 pt in 48 of the
+  picture's edge on every side, so at these two sizes it is 11.9 and 15.6 pt wide and tall and the gold
+  that says "for sale" shows on all four sides of it: 1.5 pt and more at each side, 0.6 to 1.2 pt
+  above and below, a quarter of the face in all (art.test.ts holds this on a 2x and a 3x phone).
+  **The bar form is never drawn at the square's own size:** there the case is wider and taller
+  than the face, and the gold shows only as the lip under it. A view centred in the square
+  (inside its borders) is centred on the face. `round2-places.png` shows the pill as it is
+  ruled, the two squares four times larger, and, apart, what is never done.
 
 ## measure.ts, gallery.draw.ts, mock.draw.ts
 `isRed`, `redShare(rgba)`, `lumaOf`, `greyDistance` (mean and share of pixels changed > 24 levels),
 `GREY_MIN_CHANGED` (0.08); `sectionPicture`, `drawGoodsBoard(c, cell, {greyscale, pip})`,
-`gallerySections()` (with the sections "Tall stall fronts", "Moments and badges" and "Shop"),
+`gallerySections()` (with the sections "Tall stall fronts", "Moments and badges", "Shop" and "Moon
+Pack and Loyalty Card": the Moon Pack's four steps, the two cards, a mark, the lock, and the bar
+forms at the bars' sizes),
 `drawTallStallDressed(c, chain, {awning, silk, closed, till, shelf, waiting, up, minder})` (a tall
 front with everything the play canvas lays on it, in its order), `drawTallStreetPreview(c, w = 390, h = 236)`
 (the tall street from the kit alone: the sheet `real-street.png`); `drawMainMock(c, w, h, insets)`

@@ -4,14 +4,18 @@
  * save, the save tag, `config` rejecting an invalid block, `offlineAdMultiplier`, the clocks of the
  * tick, the shared engine delegating to it for merge configs only, the schema's ranges and the
  * fixtures' invariants. The rules packages extend this file; the `todo` entries are theirs.
+ * Since docs/design/market-round2.md: the two hooks of the shared quote route (grantProduct,
+ * afterListing: the purchase rules themselves are tested in src/engine/merge/paid.test.ts), the
+ * compile-time tie of the rules' purchase types to the shared store's, and reconcile's last resort.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import pizza from '../../games/pizza-empire/game.json';
 import { GameConfigSchema } from '../config/schema';
 import { MERGE_STARTING_CONTENT } from '../config/merge.content';
 import { MergeSchema, RANGES, lintMerge, valueAt } from '../config/schema.merge';
 import * as E from './economy';
-import { FIXTURE_NOW, MERGE_TEST_CONTENT, baseGameState, fixtureProblems, freshState, mergeFixtures, mergeState, mergeTestConfig } from './fixtures/merge';
+import type { QuoteFn, QuoteOutcome as StoreQuoteOutcome, SettleFn } from '../state/store';
+import { FIXTURE_NOW, MERGE_TEST_CONTENT, baseGameState, fixtureProblems, freshState, mergeFixtures, mergeSellingConfig, mergeState, mergeTestConfig } from './fixtures/merge';
 import * as R from './merge';
 import { mergeEngineMode, withMergeContent } from './mergeMode';
 import { engineFor, installEngineMode } from './mode';
@@ -205,6 +209,117 @@ describe('reconcile', () => {
     const g = mergeEngineMode.reconcile(cfg, base, JSON.parse(JSON.stringify(saved))) as R.MergeGame;
     expect(g.merge.basketUndo).toBeNull();
     expect(g.merge.board).toEqual(minute10.merge.board);
+  });
+});
+
+describe('purchases by transaction id: the mode\'s side of the shared quote route (docs/design/market-round2.md 1.4, Decision M59)', () => {
+  const selling = mergeSellingConfig();
+  const pack = selling.merge.products.packs[2];
+  const T0 = FIXTURE_NOW;
+  const started = () => mergeState(selling, { clock: 100, feats: { tickets: 100 } });
+
+  it('grantProduct and afterListing are the purchase rules', () => {
+    const quoted = R.quotePaid(selling, started(), pack, T0, [], T0);
+    const arrival = { productId: pack, txId: 'tx-1', purchasedMs: T0 + 1000, own: { atMs: T0 } };
+    const granted = mergeEngineMode.grantProduct!(selling, quoted, arrival) as R.MergeGame;
+    expect(granted).toEqual(R.grantPaid(selling, quoted, arrival));
+    expect(granted.gems).toBe(quoted.gems + 480);
+    expect(granted.merge.paid.ledger.map((e) => e.txId)).toEqual(['tx-1']);
+    const waiting = R.settlePaid(selling, quoted, 'pending', { product: pack, atMs: T0 });
+    const listing = { txs: [], fresh: true, requestMs: T0 + R.PAID_OLD_MS };
+    const aged = mergeEngineMode.afterListing!(selling, waiting, listing, 0) as R.MergeGame;
+    expect(aged).toEqual(R.afterListingPaid(selling, waiting, listing, 0));
+    expect(aged.merge.paid.pending.map((q) => q.state)).toEqual(['old']);
+    for (const g of [granted, aged]) expect(fixtureProblems(selling, g, { afterPlay: true })).toEqual([]);
+  });
+
+  it('both hand back THE VERY STATE they were given whenever nothing changes, for a config that is not merge, and for a state without `merge`', () => {
+    const quoted = R.quotePaid(selling, started(), pack, T0, ['known-1'], T0);
+    const grant = (c: Parameters<NonNullable<typeof mergeEngineMode.grantProduct>>[0], s: GameState, txId: string, own: { atMs: number } | null = null, productId = pack) => mergeEngineMode.grantProduct!(c, s, { productId, txId, purchasedMs: null, own });
+    const listed = (c: Parameters<NonNullable<typeof mergeEngineMode.afterListing>>[0], s: GameState, fresh = true, requestMs: number | null = T0 + 400 * 86_400_000) => mergeEngineMode.afterListing!(c, s, { txs: [], fresh, requestMs }, T0);
+    // The shared store tells "granted" from "not granted" by identity: an unknown product, an id the quote knew, no id.
+    expect(grant(selling, quoted, 'tx-1', null, 'night_unknown')).toBe(quoted);
+    expect(grant(selling, quoted, 'known-1')).toBe(quoted);
+    expect(grant(selling, quoted, 'known-1', { atMs: T0 })).toBe(quoted);
+    expect(grant(selling, quoted, '')).toBe(quoted);
+    const done = grant(selling, quoted, 'tx-1', { atMs: T0 });
+    expect(done).not.toBe(quoted);
+    // An id in the ledger, own or later; a listing with no quote to make old, one that is not fresh, one without the store's time.
+    expect(grant(selling, done, 'tx-1')).toBe(done);
+    expect(grant(selling, done, 'tx-1', { atMs: T0 })).toBe(done);
+    expect(listed(selling, done)).toBe(done);
+    expect(listed(selling, quoted, false)).toBe(quoted);
+    expect(listed(selling, quoted, true, null)).toBe(quoted);
+    expect(listed(selling, quoted)).not.toBe(quoted);
+    // A config that is not merge.
+    expect(grant(pizzaCfg, quoted, 'tx-1', { atMs: T0 })).toBe(quoted);
+    expect(listed(pizzaCfg, quoted)).toBe(quoted);
+    // A state without `merge`: the hooks do not go through the mode's `run`, which would build fresh merge fields around it
+    // (a new object the store would read as a grant, with a new game's Moonstones).
+    const bare = baseGameState(T0);
+    expect(grant(selling, bare, 'tx-1', { atMs: T0 })).toBe(bare);
+    expect(listed(selling, bare)).toBe(bare);
+    expect('merge' in bare).toBe(false);
+    // The plain test config (it sells none of it) grants nothing either.
+    const plainGame = freshState(cfg);
+    expect(grant(cfg, plainGame, 'tx-1')).toBe(plainGame);
+    expect(listed(cfg, plainGame)).toBe(plainGame);
+  });
+
+  it("the rules' own QuoteOutcome and the closures of a Buy are the shared store's types (a compile-time check: rules may not import the store)", () => {
+    // Tuples keep the comparison from distributing over a union: `true` is accepted only when each type is assignable to the other.
+    const same = <A, B>(a: [A] extends [B] ? ([B] extends [A] ? true : false) : false) => a;
+    expect(same<R.QuoteOutcome, StoreQuoteOutcome>(true)).toBe(true);
+    expect(same<R.PaidClosures['quote'], QuoteFn>(true)).toBe(true);
+    expect(same<R.PaidClosures['settle'], SettleFn>(true)).toBe(true);
+    // And as values: the closures go to buyQuoted as they are.
+    const c = R.paidClosures(pack);
+    const quote: QuoteFn = c.quote;
+    const settle: SettleFn = c.settle;
+    const quoted = quote(selling, started(), T0, [], T0) as R.MergeGame;
+    expect(quoted.merge.paid.pending.map((q) => q.id)).toEqual([c.quoteId()]);
+    const outcomes: StoreQuoteOutcome[] = ['cancelled', 'declined', 'unavailable', 'unsaved', 'pending', 'unconfirmed'];
+    for (const o of outcomes) expect(settle(selling, quoted, o, { product: pack, atMs: T0 }), o).not.toBe(quoted);
+  });
+
+  it("reconcile's last resort (should the rules' own repair ever throw): a fresh board that keeps the card, the Moon Pack and merge.paid, and gives no start Moonstones again", () => {
+    let g = mergeState(selling, { clock: 500, feats: { tickets: 100 }, card: { n: 2, marks: 333, moon: true, banked: 1, claimedFree: 8, claimedMoon: 5 }, moonPack: { stones: 345, bought: 2 } });
+    g = R.grantPaid(selling, R.quotePaid(selling, g, pack, T0, [], T0), { productId: pack, txId: 'tx-1', purchasedMs: T0, own: { atMs: T0 } });
+    g = R.settlePaid(selling, R.quotePaid(selling, g, pack, T0 + 1, [], T0 + 1), 'pending', { product: pack, atMs: T0 + 1 });
+    const raw = JSON.parse(JSON.stringify(g));
+    const base = { ...baseGameState(FIXTURE_NOW), gems: g.gems, entitlements: { ...g.entitlements, products: [selling.merge.products.seal] }, stats: { ...baseGameState(FIXTURE_NOW).stats, playSeconds: 500 } };
+    const repair = vi.spyOn(R, 'reconcileMerge').mockImplementation(() => {
+      throw new Error('the repair fails');
+    });
+    try {
+      const back = mergeEngineMode.reconcile(selling, base, raw) as R.MergeGame;
+      expect(repair).toHaveBeenCalledTimes(1);
+      // What a purchase paid for, the quote still waiting and the granted id are all there ...
+      expect([back.merge.card, back.merge.moonPack, back.merge.paid]).toEqual([g.merge.card, g.merge.moonPack, g.merge.paid]);
+      // ... on a new game's board at the save's clock, with the perks of the owned products ...
+      expect(back.merge.script).toBe('fox');
+      expect(back.merge.seasonStartedAt).toBe(500);
+      expect(back.merge.perks).toEqual(R.perksFor(selling, [selling.merge.products.seal]));
+      // ... and the purse as it was saved: a new game's ten Moonstones are not given a second time.
+      expect(back.gems).toBe(g.gems);
+      expect(back.merge.mstats.stones.start).toBe(0);
+      expect(fixtureProblems(selling, back)).toEqual([]);
+      // Whatever the save is: nothing thrown, a new game's three blocks.
+      for (const junk of [null, undefined, 42, 'x', {}, { merge: null }, { merge: 7 }]) {
+        const fresh = mergeEngineMode.reconcile(selling, base, junk) as R.MergeGame;
+        expect([fresh.merge.card, fresh.merge.moonPack, fresh.merge.paid]).toEqual([R.NEW_CARD, { stones: 200, bought: 0 }, { pending: [], ledger: [], n: 0 }]);
+        expect(fresh.gems).toBe(g.gems);
+      }
+      // A save whose `merge` cannot even be read.
+      const trap = Object.defineProperty({}, 'merge', { get() { throw new Error('unreadable'); } });
+      expect((mergeEngineMode.reconcile(selling, base, trap) as R.MergeGame).merge.paid).toEqual({ pending: [], ledger: [], n: 0 });
+    } finally {
+      repair.mockRestore();
+    }
+    // Restored: the rules' own repair runs again and reads the same three.
+    const usual = mergeEngineMode.reconcile(selling, base, raw) as R.MergeGame;
+    expect([usual.merge.card, usual.merge.moonPack, usual.merge.paid]).toEqual([g.merge.card, g.merge.moonPack, g.merge.paid]);
+    expect(usual.merge.script).toBe('done');
   });
 });
 
@@ -436,8 +551,9 @@ describe('the merge schema (src/config/schema.merge.ts)', () => {
   it('follows Decisions M13 to M15: three products, a third rewarded ad, Family Bowl', () => {
     expect(parsed.chains[4].tiers[5]).toBe('Family Bowl');
     expect(JSON.stringify(parsed)).not.toMatch(/Feast|Lamplighter/i);
-    // The three products of M13, and the three of docs/design/market-monetization.md (the starter pack, the Seal, the bundle).
-    expect(parsed.products).toEqual({ awnings: 'night_awnings', lateHours: 'night_late_hours', quietEvening: 'night_quiet_evening', welcome: 'night_welcome', seal: 'night_masters_seal', bundle: 'night_owl_bundle' });
+    // The three products of M13, the three of docs/design/market-monetization.md (the starter pack, the Seal, the bundle), and the
+    // names of docs/design/market-round2.md section 6: no pack named by default, the Moon Pack's and the Moon Card's ids.
+    expect(parsed.products).toEqual({ awnings: 'night_awnings', lateHours: 'night_late_hours', quietEvening: 'night_quiet_evening', welcome: 'night_welcome', seal: 'night_masters_seal', bundle: 'night_owl_bundle', packs: [], moonPack: 'night_moon_pack', moonCard: 'night_moon_card' });
     expect(parsed.ads.callDragonCooldown).toBe(1200);
     expect(parsed.ads.stonesCooldown).toBe(600);
     expect(freshState(cfg).merge.ads).toEqual({ fillLine: 0, gearRush: 0, callDragon: 0, stones: 0, giftDouble: 0 });

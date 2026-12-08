@@ -89,6 +89,8 @@ export const S = {
     purseLabel: (coins: string) => `Purse, ${coins} coins. Opens the Shop`,
     /** The Moonstone pill (the premium currency; its name is game.json `strings.gemName`). */
     stonesLabel: (n: string) => `${n} Moonstones. Opens the Shop`,
+    /** The same pill while the Moon Pack is for sale and its picture stands where the plus was (5.1): what that picture is, in words. */
+    stonesPackSaleLabel: (n: string, held: string, cap: string) => `${n} Moonstones. Opens the Shop. Moon Pack, a pack for sale in the Shop: ${held} of ${cap}.`,
     menuLabel: 'Settings',
     giftLabel: (n: number) => (n === 1 ? 'A gift box waits' : `${n} gift boxes wait`),
     seasonLabel: 'Season and Festival',
@@ -240,6 +242,9 @@ export const S = {
     off: 'Off',
     privacy: 'Privacy policy',
     privacyChoices: 'Privacy choices',
+    /** Where a player can turn about a purchase (5.6): the list kept on this phone, and the game's support page. */
+    purchases: 'Purchases on this phone',
+    purchaseHelp: 'Help with a purchase',
     version: (name: string, version: string, build: string | number) => `${name} ${version} (${build})`,
     // --- durations (cooldowns on the play clock, M10) ---
     seconds: (n: number) => `${n} s`,
@@ -258,6 +263,10 @@ export const S = {
     bestBonus: (pct: number) => `Most stones +${pct}%`,
     /** A pack's extra Moonstones over the smallest pack's rate, at the listed prices. */
     bonus: (pct: number) => `+${pct}%`,
+    /** Under the packs: what "+ %" is measured against (the smallest pack's name comes from game.json). */
+    bonusBasis: (smallest: string) => `+ %: more Moonstones for the money than the ${smallest}.`,
+    /** Beside every price in Moonstones: what it is in money, at the smallest pack's rate (the store's own price and currency). */
+    about: (money: string) => `about ${money}`,
     /** A figure of Moonstones or Lucky Sparks on a card. */
     times: (n: number | string) => `×${n}`,
     // --- the daily gift ---
@@ -305,7 +314,9 @@ export const S = {
     // --- Moonstones ---
     stonesTitle: 'Moonstones',
     stonesWhat: 'Moonstones buy coin pouches and Lucky Sparks, and take a boost without its video. They stay when a season closes.',
-    stonesEarn: 'Earned too: the daily gift, each lantern lit, each season closed.',
+    stonesEarn: 'Earned too: the daily gift, each lantern lit, each season closed, and the free side of the Loyalty Card.',
+    /** Under the packs: what a buyer of something that is used up should know first. */
+    stonesKept: 'Moonstones are kept with this game on this phone. They cannot be restored after a reinstall or on a new phone.',
     // --- for good ---
     forGoodTitle: 'Yours for good',
     sealStamp: 'The stamp turns gold',
@@ -313,6 +324,8 @@ export const S = {
     restoring: 'Restoring…',
     restored: (n: number) => (n === 1 ? '1 purchase restored.' : `${n} purchases restored.`),
     restoredNone: 'Nothing to restore.',
+    /** Under the Restore button, in the Shop and in Settings, at all times: what Restore does is read before the press, not after. */
+    restoreNote: 'Restore brings back the purchases that last for good. Moonstones, the Moon Pack and a Moon Card are kept with this game on this phone.',
     /** After a purchase lands. */
     thanks: 'Thank you',
     stonesGot: (n: string) => `+${n} Moonstones`,
@@ -320,6 +333,161 @@ export const S = {
     coinsGot: (coins: string) => `+${coins}`,
     /** Accessibility: a price in Moonstones. */
     stonesPrice: (n: number) => `${n} Moonstones`,
+  },
+  // ===== the Loyalty Card and the Moon Card (M61; docs/design/market-round2.md 3, 5.1 to 5.3) ====
+  // Word rules (strings.test.ts holds them): nothing in this section says earned, missing, lost,
+  // season, battle, subscription, member, VIP, renew, expires, ends, days left or month. The card
+  // has no clock, and the Moon Card is described by what it adds.
+  card: {
+    title: 'Loyalty Card',
+    /** The card's number beside the title. */
+    number: (n: number) => `Card ${n}`,
+    /** The first line under the title: what marks the card (no purchase does). */
+    lead: 'Every ticket you fill marks the card; the dragon\'s gold ticket marks it three times. No purchase marks it.',
+    // --- the chip in the top bar (5.1): the marks since the last reward over the step, rewards that wait, a full card ---
+    chip: (done: number, size: number) => `${done}/${size}`,
+    chipNext: 'Next',
+    chipLabel: (done: number, size: number) => `Loyalty Card: ${done} of ${size} marks to the next reward. Opens the card.`,
+    chipWaitLabel: (n: number) => (n === 1 ? 'Loyalty Card: 1 reward waits. Opens the card.' : `Loyalty Card: ${n} rewards wait. Opens the card.`),
+    chipFullLabel: 'Loyalty Card: this card is full. Opens the card.',
+    /** The one line that introduces the card, rising from the ticket that starts it (5.2). */
+    begins: 'Loyalty Card: filled tickets mark it.',
+    // --- the top of its screen ---
+    marks: (n: string) => (n === '1' ? '1 mark' : `${n} marks`),
+    toNext: (n: number) => (n === 1 ? '1 mark to the next reward' : `${n} marks to the next reward`),
+    full: 'This card is full.',
+    claim: 'Claim',
+    /** Accessibility: the Claim button with what it gives ("Claim 8 Moonstones and 1 Lucky Spark."). */
+    claimLabel: (what: string) => `Claim ${what}.`,
+    /** The headings of the screen's two lists. */
+    headNext: 'Next',
+    headWhole: 'The whole card',
+    /**
+     * What a reward, a claim or a whole side gives: "12 Moonstones", "1 Lucky Spark", "45 Moonstones
+     * and 2 Lucky Sparks" (`stones` printed by the screen with its thousands' commas); and the short
+     * form inside one sentence, "795 and 11".
+     */
+    amount: (stones: number, stonesText: string, sparks: number) => {
+      const a = stones > 0 ? `${stonesText} ${stones === 1 ? 'Moonstone' : 'Moonstones'}` : '';
+      const b = sparks > 0 ? `${sparks} ${sparks === 1 ? 'Lucky Spark' : 'Lucky Sparks'}` : '';
+      return a && b ? `${a} and ${b}` : a || b;
+    },
+    amountShort: (stones: number, stonesText: string, sparks: number) => (stones > 0 && sparks > 0 ? `${stonesText} and ${sparks}` : stones > 0 ? stonesText : String(sparks)),
+    /** After a claim: "+12 Moonstones and 1 Lucky Spark". */
+    claimed: (what: string) => `+${what}`,
+    // --- the thirty rows: two columns ---
+    headFree: 'Free',
+    headMoon: 'With the Moon Card',
+    /** A side the player holds says nothing until it is reached, then Ready, then Claimed (the daily gift's words). */
+    ready: 'Ready',
+    claimedMark: 'Claimed',
+    /** Accessibility: one row, each side with its state ("Reward 7, at 270 marks. Free: 4 Moonstones, claimed. With the Moon Card: 35 Moonstones, locked."). */
+    rowLabel: (reward: number, marks: string, free: string, freeState: string, moon: string, moonState: string) => `Reward ${reward}, at ${marks} marks. Free: ${free}, ${freeState}. With the Moon Card: ${moon}, ${moonState}.`,
+    rowStates: { notReached: 'not reached', ready: 'ready', claimed: 'claimed', locked: 'locked' } as Record<string, string>,
+    // --- the Moon Card (3.2): what it adds, said beside its price before the store's sheet ---
+    moonTitle: 'Moon Card',
+    moonWhat: 'The Moon Card adds a second reward at every step of this card.',
+    /** "405 Moonstones and 4 Lucky Sparks now; 795 and 11 more as you fill this card (1,140 marks to go)." */
+    moonNowLater: (now: string, later: string, marks: string) => `${now} now; ${later} more as you fill this card (${marks} marks to go).`,
+    /** On a full card: all of it at once. Before the first reward: none of it yet. */
+    moonAllNow: (all: string) => `${all} now.`,
+    moonAllLater: (all: string, marks: string) => `${all} as you fill this card (${marks} marks to go).`,
+    moonOnly: 'For this card only: a new card needs a new Moon Card. No clock.',
+    moonHeld: 'This card has its Moon Card.',
+    moonKept: (n: number) => (n === 1 ? 'One Moon Card is kept for your next card.' : `${n} Moon Cards are kept for your next cards.`),
+    // --- Next card: a step that cannot be undone, so the button arms and says what it does ---
+    next: 'Next card',
+    nextAgain: 'Tap again',
+    /** Said in plain text above the button whenever the card is full, before any press (and in its accessibility label). */
+    nextCloses: (n: number) => `Next card closes this card's Moon side. Card ${n} has its own.`,
+    nextPlain: (n: number) => `Next card begins card ${n}.`,
+    nextOnItsWay: 'A Moon Card bought for this card is on its way. When it arrives it pays this card\'s whole Moon side.',
+    nextBegins: (n: number) => `Card ${n} begins`,
+    /** One calm line: no clock. On a full card it also says when the next card's rewards start. */
+    calm: 'No clock. The card waits for you.',
+    calmFull: 'No clock. A full card waits, and the next card\'s rewards start with Next card.',
+    // --- its line in the Shop's Offers ---
+    offerWait: (n: number) => (n === 1 ? '1 reward waits' : `${n} rewards wait`),
+    offerSee: 'See the card',
+  },
+  // ===== the Moon Pack (M62; docs/design/market-round2.md 4, 5.1, 5.4) ============================
+  // Word rules (strings.test.ts holds them): what is in the Moon Pack is not the player's until it
+  // is bought, so nothing in this section says yours (but the one "not yours"), earned, saved, won,
+  // tip, claim, collect, free or open. It is a pack the Shop sells, and it is bought.
+  moonPack: {
+    title: 'Moon Pack',
+    /** The four sentences of its card, in this order (4.1); every figure comes from the rules. */
+    what: 'A pack of Moonstones the Shop sells. What is in it is not yours unless you buy it.',
+    grows: (ticket: number, gold: number, cap: string) => `Each ticket you fill adds ${ticket} ${ticket === 1 ? 'Moonstone' : 'Moonstones'} to the pack, the dragon's gold ticket ${gold}. It holds up to ${cap}.`,
+    sale: (min: string) => `From ${min} it is for sale: everything in it for the price shown. The price is the same whatever it holds.`,
+    after: 'After a purchase the next one starts empty.',
+    /** Only while none was bought and this one began with something. */
+    first: (start: string) => `This first one came with ${start} in it.`,
+    /** What it holds of what it can hold. */
+    holds: (held: string, cap: string) => `${held} of ${cap}`,
+    full: (cap: string) => `Full. It holds ${cap} and no more.`,
+    /** While it is not for sale yet it has no button: this line stands beside the count. */
+    fromMin: (min: string) => `For sale from ${min}`,
+    /** Beside the price: what a purchase gives now. */
+    gives: (n: string) => `${n} Moonstones`,
+    kept: 'Kept with this game on this phone. It cannot be restored after a reinstall or on a new phone.',
+  },
+  // ===== purchases that are used up: what arrived, what waits, where to turn (M59; 5.5, 5.6) =====
+  paid: {
+    /**
+     * A receipt (a purchase that arrived later than its sheet): a plate with this title, one of the
+     * bodies below and "Tap to close"; it stays until it is tapped. The figures are the ones frozen
+     * in the ledger when it arrived (the player may have claimed since).
+     */
+    receiptTitle: 'Your purchase arrived',
+    receiptClose: 'Tap to close',
+    arrivedPack: (stones: string) => `+${stones} Moonstones.`,
+    arrivedMoonPack: (stones: string) => `The Moon Pack: +${stones} Moonstones.`,
+    /** The Moon Card on the card it was bought for: what it made ready, or nothing yet. */
+    arrivedMoonCard: (card: number, what: string) => `The Moon Card for card ${card}. It made ${what} ready to claim.`,
+    arrivedMoonCardNone: (card: number) => `The Moon Card for card ${card}. Its rewards come as you fill the card.`,
+    /** The Moon Card for a card already left: its whole Moon side, paid at once. */
+    arrivedMoonCardLeft: (card: number, what: string) => `The Moon Card for card ${card}: +${what}.`,
+    arrivedMoonCardKept: 'A second Moon Card. It is kept for your next card.',
+    /** An entry whose amounts cannot be read: the title alone says it. */
+    arrivedPlain: 'It is added to your game.',
+    /** Accessibility: the whole plate. */
+    receiptLabel: (body: string) => `Your purchase arrived. ${body} Tap to close.`,
+    /** From the press until the store's sheet opens (the store's list is asked first). */
+    asking: 'Asking the store...',
+    /** A day after a purchase got no answer the button works again: said beside it, so a second Buy is a choice. */
+    standingNote: 'An earlier purchase has no answer yet. Buying again is a second purchase.',
+    /** While the store has not answered: on a pack's card, and in full on the Moon Pack's card and at the Moon Card's foot. */
+    waiting: 'Waiting',
+    waitingLong: 'Waiting for the store\'s answer. Nothing is added until it confirms. Keep the game on this phone until it arrives.',
+    /** A purchase that waited three days with no answer: a row of its own that names the product (its title from game.json), until closed. */
+    lapsed: (product: string) => `${product}: a purchase that was waiting has not arrived. Nothing was added. If the store charged you, it is added here when the store delivers it.`,
+    lapsedClose: 'OK',
+    /**
+     * Why a Buy opened no sheet (the rules' reasons). Only these are said: the other reasons belong
+     * to a button that is slate or not there, and a refusal with no reason gets the denied sound alone.
+     */
+    refusal: {
+      notOnSale: 'Not for sale right now.',
+      threeStand: 'An earlier purchase of this is still waiting.',
+      waiting: 'An earlier purchase of this is still waiting.',
+    } as Record<string, string | undefined>,
+    unsaved: 'Could not save. Nothing was charged.',
+    /** What a purchase answered at once gave, in a toast where it was bought. */
+    gotMoonCard: 'This card has its Moon Card.',
+    gotMoonCardKept: 'A second Moon Card. It is kept for your next card.',
+    /** The list "Purchases on this phone" (Settings). */
+    listTitle: 'Purchases on this phone',
+    listLead: 'Purchases that are used up, as this phone recorded them. They are kept with this game on this phone.',
+    listNone: 'Nothing bought yet.',
+    listWaiting: 'Waiting for the store\'s answer',
+    listLapsed: 'Has not arrived',
+    listGave: (what: string) => `Gave ${what}`,
+    listKept: 'Kept for the next card',
+    listMoonCard: (card: number) => `For card ${card}`,
+    /** A date as the list prints it: "2 Dec 2026". */
+    months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as readonly string[],
+    date: (day: number, month: string, year: number) => `${day} ${month} ${year}`,
   },
   // ===== spokes =================================================================================
   spokes: {
@@ -431,6 +599,7 @@ export const S = {
       moonstones: 'Moonstones',
       purchases: 'purchases',
       seasonedGear: 'seasoned gear',
+      loyaltyCard: 'the Loyalty Card',
     } as Record<string, string>,
     nextHead: (season: string) => `Next: ${season}`,
     /** One sentence about the next season's place, by its character (2.11: never a list of conditions). */

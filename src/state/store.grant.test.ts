@@ -7,9 +7,10 @@
  * it, oldest being the list's order, never atMs; a new Buy withdraws no older quote; at most 3 quotes of
  * a product stand; 24 hours of WAITING on the device's clock refuse a new Buy, a clock earlier than the
  * quote's atMs counting as elapsed; a quote still standing after a fresh listing whose store request
- * time is at least 72 hours after its askedMs is withdrawn), on Pizza Empire's data with `hoursOfIncome` products and a look
- * added in memory. The real store runs under node with the native services replaced by stand-ins whose
- * purchase, listing and listener each test drives.
+ * time is at least 72 hours after its askedMs is withdrawn), on Pizza Empire's data with two products the
+ * mode grants and a look added in memory. Every case of the route runs once for each kind of that family
+ * (`hoursOfIncome`, `quoted`: market-round2.md 1.2; the helper `eachKind`). The real store runs under node
+ * with the native services replaced by stand-ins whose purchase, listing and listener each test drives.
  *
  * Shown here: granted exactly once by id; no clock decides a grant; the purchase read through the
  * listing returned with it; a quote never granted with an id it knew; arrivals held while a sheet is
@@ -19,6 +20,11 @@
  * disk before the sheet; the games and modes without the seams as before; initOn and the age band.
  * The block "after the attack" holds store-attack-money's six tests (A1 to A3, B1 to B3), moved here;
  * the block "after the confirmation" holds ruling 15.12's cases (A to E).
+ * The last blocks hold market-round2.md 1.2's: the purchase service may not hold the game back. On the
+ * grant route the start has one limit for the remote config, iap.init() and the first listing together,
+ * iap.owned() is asked and not waited for, and the listing read at Buy has a limit of its own; a late
+ * answer is handed over by the listener's path and grants once. These run on a faked clock (setTimeout
+ * too), driven by the test; a game without the route waits exactly as it did.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import pizza from '../../games/pizza-empire/game.json';
@@ -27,9 +33,16 @@ import type { GameState } from '../engine/types';
 import type { PurchaseResult, StoreListing, StoreTransaction } from '../services/iap';
 import type { QuoteOutcome } from './store';
 
-const PACK = { id: 'test_pack2', title: 'Test pack', kind: 'hoursOfIncome', value: 2, fallbackPrice: '$1.99' };
-const PACK5 = { id: 'test_pack5', title: 'Test pack 5', kind: 'hoursOfIncome', value: 5, fallbackPrice: '$4.99' };
+/** The kinds of product a mode grants by quote (src/engine/meta.ts isModeGranted). */
+const KINDS = ['hoursOfIncome', 'quoted'] as const;
+type Kind = (typeof KINDS)[number];
+/** The kind of the two packs the booted game lists (set by `eachKind`; the first kind elsewhere). */
+let KIND: Kind = 'hoursOfIncome';
+const PACK = { id: 'test_pack2', title: 'Test pack', value: 2, fallbackPrice: '$1.99' };
+const PACK5 = { id: 'test_pack5', title: 'Test pack 5', value: 5, fallbackPrice: '$4.99' };
 const LOOK = { id: 'test_look', title: 'Test look', kind: 'cosmetic', value: 1, fallbackPrice: '$1.99' };
+/** What boot adds to Pizza Empire's product list: the two packs (of `kinds`, by default both of KIND) and the look. */
+const listed = (kinds: readonly [Kind, Kind] = [KIND, KIND]) => [{ ...PACK, kind: kinds[0] }, { ...PACK5, kind: kinds[1] }, LOOK];
 
 const h = vi.hoisted(() => ({
   storage: new Map<string, string>(),
@@ -46,11 +59,22 @@ const h = vi.hoisted(() => ({
   unreachable: false,
   /** Awaited inside listing() before it reads `txs` (the n-th call), so a test can decide when a read answers. */
   gate: null as null | ((n: number) => Promise<void>),
+  /** Awaited before the save is read from storage; null: at once. */
+  loadGate: null as null | (() => Promise<void>),
+  /** Awaited inside init() and inside owned() before they answer; null: at once. */
+  initGate: null as null | (() => Promise<void>),
+  ownedGate: null as null | (() => Promise<void>),
+  /** The remote config's answer (and when it comes); null: no override, at once. */
+  config: null as null | (() => Promise<Record<string, number>>),
   live: false,
   owned: [] as string[],
   listeners: [] as ((l: StoreListing) => void)[],
   restoreIds: [] as string[],
-  calls: { listing: 0, onTransactions: 0, unsubscribed: 0, init: 0, setAudience: [] as unknown[] },
+  calls: { listing: 0, onTransactions: 0, unsubscribed: 0, init: 0, iapInit: 0, owned: 0, setAudience: [] as unknown[] },
+  /** What the start asked of the services, in the order it asked. */
+  asked: [] as string[],
+  /** Where the store recorded an error (crash.record's context). */
+  recorded: [] as string[],
   lastFailure: null as null | 'failed' | 'unavailable',
   played: [] as string[],
   failWrites: false,
@@ -58,7 +82,10 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@react-native-async-storage/async-storage', () => ({
   default: {
-    getItem: async (k: string) => h.storage.get(k) ?? null,
+    getItem: async (k: string) => {
+      if (h.loadGate) await h.loadGate();
+      return h.storage.get(k) ?? null;
+    },
     setItem: async (k: string, v: string) => {
       if (h.failWrites) throw new Error('disk full');
       h.storage.set(k, v);
@@ -87,11 +114,27 @@ vi.mock('../services/ads', () => ({
     interstitials: true,
   },
 }));
-vi.mock('../services/firebase', () => ({ analytics: { log: () => {} }, crash: { record: () => {} }, fetchRemoteOverrides: async () => ({}) }));
+vi.mock('../services/firebase', () => ({
+  analytics: { log: () => {} },
+  crash: { record: (_e: unknown, where?: string) => void h.recorded.push(String(where)) },
+  fetchRemoteOverrides: async () => {
+    h.asked.push('config');
+    return h.config ? h.config() : {};
+  },
+}));
 vi.mock('../services/iap', () => ({
   iap: {
-    init: async () => {},
-    owned: async () => h.owned,
+    init: async () => {
+      h.calls.iapInit++;
+      h.asked.push('init');
+      if (h.initGate) await h.initGate();
+    },
+    owned: async () => {
+      h.calls.owned++;
+      h.asked.push('owned');
+      if (h.ownedGate) await h.ownedGate();
+      return h.owned;
+    },
     get live() {
       return h.live;
     },
@@ -106,6 +149,7 @@ vi.mock('../services/iap', () => ({
     restore: async () => h.restoreIds,
     listing: async () => {
       const n = ++h.calls.listing;
+      h.asked.push('listing');
       if (h.gate) await h.gate(n);
       return h.unreachable ? null : { txs: [...h.txs], fresh: h.fresh, requestMs: storeNow() };
     },
@@ -243,21 +287,76 @@ const paid = (listed: StoreTransaction[], txId = 'GPA.result'): PurchaseResult =
 const deliver = (txs: StoreTransaction[]) => [...h.listeners].forEach((l) => l({ txs, fresh: false, requestMs: storeNow() }));
 const banners = (useGame: { getState(): { celebrations: { title: string; subtitle: string }[] } }) => useGame.getState().celebrations.map((c) => `${c.title}: ${c.subtitle}`);
 
-/** A fresh store module booted with `mode` on the given data, from the save in storage (if any). */
-async function boot(mode: EngineMode | null, opts: { pack?: boolean; initOn?: 'boot' | 'firstOffer' } = {}) {
+interface BootOptions {
+  pack?: boolean;
+  initOn?: 'boot' | 'firstOffer';
+  /** The kinds of the two packs, when they differ from KIND. */
+  kinds?: readonly [Kind, Kind];
+}
+
+/** A fresh store module with `mode` installed on the given data, not booted yet (the save, if any, is in storage). */
+async function fresh(mode: EngineMode | null, opts: BootOptions = {}) {
   vi.resetModules();
   const raw = JSON.parse(JSON.stringify(pizza));
-  if (opts.pack !== false) raw.monetization.iap.products.push(PACK, PACK5, LOOK);
+  if (opts.pack !== false) raw.monetization.iap.products.push(...listed(opts.kinds));
   if (opts.initOn) raw.monetization.ads.initOn = opts.initOn;
   h.raw = raw;
   const { installEngineMode } = await import('../engine/mode');
   installEngineMode(mode);
-  const { useGame } = await import('./store');
-  useGame.setState({ hydrated: false, offline: null });
+  const store = await import('./store');
+  store.useGame.setState({ hydrated: false, offline: null });
+  return store;
+}
+
+/** A fresh store module booted with `mode` on the given data, from the save in storage (if any). */
+async function boot(mode: EngineMode | null, opts: BootOptions = {}) {
+  const { useGame } = await fresh(mode, opts);
   await useGame.getState().boot();
   await flush(); // the listing read once more after the listener is subscribed
   const p = (id: string) => useGame.getState().cfg.monetization.iap.products.find((x) => x.id === id)!;
   return { useGame, product: p(PACK.id), p };
+}
+
+/** Every timer faked from here on (the file's other cases fake only the date): the test moves the clock itself. */
+const fakeClock = () => vi.useFakeTimers({ now: Date.now(), toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+/** Lets everything that is due run (promise callbacks, timers of 0 ms) without moving the faked clock. */
+const due = () => vi.advanceTimersByTimeAsync(0);
+/** The faked clock moved on by `ms`, with everything that falls due on the way. */
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+/** A promise a test answers when it chooses. */
+function gated<T = void>() {
+  let answer!: (v: T) => void;
+  const wait = new Promise<T>((r) => (answer = r));
+  return { wait, answer };
+}
+const never = <T = void>() => new Promise<T>(() => {});
+
+/**
+ * A fresh store module whose boot is started on a faked clock and NOT awaited: the caller moves the clock.
+ * `started()` says whether the game is on screen (hydrated; a start that failed throws its error here);
+ * `firstFrame()` is the game of the first state the store took with it on screen (what the first frame
+ * draws), null until then; `t0` is the faked clock when the start began.
+ */
+async function start(mode: EngineMode | null, opts: BootOptions = {}) {
+  const store = await fresh(mode, opts);
+  const { useGame } = store;
+  fakeClock();
+  const t0 = Date.now();
+  let firstFrame: GameState | null = null;
+  useGame.subscribe((s) => {
+    if (s.hydrated && !firstFrame) firstFrame = s.game;
+  });
+  let failure: unknown = null;
+  void useGame
+    .getState()
+    .boot()
+    .catch((e) => void (failure = e ?? new Error('the start failed')));
+  const started = () => {
+    if (failure) throw failure;
+    return useGame.getState().hydrated;
+  };
+  const p = (id: string) => useGame.getState().cfg.monetization.iap.products.find((x) => x.id === id)!;
+  return { store, useGame, t0, p, started, firstFrame: () => firstFrame };
 }
 
 /** Buy, then the app is killed while the store's sheet is open: the disk as the kill left it. */
@@ -274,6 +373,7 @@ async function killAtSheet(useGame: Awaited<ReturnType<typeof boot>>['useGame'],
 
 beforeEach(() => {
   vi.useFakeTimers({ now: T0, toFake: ['Date'] });
+  KIND = 'hoursOfIncome';
   h.storage.clear();
   h.purchase = null;
   h.purchases = [];
@@ -283,11 +383,17 @@ beforeEach(() => {
   rate = 1;
   h.unreachable = false;
   h.gate = null;
+  h.loadGate = null;
+  h.initGate = null;
+  h.ownedGate = null;
+  h.config = null;
   h.live = false;
   h.owned = [];
   h.listeners = [];
   h.restoreIds = [];
-  h.calls = { listing: 0, onTransactions: 0, unsubscribed: 0, init: 0, setAudience: [] };
+  h.calls = { listing: 0, onTransactions: 0, unsubscribed: 0, init: 0, iapInit: 0, owned: 0, setAudience: [] };
+  h.asked = [];
+  h.recorded = [];
   h.lastFailure = null;
   h.played = [];
   h.failWrites = false;
@@ -300,7 +406,19 @@ afterEach(async () => {
   (await import('../engine/mode')).installEngineMode(null);
 });
 
-describe('a hoursOfIncome product is granted exactly once by id', () => {
+/**
+ * A block of cases that runs once for each kind a mode grants by quote: the two packs of the booted game
+ * are of that kind (the title ends with it). The route is the same for both; nothing below tells them apart.
+ */
+const eachKind = (title: string, cases: () => void) =>
+  describe.each(KINDS)(`${title} [%s]`, (kind) => {
+    beforeEach(() => {
+      KIND = kind;
+    });
+    cases();
+  });
+
+eachKind('a product its mode grants is granted exactly once by id', () => {
   it('the purchase grants at the saved quote; the listener and the next start list it again and nothing more is granted', async () => {
     const { useGame, product } = await boot(doubleMode());
     const cash0 = useGame.getState().game.cash;
@@ -338,7 +456,7 @@ describe('a hoursOfIncome product is granted exactly once by id', () => {
   });
 });
 
-describe('the quote, the save and the sheet (B6, 15.3, 15.4)', () => {
+eachKind('the quote, the save and the sheet (B6, 15.3, 15.4)', () => {
   it("the quote is on disk before the store's sheet opens, with the product's known ids", async () => {
     const { useGame, product } = await boot(doubleMode());
     h.txs = [tx('old-1'), tx('look-1', LOOK.id)];
@@ -403,14 +521,14 @@ describe('the quote, the save and the sheet (B6, 15.3, 15.4)', () => {
     expect(useGame.getState().game.cash).toBe(cash0);
   });
 
-  it('the plain purchase action never opens a sheet for a hoursOfIncome product', async () => {
+  it('the plain purchase action never opens a sheet for a product its mode grants', async () => {
     const { useGame, product } = await boot(doubleMode());
     expect(await useGame.getState().purchase(product)).toBe(false);
     expect(h.purchases).toEqual([]);
   });
 });
 
-describe('approval later, kills, other saves, old quotes (15.5, 15.6)', () => {
+eachKind('approval later, kills, other saves, old quotes (15.5, 15.6)', () => {
   it('a pending purchase keeps its quote WAITING and, approved hours later, reaches it at the frozen S', async () => {
     const { useGame, product } = await boot(doubleMode());
     const cash0 = useGame.getState().game.cash;
@@ -516,8 +634,8 @@ describe('approval later, kills, other saves, old quotes (15.5, 15.6)', () => {
   });
 });
 
-describe('the check at start and the listener (15.8)', () => {
-  it('the check reads a fresh listing before the first frame and once more after the listener is subscribed', async () => {
+eachKind('the check at start and the listener (15.8)', () => {
+  it("the check reads a fresh listing (an answer within the start's limit is applied before the first frame, a later one is routed when it arrives) and once more after the listener is subscribed", async () => {
     await boot(doubleMode());
     expect(h.calls.listing).toBe(2);
     expect(h.calls.onTransactions).toBe(1);
@@ -530,7 +648,7 @@ describe('the check at start and the listener (15.8)', () => {
     await useGame.getState().buyQuoted(product, quote, settle);
     vi.resetModules();
     const raw = JSON.parse(JSON.stringify(pizza));
-    raw.monetization.iap.products.push(PACK, PACK5, LOOK);
+    raw.monetization.iap.products.push(...listed());
     h.raw = raw;
     (await import('../engine/mode')).installEngineMode(doubleMode());
     const { useGame: g2 } = await import('./store');
@@ -556,7 +674,7 @@ describe('the check at start and the listener (15.8)', () => {
   });
 });
 
-describe('looks and No ad videos on the grant route (15.7)', () => {
+eachKind('looks and No ad videos on the grant route (15.7)', () => {
   it('waiting for approval says so (not "did not go through"), and the look appears when its approval arrives', async () => {
     const { useGame, p } = await boot(doubleMode());
     h.purchase = async () => ((h.lastFailure = 'failed'), { ok: false, pending: true });
@@ -578,7 +696,7 @@ describe('looks and No ad videos on the grant route (15.7)', () => {
   });
 });
 
-describe('after the attack (store-attack-money A1 to A3, B1 to B3, moved here)', () => {
+eachKind('after the attack (store-attack-money A1 to A3, B1 to B3, moved here)', () => {
   it("A1: a listed transaction that is not this sheet's arrives while it is open, then the sheet is cancelled: no scrip, and the other pack's waiting quote still stands for its approval", async () => {
     const { useGame, p } = await boot(doubleMode());
     const cash0 = useGame.getState().game.cash;
@@ -674,7 +792,7 @@ describe('after the attack (store-attack-money A1 to A3, B1 to B3, moved here)',
   });
 });
 
-describe('after the confirmation (ruling 15.12)', () => {
+eachKind('after the confirmation (ruling 15.12)', () => {
   it("A: a parent's approval waits, the player sets the device's clock three days forward, the game starts on a fresh listing only an hour later by the store's clock: the quote stands and the approval is granted at its S", async () => {
     const { useGame, product } = await boot(doubleMode());
     h.storeAt = T0 - 5 * 60_000; // the store's clock, a little behind the device's
@@ -770,7 +888,7 @@ describe('after the confirmation (ruling 15.12)', () => {
   });
 });
 
-describe('games and modes without the seams start, sell and restore as before', () => {
+eachKind('games and modes without the seams start, sell and restore as before', () => {
   it('a mode without grantProduct: no listing, no listener, the pack refused before any sheet', async () => {
     const { useGame, product } = await boot(doubleMode({}, false));
     expect(h.calls.listing).toBe(0);
@@ -779,7 +897,7 @@ describe('games and modes without the seams start, sell and restore as before', 
     expect(h.purchases).toEqual([]);
   });
 
-  it('a game without a hoursOfIncome product: no listing, no listener, even with a mode that grants', async () => {
+  it('a game without a product its mode grants: no listing, no listener, even with a mode that grants', async () => {
     await boot(doubleMode(), { pack: false });
     expect(h.calls.listing).toBe(0);
     expect(h.calls.onTransactions).toBe(0);
@@ -829,5 +947,465 @@ describe('the ad service at boot', () => {
     h.calls.setAudience = [];
     await boot(doubleMode());
     expect(h.calls.setAudience).toEqual([]);
+  });
+});
+
+describe('a game that lists a product of each kind (market-round2.md 1.2)', () => {
+  it('each sells by its quote through buyQuoted, the plain purchase refuses both, and one route serves both', async () => {
+    const { useGame, p } = await boot(doubleMode(), { kinds: ['hoursOfIncome', 'quoted'] });
+    expect([p(PACK.id).kind, p(PACK5.id).kind]).toEqual(['hoursOfIncome', 'quoted']);
+    const cash0 = useGame.getState().game.cash;
+    h.purchase = async (id) => paid([tx(`tx-${id}`, id)], `tx-${id}`);
+    expect(await useGame.getState().buyQuoted(p(PACK.id), quoteOf(PACK.id), settle)).toBe('granted');
+    expect(await useGame.getState().buyQuoted(p(PACK5.id), quoteOf(PACK5.id), settle)).toBe('granted');
+    expect(useGame.getState().game.cash).toBe(cash0 + S_OF[PACK.id] + S_OF[PACK5.id]);
+    expect(shopOf(useGame.getState().game).ledger.map((l) => l.txId)).toEqual([`tx-${PACK.id}`, `tx-${PACK5.id}`]);
+    expect(await useGame.getState().purchase(p(PACK.id))).toBe(false);
+    expect(await useGame.getState().purchase(p(PACK5.id))).toBe(false);
+    expect(h.purchases, 'two sheets: the two quoted sales').toEqual([PACK.id, PACK5.id]);
+    expect([h.calls.onTransactions, h.calls.listing], 'one listener; the check twice and one read at each Buy').toEqual([1, 4]);
+  });
+});
+
+/** A session before the one under test: a Buy of the pack that the store left waiting for approval. Returns the cash before any grant. */
+async function waitingQuoteOnDisk(): Promise<number> {
+  const earlier = await boot(doubleMode());
+  h.purchase = async () => ({ ok: false, pending: true });
+  expect(await earlier.useGame.getState().buyQuoted(earlier.product, quote, settle)).toBe('pending');
+  h.purchase = null;
+  h.asked = [];
+  return earlier.useGame.getState().game.cash;
+}
+const ledgerIds = (g: GameState) => shopOf(g).ledger.map((l) => l.txId);
+
+eachKind('the purchase service may not hold the start back: ONE limit for the remote config, init and the first listing (market-round2.md 1.2)', () => {
+  it('the limits are 2.5 s for the start and 8 s for the listing read at Buy', async () => {
+    const store = await fresh(doubleMode());
+    expect([store.START_LIMIT_MS, store.BUY_LISTING_LIMIT_MS]).toEqual([2500, 8000]);
+  });
+
+  it('everything answers at once: no waiting, the listing is applied before the first frame, owned() is asked before the listing, and no timer is left', async () => {
+    const cash0 = await waitingQuoteOnDisk();
+    h.txs = [tx('tx-approved')];
+    const s = await start(doubleMode());
+    await due();
+    expect(s.started()).toBe(true);
+    expect(Date.now() - s.t0, 'no time passed').toBe(0);
+    expect(s.firstFrame()!.cash, 'granted before the first frame').toBe(cash0 + S_QUOTE);
+    expect(h.asked).toEqual(['config', 'init', 'owned', 'listing', 'listing']);
+    expect(vi.getTimerCount(), "the limit's timer is cleared").toBe(0);
+  });
+
+  it('an init that never answers does not hold the start beyond the limit; the listener is subscribed and the listing is read all the same', async () => {
+    h.initGate = () => never();
+    const s = await start(doubleMode());
+    await pass(s.store.START_LIMIT_MS - 1);
+    expect(s.started(), 'within the limit the start waits').toBe(false);
+    await pass(1);
+    expect(s.started()).toBe(true);
+    expect(Date.now() - s.t0).toBe(s.store.START_LIMIT_MS);
+    expect(h.calls.onTransactions).toBe(1);
+    expect(h.calls.listing, 'the read after the listener was subscribed (the first one still waits for init)').toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("an init that answers after the limit: the first listing is read then, handed over by the listener's path, and what it lists is granted once", async () => {
+    const cash0 = await waitingQuoteOnDisk();
+    const init = gated();
+    h.initGate = () => init.wait;
+    const s = await start(doubleMode());
+    await pass(s.store.START_LIMIT_MS);
+    expect(s.started()).toBe(true);
+    expect(s.useGame.getState().game.cash, 'the read after the listener found nothing').toBe(cash0);
+    const reads = h.calls.listing;
+    h.txs = [tx('tx-approved')]; // approved by the time init answers
+    init.answer();
+    await due();
+    expect(h.calls.listing - reads, 'the first listing, read now').toBe(1);
+    expect(s.useGame.getState().game.cash).toBe(cash0 + S_QUOTE);
+    expect(ledgerIds(s.useGame.getState().game)).toEqual(['tx-approved']);
+    expect(ledgerIds(onDisk()), 'saved at once').toEqual(['tx-approved']);
+    deliver([tx('tx-approved')]);
+    expect(s.useGame.getState().game.cash, 'listed again: nothing more').toBe(cash0 + S_QUOTE);
+  });
+
+  it('a first listing that never answers in time does not hold the start beyond the limit; answered late it is routed and grants once', async () => {
+    const cash0 = await waitingQuoteOnDisk();
+    const late = gated();
+    const reads = h.calls.listing;
+    h.gate = (n) => (n === reads + 1 ? late.wait : Promise.resolve());
+    const s = await start(doubleMode());
+    await pass(s.store.START_LIMIT_MS - 1);
+    expect(s.started()).toBe(false);
+    await pass(1);
+    expect(s.started()).toBe(true);
+    expect(s.firstFrame()!.cash, 'nothing to grant yet').toBe(cash0);
+    expect(h.calls.listing - reads, 'the first read (still out) and the read after the listener').toBe(2);
+    h.txs = [tx('tx-approved')]; // what the store answers the first read with, at last
+    await pass(60_000);
+    late.answer();
+    await due();
+    expect(s.useGame.getState().game.cash).toBe(cash0 + S_QUOTE);
+    expect(ledgerIds(s.useGame.getState().game)).toEqual(['tx-approved']);
+    expect(ledgerIds(onDisk()), 'saved at once').toEqual(['tx-approved']);
+    expect(h.played.filter((k) => k === 'purchase_success'), "as any report of the listener's").toHaveLength(1);
+    // The listener and the next start list it again: nothing more.
+    deliver([tx('tx-approved')]);
+    h.gate = null;
+    const next = await start(doubleMode());
+    await due();
+    expect(next.useGame.getState().game.cash).toBe(cash0 + S_QUOTE);
+    expect(ledgerIds(next.useGame.getState().game)).toEqual(['tx-approved']);
+  });
+
+  it('the first listing is handed to the mode exactly once, whether it answers within the limit or after it', async () => {
+    const seen: ProductListing[] = [];
+    const counting = () => {
+      const mode = doubleMode();
+      const sweepOf = mode.afterListing!;
+      mode.afterListing = (c, g, l, now) => (seen.push(l), sweepOf(c, g, l, now));
+      return mode;
+    };
+    const inTime = await start(counting());
+    await due();
+    expect(inTime.started()).toBe(true);
+    expect(seen.map((l) => l.fresh), 'the check before the first frame and the read after the listener').toEqual([true, true]);
+    seen.length = 0;
+    const late = gated();
+    const reads = h.calls.listing;
+    h.gate = (n) => (n === reads + 1 ? late.wait : Promise.resolve());
+    const s = await start(counting());
+    await pass(s.store.START_LIMIT_MS);
+    expect(s.started()).toBe(true);
+    expect(seen, 'only the read after the listener so far').toHaveLength(1);
+    late.answer();
+    await due();
+    expect(seen, 'the late one, once').toHaveLength(2);
+    await pass(60_000);
+    expect(seen).toHaveLength(2);
+  });
+
+  it('the remote config is under the same limit: answers of both within it are used, and the start begins when the later of them came', async () => {
+    const cash0 = await waitingQuoteOnDisk();
+    h.txs = [tx('tx-approved')];
+    const reads = h.calls.listing;
+    h.config = () => new Promise((r) => setTimeout(() => r({ boost_multiplier: 7 }), 2000));
+    h.gate = (n) => (n === reads + 1 ? new Promise((r) => setTimeout(r, 2400)) : Promise.resolve());
+    const s = await start(doubleMode());
+    await pass(2399);
+    expect(s.started()).toBe(false);
+    await pass(1);
+    expect(s.started()).toBe(true);
+    expect(Date.now() - s.t0).toBe(2400);
+    expect(s.useGame.getState().cfg.economy.boost.multiplier).toBe(7);
+    expect(s.firstFrame()!.cash).toBe(cash0 + S_QUOTE);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('one limit, not one after another: a config and a listing that both never answer start the game at the limit, on the built-in config', async () => {
+    h.config = () => never();
+    h.gate = () => never();
+    const s = await start(doubleMode());
+    const builtIn = s.useGame.getState().cfg.economy.boost.multiplier;
+    await pass(s.store.START_LIMIT_MS - 1);
+    expect(s.started()).toBe(false);
+    await pass(1);
+    expect(s.started()).toBe(true);
+    expect(Date.now() - s.t0).toBe(s.store.START_LIMIT_MS);
+    expect(s.useGame.getState().cfg.economy.boost.multiplier).toBe(builtIn);
+    expect(h.calls.onTransactions).toBe(1);
+  });
+
+  it('the limit is counted from the beginning of the start: the time the save takes to load is inside it', async () => {
+    h.loadGate = () => new Promise((r) => setTimeout(r, 1000));
+    h.gate = () => never();
+    const s = await start(doubleMode());
+    await pass(s.store.START_LIMIT_MS - 1);
+    expect(s.started()).toBe(false);
+    expect(h.asked, 'the services are asked once the save is loaded').toEqual(['config', 'init', 'owned', 'listing']);
+    await pass(1);
+    expect(s.started(), '2.5 s after the start began, not after the save was loaded').toBe(true);
+    expect(Date.now() - s.t0).toBe(s.store.START_LIMIT_MS);
+  });
+
+  it('a config that answers after the limit is not used (as before); an init that fails does not stop the start', async () => {
+    h.config = () => new Promise((r) => setTimeout(() => r({ boost_multiplier: 7 }), 3000));
+    h.initGate = () => Promise.reject(new Error('the store module failed'));
+    const s = await start(doubleMode());
+    const builtIn = s.useGame.getState().cfg.economy.boost.multiplier;
+    await pass(s.store.START_LIMIT_MS);
+    expect(s.started()).toBe(true);
+    await pass(10_000);
+    expect(s.useGame.getState().cfg.economy.boost.multiplier).toBe(builtIn);
+    expect(h.calls.listing, 'the first listing is still asked, and the read after the listener').toBe(2);
+    expect(h.recorded, 'the failure is recorded').toEqual(['iap.init']);
+  });
+});
+
+eachKind('iap.owned() on the grant route is asked and not waited for (market-round2.md 1.2)', () => {
+  it('the start does not wait for it: an owned look is applied from the listing before the first frame, and what owned() names is applied when it answers', async () => {
+    const owned = gated();
+    h.ownedGate = () => owned.wait;
+    h.owned = [LOOK.id, 'pizza_express_pass', PACK.id, 'pizza_gems_100'];
+    h.txs = [tx('tx-look', LOOK.id)];
+    const s = await start(doubleMode());
+    await due();
+    expect(s.started(), 'not waited for').toBe(true);
+    expect(Date.now() - s.t0).toBe(0);
+    expect(h.calls.owned, 'still asked').toBe(1);
+    expect(s.firstFrame()!.entitlements.products, 'the look, from the listing').toEqual([LOOK.id]);
+    await pass(60_000);
+    const gems0 = s.useGame.getState().game.gems;
+    const sounds = h.played.length;
+    owned.answer();
+    await due();
+    const g = s.useGame.getState().game;
+    expect(g.entitlements.products).toEqual([LOOK.id, 'pizza_express_pass']);
+    expect(g.entitlements.skipRewarded).toBe(true);
+    expect(JSON.parse(h.storage.get(KEY)!).entitlements.products, 'saved').toEqual([LOOK.id, 'pizza_express_pass']);
+    expect(h.played.slice(sounds), 'as the start applies them: no sound').toEqual([]);
+    expect([g.gems, shopOf(g).ledger], 'never a consumable').toEqual([gems0, []]);
+  });
+
+  it('an answer that is already there is applied before the first frame, as before, and nothing is saved for it', async () => {
+    h.owned = ['pizza_express_pass'];
+    const s = await start(doubleMode());
+    await due();
+    expect(s.firstFrame()!.entitlements.products).toEqual(['pizza_express_pass']);
+    expect(s.firstFrame()!.entitlements.skipRewarded).toBe(true);
+    expect(h.storage.has(KEY)).toBe(false);
+  });
+
+  it('an owned() that never answers changes nothing; one that fails is recorded and the game goes on', async () => {
+    h.ownedGate = () => never();
+    h.owned = ['pizza_express_pass'];
+    const s = await start(doubleMode());
+    await pass(600_000);
+    expect(s.started()).toBe(true);
+    expect(s.useGame.getState().game.entitlements.products).toEqual([]);
+    h.ownedGate = () => Promise.reject(new Error('the store module failed'));
+    const next = await start(doubleMode());
+    await due();
+    expect(next.started()).toBe(true);
+    expect(next.useGame.getState().game.entitlements.products).toEqual([]);
+    expect(h.recorded).toEqual(['iap.owned']);
+  });
+
+  it("what owned() names late is applied once, also when the listener's listing names it too", async () => {
+    const owned = gated();
+    h.ownedGate = () => owned.wait;
+    h.owned = [LOOK.id];
+    const s = await start(doubleMode());
+    await due();
+    deliver([tx('tx-look', LOOK.id)]);
+    expect(s.useGame.getState().game.entitlements.products).toEqual([LOOK.id]);
+    const before = s.useGame.getState().game;
+    owned.answer();
+    await due();
+    expect(s.useGame.getState().game, 'already owned: the very same game').toBe(before);
+  });
+});
+
+describe('a game without the grant route starts exactly as it did (market-round2.md 1.2)', () => {
+  /** The three games without the route: no engine at all; a mode that would grant but no such product listed; such products listed but a mode that does not grant. */
+  const WITHOUT: [string, () => EngineMode | null, BootOptions][] = [
+    ['no engine at all (Pizza Empire as shipped)', () => null, { pack: false }],
+    ['a mode that grants, no such product listed', () => doubleMode(), { pack: false }],
+    ['hoursOfIncome packs listed, a mode that does not grant', () => doubleMode({}, false), { kinds: ['hoursOfIncome', 'hoursOfIncome'] }],
+    ['quoted packs listed, a mode that does not grant', () => doubleMode({}, false), { kinds: ['quoted', 'quoted'] }],
+  ];
+
+  it.each(WITHOUT)('%s: init and then owned() are waited for, however long, and no listing is read', async (_name, mode, opts) => {
+    const init = gated();
+    const owned = gated();
+    h.initGate = () => init.wait;
+    h.ownedGate = () => owned.wait;
+    h.owned = ['pizza_express_pass'];
+    const s = await start(mode(), opts);
+    await pass(600_000);
+    expect(s.started(), 'init is waited for').toBe(false);
+    expect(h.asked).toEqual(['config', 'init']);
+    init.answer();
+    await pass(600_000);
+    expect(s.started(), 'then owned()').toBe(false);
+    expect(h.asked).toEqual(['config', 'init', 'owned']);
+    owned.answer();
+    await due();
+    expect(s.started()).toBe(true);
+    expect(s.firstFrame()!.entitlements.products).toEqual(['pizza_express_pass']);
+    expect(h.calls.listing + h.calls.onTransactions).toBe(0);
+    expect(h.asked).toEqual(['config', 'init', 'owned']);
+  });
+
+  it.each(WITHOUT)('%s: the remote config alone has the 2.5 s, as before', async (_name, mode, opts) => {
+    h.config = () => never();
+    const s = await start(mode(), opts);
+    await pass(2499);
+    expect(s.started()).toBe(false);
+    await pass(1);
+    expect(s.started()).toBe(true);
+    expect(h.calls.listing + h.calls.onTransactions).toBe(0);
+  });
+});
+
+eachKind('the listing read at Buy has a limit of 8 s (market-round2.md 1.2)', () => {
+  /** A game on the route, started on the faked clock and on screen. */
+  async function running(mode = doubleMode()) {
+    const s = await start(mode);
+    await due();
+    expect(s.started()).toBe(true);
+    return s;
+  }
+
+  it('a Buy whose listing never answers ends failed at the limit: the notice, no quote, no sheet; the answer, when it comes, is handed over and grants once', async () => {
+    const s = await running();
+    const buy = (id: string) => s.useGame.getState().buyQuoted(s.p(id), quoteOf(id), settle);
+    // An earlier purchase of the other pack waits for its approval.
+    h.purchase = async () => ({ ok: false, pending: true });
+    expect(await buy(PACK5.id)).toBe('pending');
+    const cash0 = s.useGame.getState().game.cash;
+    const late = gated();
+    const reads = h.calls.listing;
+    h.gate = (n) => (n === reads + 1 ? late.wait : Promise.resolve());
+    let out: string | null = null;
+    void buy(PACK.id).then((o) => (out = o));
+    await pass(s.store.BUY_LISTING_LIMIT_MS - 1);
+    expect(out, 'within the limit it waits').toBeNull();
+    expect(await buy(PACK.id), 'a second Buy of it meanwhile').toBe('refused');
+    await pass(1);
+    expect(out).toBe('failed');
+    expect(banners(s.useGame).at(-1)).toBe('Store not reachable: The store cannot be reached. Nothing was charged.');
+    expect(h.purchases, 'no sheet opened for it').toEqual([PACK5.id]);
+    expect(shopOf(s.useGame.getState().game).pending.map((q) => q.product), 'no quote was made').toEqual([PACK5.id]);
+    expect(shopOf(onDisk()).pending.map((q) => q.product), 'nor left on disk').toEqual([PACK5.id]);
+    expect(settled.map((x) => x[1]), 'nothing to settle').toEqual([PACK5.id]);
+    expect(vi.getTimerCount()).toBe(0);
+    // The store answers at last: the other pack's approval, and a purchase of this pack that is another save's.
+    h.txs = [tx('tx-5-approved', PACK5.id), tx('tx-elsewhere', PACK.id)];
+    await pass(60_000);
+    late.answer();
+    await due();
+    expect(s.useGame.getState().game.cash, 'handed over: the waiting quote is granted').toBe(cash0 + S_OF[PACK5.id]);
+    expect(ledgerIds(s.useGame.getState().game)).toEqual(['tx-5-approved']);
+    expect(ledgerIds(onDisk()), 'saved at once').toEqual(['tx-5-approved']);
+    deliver(h.txs);
+    expect(ledgerIds(s.useGame.getState().game), 'once').toEqual(['tx-5-approved']);
+    // Giving up cost nothing: the pack sells at the next Buy, and the old purchase is known to that quote.
+    h.gate = null;
+    h.purchase = async () => paid([...h.txs, tx('tx-new')], 'tx-new');
+    expect(await buy(PACK.id)).toBe('granted');
+    expect(ledgerIds(s.useGame.getState().game)).toEqual(['tx-5-approved', 'tx-new']);
+    expect(s.useGame.getState().game.cash).toBe(cash0 + S_OF[PACK5.id] + S_OF[PACK.id]);
+  });
+
+  it('on a live store too; a listing that answers just within the limit sells, and no timer is left', async () => {
+    const s = await running();
+    h.live = true;
+    const buy = () => s.useGame.getState().buyQuoted(s.p(PACK.id), quote, settle);
+    h.gate = () => new Promise((r) => setTimeout(r, s.store.BUY_LISTING_LIMIT_MS - 1));
+    h.purchase = async () => paid([tx('tx-in-time')], 'tx-in-time');
+    let out: string | null = null;
+    void buy().then((o) => (out = o));
+    await pass(s.store.BUY_LISTING_LIMIT_MS - 1);
+    expect(out).toBe('granted');
+    expect(vi.getTimerCount()).toBe(0);
+    h.gate = () => never();
+    out = null;
+    void buy().then((o) => (out = o));
+    await pass(s.store.BUY_LISTING_LIMIT_MS);
+    expect(out).toBe('failed');
+    expect(h.purchases, 'one sheet: the first Buy').toEqual([PACK.id]);
+    expect(shopOf(s.useGame.getState().game).pending).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("the answer of a Buy that gave up arrives while the next Buy's sheet is open: it is held, and an id the new quote knew is never granted to it (15.3)", async () => {
+    const s = await running();
+    const buy = () => s.useGame.getState().buyQuoted(s.p(PACK.id), quote, settle);
+    const cash0 = s.useGame.getState().game.cash;
+    h.txs = [tx('old-1')]; // the account's history: a purchase of this pack that is another save's
+    const late = gated();
+    const reads = h.calls.listing;
+    h.gate = (n) => (n === reads + 1 ? late.wait : Promise.resolve());
+    let first: string | null = null;
+    void buy().then((o) => (first = o));
+    await pass(s.store.BUY_LISTING_LIMIT_MS);
+    expect(first).toBe('failed');
+    // The next Buy: the store answers at once and the sheet opens.
+    const sheet = gated<PurchaseResult>();
+    h.purchase = () => sheet.wait;
+    let second: string | null = null;
+    void buy().then((o) => (second = o));
+    await due();
+    expect(h.purchases).toEqual([PACK.id]);
+    expect(shopOf(s.useGame.getState().game).pending.map((q) => q.known)).toEqual([['old-1']]);
+    // Now the first Buy's listing answers at last: the old purchase, and the one being paid on this sheet.
+    h.txs = [tx('old-1'), tx('tx-paid-now')];
+    late.answer();
+    await due();
+    expect(s.useGame.getState().game.cash, 'held while the sheet is open').toBe(cash0);
+    expect(ledgerIds(s.useGame.getState().game)).toEqual([]);
+    // The sheet ends with a store error after the charge: the quote stands, and what was held is handed over.
+    sheet.answer({ ok: false, unconfirmed: true });
+    await due();
+    expect(second).toBe('unconfirmed');
+    expect(s.useGame.getState().game.cash, 'the payment, once; never the purchase the quote knew').toBe(cash0 + S_QUOTE);
+    expect(ledgerIds(s.useGame.getState().game)).toEqual(['tx-paid-now']);
+    expect(shopOf(s.useGame.getState().game).pending).toEqual([]);
+    deliver([tx('old-1'), tx('tx-paid-now')]);
+    expect(s.useGame.getState().game.cash).toBe(cash0 + S_QUOTE);
+  });
+
+  it("the start's late listing arrives while a sheet is open: held, replayed after the sheet, and nothing of it is granted to a quote that knew it", async () => {
+    h.txs = [tx('old-1')];
+    const late = gated();
+    const reads = h.calls.listing;
+    h.gate = (n) => (n === reads + 1 ? late.wait : Promise.resolve());
+    const s = await start(doubleMode());
+    await pass(s.store.START_LIMIT_MS);
+    expect(s.started()).toBe(true);
+    const cash0 = s.useGame.getState().game.cash;
+    const sheet = gated<PurchaseResult>();
+    h.purchase = () => sheet.wait;
+    let out: string | null = null;
+    void s.useGame.getState().buyQuoted(s.p(PACK.id), quote, settle).then((o) => (out = o));
+    await due();
+    expect(h.purchases, 'the sheet is open').toEqual([PACK.id]);
+    late.answer();
+    await due();
+    expect(s.useGame.getState().game.cash).toBe(cash0);
+    sheet.answer({ ok: false, unconfirmed: true });
+    await due();
+    expect(out).toBe('unconfirmed');
+    expect(s.useGame.getState().game.cash, 'old-1 was known to the quote').toBe(cash0);
+    expect(shopOf(s.useGame.getState().game).pending.map((q) => [q.known, q.state])).toEqual([[['old-1'], 'waiting']]);
+    expect(ledgerIds(s.useGame.getState().game)).toEqual([]);
+  });
+
+  it('a listing read at Buy is handed to the mode exactly once, whether it answers within the limit or after it', async () => {
+    const seen: ProductListing[] = [];
+    const mode = doubleMode();
+    const sweepOf = mode.afterListing!;
+    mode.afterListing = (c, g, l, now) => (seen.push(l), sweepOf(c, g, l, now));
+    const s = await running(mode);
+    const buy = () => s.useGame.getState().buyQuoted(s.p(PACK.id), quote, settle);
+    seen.length = 0;
+    h.purchase = async () => ({ ok: false }); // the player closes the sheet
+    expect(await buy()).toBe('cancelled');
+    expect(seen, 'in time: once').toHaveLength(1);
+    seen.length = 0;
+    const late = gated();
+    const reads = h.calls.listing;
+    h.gate = (n) => (n === reads + 1 ? late.wait : Promise.resolve());
+    let out: string | null = null;
+    void buy().then((o) => (out = o));
+    await pass(s.store.BUY_LISTING_LIMIT_MS);
+    expect(out).toBe('failed');
+    expect(seen, 'not handed over before it has answered').toHaveLength(0);
+    late.answer();
+    await due();
+    expect(seen.map((l) => l.fresh), 'late: once, as the fresh listing it is').toEqual([true]);
+    await pass(60_000);
+    expect(seen).toHaveLength(1);
   });
 });

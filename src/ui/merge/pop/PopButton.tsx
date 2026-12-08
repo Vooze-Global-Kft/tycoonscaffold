@@ -12,7 +12,7 @@
  * At least 44 pt tall with its lip (`md`); `sm` is for rows inside cards and keeps a 44 pt hit slop.
  * Text is sized by hand from the font scale (never scaled by the system) and shrinks to fit.
  */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import { useTarget } from '../../hints/targets';
@@ -154,6 +154,64 @@ export function PopButton({ label, sub, icon, price, tone = 'gold', size = 'md',
         </Animated.View>
       </Pressable>
     </Animated.View>
+  );
+}
+
+/**
+ * A button for a step that cannot be undone and is not a spend of Moonstones (those have their own:
+ * shop/parts.tsx StoneButton). It asks before it acts: the first press arms it (its label becomes
+ * `armedLabel`, its second line `armedSub`: what the step does, in plain words), a second press
+ * within `hold` ms acts, and without one it goes back by itself. Arming changes this button only:
+ * nothing else on the screen moves, and unless `breathe` is set the armed button does not pulse
+ * (docs/design/market-round2.md 5.3: no control beside it may be made to look like the way out).
+ */
+export function ArmButton({ label, sub, armedLabel, armedSub, tone = 'night', armedTone = 'jade', size = 'md', enabled = true, onConfirm, onDenied, hold = 4000, breathe = false, icon, target, style, accessibilityLabel }: {
+  label: string;
+  sub?: string;
+  armedLabel: string;
+  armedSub?: string;
+  tone?: Tone;
+  armedTone?: Tone;
+  size?: PopSize;
+  enabled?: boolean;
+  onConfirm: (at: PressPoint) => void;
+  onDenied?: () => void;
+  hold?: number;
+  breathe?: boolean;
+  icon?: string;
+  target?: string | null;
+  style?: StyleProp<ViewStyle>;
+  accessibilityLabel?: string;
+}) {
+  const [armed, setArmed] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+  const press = (at: PressPoint) => {
+    if (timer.current) clearTimeout(timer.current);
+    if (!armed) {
+      setArmed(true);
+      timer.current = setTimeout(() => setArmed(false), hold);
+      return;
+    }
+    setArmed(false);
+    onConfirm(at);
+  };
+  const on = armed && enabled;
+  return (
+    <PopButton
+      label={on ? armedLabel : label}
+      sub={on ? armedSub : sub}
+      icon={icon}
+      tone={on ? armedTone : tone}
+      size={size}
+      enabled={enabled}
+      onPress={press}
+      onDenied={onDenied}
+      pulse={on && breathe}
+      target={target}
+      style={style}
+      accessibilityLabel={on ? [armedLabel, armedSub].filter(Boolean).join('. ') : accessibilityLabel}
+    />
   );
 }
 

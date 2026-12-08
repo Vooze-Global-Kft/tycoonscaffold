@@ -6,6 +6,7 @@
  */
 import { BlendMode, ClipOp, Skia, type SkCanvas, type SkPicture } from '@shopify/react-native-skia';
 import { BEAST_BOX, FIREFLY_WINGS, MINDERS, drawCustomer, drawDragon, drawFirefly, drawMinder, drawMinderHead, drawTrailPiece } from './animals.draw';
+import { drawLock, drawLoyaltyCard, drawMark, drawMoonCard } from './card.draw';
 import { drawGear, drawGearRail, drawShelfBadge, drawTill, drawWaitingPip } from './gear.draw';
 import { GOOD_BOX, drawGood, drawTierPip } from './goods.draw';
 import { drawLantern } from './lantern.draw';
@@ -14,9 +15,11 @@ import { LOADING_LANTERNS, drawLoadingScreen } from './loading.draw';
 import { CHAIN, CHAIN_IDS, COATS, CUSTOMER_SPECIES, NIGHT, alpha, type Species } from './palette';
 import { at, fill, grey, picture, rrect, stroke } from './pen';
 import {
+  MOON_PACK_STEPS,
   drawBundle,
   drawCog,
   drawDailyGift,
+  drawMoonPack,
   drawMoonstone,
   drawPouchFull,
   drawPouchHeap,
@@ -27,6 +30,7 @@ import {
   drawStonesHandful,
   drawStonesJar,
   drawStonesLantern,
+  drawStonesWagon,
   drawVideoMark,
   drawWelcomePack,
 } from './shop.draw';
@@ -167,7 +171,7 @@ export function drawGoodsBoard(c: SkCanvas, cell: number, o: SheetOptions & { pi
 
 /** Every section of the kit, in order. */
 export function gallerySections(): Section[] {
-  return [goods(), gear(), stalls(), tallStalls(), animals(), street(), board(), moments(), shop(), spokes(), loading()];
+  return [goods(), gear(), stalls(), tallStalls(), animals(), street(), board(), moments(), shop(), cards(), spokes(), loading()];
 }
 
 function goods(): Section {
@@ -454,6 +458,7 @@ function shop(): Section {
     ['STONES 3', drawStonesJar],
     ['STONES 4', drawStonesLantern],
     ['STONES 5', drawStonesCart],
+    ['STONES 6', drawStonesWagon],
     ['POUCH 1', drawPouchSmall],
     ['POUCH 2', drawPouchFull],
     ['POUCH 3', drawPouchHeap],
@@ -466,6 +471,25 @@ function shop(): Section {
   ];
   for (const [label, draw] of packs) cells.push({ label, w: 48, h: 48, zoom: 2, draw });
   return { title: 'Shop: the Moonstone and its packs, coin pouches, the pack, the seal, the bundle, daily, video, cog', cells };
+}
+
+/**
+ * The Moon Pack at its four steps and the Loyalty Card's pieces: each as a card draws it, and the
+ * bar forms at the sizes the bars show them (the Moon Pack at the 13 and 17 pt it is drawn at in
+ * the top bar's 18 and 22 pt squares, and at 22 pt for a look at the form; the Moon Card at 24,
+ * the Loyalty Card at 20, one mark at 16, the lock at 14).
+ */
+function cards(): Section {
+  const cells: Cell[] = [];
+  for (let k = 0; k < MOON_PACK_STEPS; k++) cells.push({ label: `MOON PACK ${k}`, w: 48, h: 48, zoom: 2, draw: (c) => drawMoonPack(c, k) });
+  for (const s of [13, 17, 22]) for (let k = 0; k < MOON_PACK_STEPS; k++) cells.push({ label: `BAR ${s} PT ${k}`, w: s, h: s, zoom: 3, draw: (c) => at(c, 0, 0, s / 48, 0, (q) => drawMoonPack(q, k, { small: true })) });
+  cells.push({ label: 'LOYALTY', w: 48, h: 48, zoom: 2, draw: (c) => drawLoyaltyCard(c) });
+  cells.push({ label: 'IN ITS CHIP', w: 20, h: 20, zoom: 3, draw: (c) => at(c, 0, 0, 20 / 48, 0, (q) => drawLoyaltyCard(q, { small: true })) });
+  cells.push({ label: 'MOON CARD', w: 48, h: 48, zoom: 2, draw: (c) => drawMoonCard(c) });
+  cells.push({ label: 'MOON CARD SMALL', w: 24, h: 24, zoom: 3, draw: (c) => at(c, 0, 0, 24 / 48, 0, (q) => drawMoonCard(q, { small: true })) });
+  cells.push({ label: 'MARK', w: 16, h: 16, zoom: 3, draw: (c) => drawMark(c, 6.8) });
+  cells.push({ label: 'LOCK', w: 14, h: 14, zoom: 3, draw: (c) => drawLock(c, 14) });
+  return { title: 'Moon Pack and Loyalty Card: four steps, the card, the Moon Card, a mark, the lock, bar forms', cells };
 }
 
 function spokes(): Section {

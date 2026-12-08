@@ -18,14 +18,23 @@
  * art:    good-<chain id>-<1..8>, gear-<chain id>, stall-<chain id>, coin, purse, basket, spark,
  *         giftbag-3, giftbag-4, new, stamp, lantern-lit, lantern-unlit, lantern-moon, ticket, shutter, season-<0..3>,
  *         book, gate, scroll, shop, awnings (the Blue Silk Awnings product), late-hours, quiet-evening, undo,
- *         moonstone (the second currency), stones-1..5 (a handful, a bowl, a jar, a lantern-shaped
- *         vessel, a cart of Moonstones), pouch-1..3 (a small, a full and an overflowing pouch of
- *         coins), welcome (the Opening Night Pack), seal (the Master's Seal), bundle (the Night Owl
- *         Bundle), daily (the daily gift), video (a rewarded video), cog (settings), coin-big,
- *         badge-up, badge-dot, heart, stamp-gold
+ *         moonstone (the second currency), stones-1..6 (a handful, a bowl, a jar, a lantern-shaped
+ *         vessel, a cart and a covered wagon of Moonstones), pouch-1..3 (a small, a full and an
+ *         overflowing pouch of coins), welcome (the Opening Night Pack), seal (the Master's Seal),
+ *         bundle (the Night Owl Bundle), daily (the daily gift), video (a rewarded video), cog
+ *         (settings), coin-big, badge-up, badge-dot, heart, stamp-gold,
+ *         moonpack-0..3 (the Moon Pack at its four steps: nearly empty, some, for sale, full),
+ *         loyalty (the Loyalty Card), mooncard (the Moon Card), mark (one mark of the card), lock
+ *         (a locked reward side)
+ *
+ * The Moon Pack and the two cards have a bar form (thicker ink, fewer details) that is drawn when
+ * the size asked for is under `BAR_FORM_UNDER` points: the same name serves the top bar and a
+ * 100 pt card. In the top bar's square the Moon Pack is drawn at `moonPackBarSize(square)` points
+ * (13 in the 18 pt square, 17 in the 22 pt one), never at the square's own size.
  */
 import type { SkCanvas } from '@shopify/react-native-skia';
 import { BEAST_BOX, MINDERS, drawCustomer, drawDragon, drawFirefly, drawMinder } from './animals.draw';
+import { drawLock, drawLoyaltyCard, drawMark, drawMoonCard } from './card.draw';
 import { drawGear } from './gear.draw';
 import { GOOD_BOX, drawGood } from './goods.draw';
 import { drawLantern } from './lantern.draw';
@@ -33,7 +42,26 @@ import { BEAST_ALIASES, CHAIN_IDS, COATS, CUSTOMER_SPECIES, NIGHT, alpha } from 
 import { at, circle, fill, glow, rrect, stroke, INK } from './pen';
 import { drawBambooPole, drawRung, drawSeasonPiece } from './spokes.draw';
 import { STALL_W, drawStallFront } from './stalls.draw';
-import { drawBundle, drawCog, drawDailyGift, drawMoonstone, drawPouchFull, drawPouchHeap, drawPouchSmall, drawSeal, drawStonesBowl, drawStonesCart, drawStonesHandful, drawStonesJar, drawStonesLantern, drawVideoMark, drawWelcomePack } from './shop.draw';
+import {
+  MOON_PACK_STEPS,
+  drawBundle,
+  drawCog,
+  drawDailyGift,
+  drawMoonPack,
+  drawMoonstone,
+  drawPouchFull,
+  drawPouchHeap,
+  drawPouchSmall,
+  drawSeal,
+  drawStonesBowl,
+  drawStonesCart,
+  drawStonesHandful,
+  drawStonesJar,
+  drawStonesLantern,
+  drawStonesWagon,
+  drawVideoMark,
+  drawWelcomePack,
+} from './shop.draw';
 import { drawBadgeDot, drawBadgeUp, drawBasket, drawCoin, drawCoinBig, drawFilledStamp, drawGiftBag, drawHeart, drawLuckySpark, drawNewTag, drawPurse, drawShutter, drawTicket, drawUndoChip } from './street.draw';
 
 export type IconDraw = (c: SkCanvas, size: number) => void;
@@ -48,9 +76,41 @@ export function minderIcon(chain: number): string {
   return `beast:minder-${CHAIN_IDS[((chain % 6) + 6) % 6]}`;
 }
 
+/**
+ * The icon name of the Moon Pack at `step`, as the rules name it (0 nearly empty, 1 some, 2 for
+ * sale, 3 full). A step outside 0..3 names the nearest picture, never an icon that does not exist.
+ */
+export function moonPackIcon(step: number): string {
+  return `art:moonpack-${Math.max(0, Math.min(MOON_PACK_STEPS - 1, Math.round(Number.isFinite(step) ? step : 0)))}`;
+}
+
+/**
+ * The size, in points, the Moon Pack's picture is drawn at in the top bar's square of side `square`
+ * (the square at the Moonstones' right end: 18 pt on the small bar, 22 pt on the tall one): 13 and
+ * 17 (market-round2.md 5.1), 5 pt under the square's side, centred on the square's FACE. The face
+ * is 3 pt narrower and 4.5 pt lower than the square (an ink edge of 1.5 round it, a lip of 3 as its
+ * bottom edge), and in the bar form the case reaches to within a 24th of the picture's edge on
+ * every side; so at this size the gold that says "for sale" shows on all four sides of the case.
+ * NEVER the square's own size: there the case covers the face (art.test.ts holds both).
+ */
+export function moonPackBarSize(square: number): number {
+  return Math.max(1, Math.floor(Number.isFinite(square) ? square : 0) - 5);
+}
+
 /** Fits a drawing made in a square of half size `half` into `size`. */
 function fit(half: number, draw: (c: SkCanvas) => void, zoom = 1): IconDraw {
   return (c, size) => at(c, 0, 0, (size / (half * 2)) * zoom, 0, draw);
+}
+
+/**
+ * Under this size (points) an icon that has a bar form draws it: a top-bar icon is 13 to 26 pt, a
+ * card's or a sheet's 40 pt and more.
+ */
+export const BAR_FORM_UNDER = 32;
+
+/** As `fit`, for a drawing with a bar form: `draw` is told whether the size asked for is a bar's. */
+function fitForm(half: number, draw: (c: SkCanvas, small: boolean) => void): IconDraw {
+  return (c, size) => at(c, 0, 0, size / (half * 2), 0, (q) => draw(q, size < BAR_FORM_UNDER));
 }
 
 function build(): Record<string, IconDraw> {
@@ -129,7 +189,7 @@ function build(): Record<string, IconDraw> {
   // The shop: the Moonstone and what it is sold in, the coin pouches, the three special purchases,
   // the daily gift, the video mark, the cog; and the small badges the bars use.
   I['art:moonstone'] = fit(12, (c) => drawMoonstone(c, 9));
-  [drawStonesHandful, drawStonesBowl, drawStonesJar, drawStonesLantern, drawStonesCart].forEach((d, i) => (I[`art:stones-${i + 1}`] = fit(GOOD_BOX, d)));
+  [drawStonesHandful, drawStonesBowl, drawStonesJar, drawStonesLantern, drawStonesCart, drawStonesWagon].forEach((d, i) => (I[`art:stones-${i + 1}`] = fit(GOOD_BOX, d)));
   [drawPouchSmall, drawPouchFull, drawPouchHeap].forEach((d, i) => (I[`art:pouch-${i + 1}`] = fit(GOOD_BOX, d)));
   I['art:welcome'] = fit(GOOD_BOX, drawWelcomePack);
   I['art:seal'] = fit(GOOD_BOX, drawSeal);
@@ -148,6 +208,14 @@ function build(): Record<string, IconDraw> {
     c.drawPath(circle(0, 0, 20.4), stroke(INK, 1.4));
     at(c, 0, 0, 0.86, 0, (q) => drawFilledStamp(q, 18, '', 1, true));
   });
+  // The Moon Pack at its four steps (drawn, as all the shop's pieces, in a 48 pt square: half side 24),
+  // the Loyalty Card and its Moon Card (each with a bar form), one mark of the card, and the lock of
+  // a reward side that is locked.
+  for (let k = 0; k < MOON_PACK_STEPS; k++) I[`art:moonpack-${k}`] = fitForm(24, (c, small) => drawMoonPack(c, k, { small }));
+  I['art:loyalty'] = fitForm(GOOD_BOX, (c, small) => drawLoyaltyCard(c, { small }));
+  I['art:mooncard'] = fitForm(GOOD_BOX, (c, small) => drawMoonCard(c, { small }));
+  I['art:mark'] = fit(9.4, (c) => drawMark(c, 8));
+  I['art:lock'] = fit(12.5, (c) => drawLock(c));
   return I;
 }
 

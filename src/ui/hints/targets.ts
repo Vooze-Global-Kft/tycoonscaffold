@@ -39,6 +39,11 @@
  *   sheet:gear | sheet:stall | sheet:minder | sheet:open   the buy buttons of the stall sheet (gear, stall level, minder, open)
  *   confirm:shutter           the shutter confirm's buy button              ticket:notTonight  the ticket detail's "Not tonight"
  *   giftbox                   the gift box button (a paper bag on the street), when one waits
+ *   Landing places (where the kit's flying icons end; no hint points at them):
+ *   stones                    the Moonstones in the top bar                 shop:purse | shop:stones   the Shop's own purse and Moonstones
+ *   loyalty                   the Loyalty Card's chip in the top bar (a mark lands here; while the chip is hidden, on button:shop)
+ *   loyalty:stones            the Moonstones of the Loyalty Card's screen (what a Claim gives lands here)
+ *   (the Loyalty Card's keys are not "card": the tab-shell modes already have card:<cardId>)
  *
  * KEYS of the decree mode (High Office, docs/design/office-design.md 3.1, 4.1 to 4.4; a contract between
  * the rules' hintsFor, src/engine/decree/hints.ts, and the screens in src/ui/decree; drawn targets are

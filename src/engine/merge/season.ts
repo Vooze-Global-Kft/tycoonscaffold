@@ -148,8 +148,9 @@ export const SEASON_RESETS: readonly SeasonListItem[] = [
 
 /**
  * "Stays: board space, lanterns, the Ladder Book, goods from gift boxes, Lucky Sparks, Moonstones,
- * purchases, seasoned gear." (2.11 with Decision M36: the close opens every waiting gift box, so its
- * goods stay and wait for room; no Pocket, M5; Moonstones: docs/design/market-monetization.md)
+ * purchases, seasoned gear, the Loyalty Card." (2.11 with Decision M36: the close opens every
+ * waiting gift box, so its goods stay and wait for room; no Pocket, M5; Moonstones:
+ * docs/design/market-monetization.md; the Loyalty Card: docs/design/market-round2.md 5.7)
  */
 export const SEASON_STAYS: readonly SeasonListItem[] = [
   { id: 'boardSpace', fields: ['merge.shuttersOpened', 'merge.board:shutters'] },
@@ -161,6 +162,9 @@ export const SEASON_STAYS: readonly SeasonListItem[] = [
   { id: 'moonstones', fields: ['gems'] },
   { id: 'purchases', fields: ['entitlements', 'merge.perks'] },
   { id: 'seasonedGear', fields: ['merge.chains[].seasoned'] },
+  // docs/design/market-round2.md 5.7: the Loyalty Card is the player's and a close moves nothing of it. (The Moon Pack
+  // is kept too, but what is in it is not the player's, so it is not listed here: it is bookkeeping below.)
+  { id: 'loyaltyCard', fields: ['merge.card'] },
 ];
 
 /**
@@ -201,6 +205,10 @@ export const SEASON_BOOKKEEPING: Readonly<Record<string, 'kept' | 'counted' | 'r
   'merge.mstats': 'counted',
   'merge.daily': 'kept',
   'merge.welcomeShown': 'kept',
+  // market-round2.md 5.7: a close pays no ticket, so the Moon Pack does not grow at one; it never empties by itself.
+  'merge.moonPack': 'kept',
+  // The quotes and the granted transactions: a purchase on its way is never lost to a close.
+  'merge.paid': 'kept',
 };
 
 // ----------------------------------------------------------------------------- closing (2.11)

@@ -16,9 +16,11 @@
  */
 import { commitCash } from './actions';
 import { isGood } from './board';
+import { cardTicket } from './card';
 import { festivalLineFilled } from './festival';
 import { countGiftTicket } from './gift';
 import { onMerged, onTicketPaid, onTierMade, currentMods } from './lanterns';
+import { moonPackTicket } from './moonPack';
 import { basketPrice, RECENT_BUCKET, RECENT_BUCKETS, streamValue, ticketPrice, value } from './params';
 import { BOARD_CELLS, CHAINS, TARGET_BASKET, TARGET_COUNTER, TARGET_FESTIVAL, TIERS, type DropOutcome, type DropResult, type DropTarget, type Good, type MergeConfig, type MergeEvent, type MergeGame, type MergeState, type RecentCoins, type TargetCode, type Ticket } from './types';
 
@@ -90,7 +92,9 @@ function bookRecent(cfg: MergeConfig, g: MergeGame, ticket: Ticket, coins: numbe
  * Pays the full ticket of counter `j` (2.7 "Paying"): P computed now by `ticketPrice` (the shown
  * price, M19), `commitCash` as 'ticket', the till rolls in ('till'), `recent` booked, the counter
  * emptied (refill after `refillDelay`), then ORDERS's `countGiftTicket` and `onTicketPaid` (which
- * counts the feats and restarts the Parade clock after a gold ticket). Returns the game and P.
+ * counts the feats and restarts the Parade clock after a gold ticket), then the Loyalty Card's mark
+ * and the Moon Pack's Moonstone (./card.ts `cardTicket`, ./moonPack.ts `moonPackTicket`; their
+ * events come after every other event of the ticket). Returns the game and P.
  */
 function payTicket(cfg: MergeConfig, g: MergeGame, j: number, events?: MergeEvent[]): { g: MergeGame; coins: number } {
   const ticket = g.merge.counters[j].ticket as Ticket;
@@ -109,6 +113,11 @@ function payTicket(cfg: MergeConfig, g: MergeGame, j: number, events?: MergeEven
   events?.push({ type: 'ticketPaid', counter: j, ticket, coins });
   x = countGiftTicket(cfg, x, events);
   x = onTicketPaid(cfg, x, j, ticket, coins, events);
+  // docs/design/market-round2.md 3.3 and 4.2: a paid ticket marks the Loyalty Card and adds to the Moon Pack, after
+  // everything a paid ticket did before (`feats.tickets` already counts it). Only here: a ticket is paid by the
+  // player's own drop, so neither moves in a tick or while away.
+  x = cardTicket(cfg, x, ticket, events);
+  x = moonPackTicket(cfg, x, ticket, events);
   return { g: x, coins };
 }
 

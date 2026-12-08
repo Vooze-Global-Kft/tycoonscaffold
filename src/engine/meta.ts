@@ -125,6 +125,17 @@ export function isNonConsumable(product: IapProduct): boolean {
 }
 
 /**
+ * The consumables a mode grants by its own rules with the store's transaction id (src/engine/mode.ts
+ * `grantProduct`), at what it quoted and saved before the store's sheet opened (src/state/store.ts
+ * `buyQuoted`): `hoursOfIncome`, the first kind of the family, and `quoted` (market-round2.md 1.2,
+ * Decision M59). The shared engine and the shared store tell them from every other kind through this
+ * function only.
+ */
+export function isModeGranted(product: IapProduct): boolean {
+  return product.kind === 'hoursOfIncome' || product.kind === 'quoted';
+}
+
+/**
  * Applies a purchased product. Non-consumables apply once; consumables on each purchase.
  * Products of kind "deal" grant nothing here: call grantDeal for the deal that uses them.
  */
@@ -162,20 +173,22 @@ export function applyProduct(cfg: GameConfig, state: GameState, product: IapProd
       // entitlements.products (recorded above).
       return { state: s, granted: [] };
     case 'hoursOfIncome':
-      // Granted only with its transaction, by the mode (grantPurchase below); never the shared time warp.
+    case 'quoted':
+      // Granted only with its transaction, by the mode (grantPurchase below); never the shared time warp,
+      // and never by this function (a `quoted` product's `value` is the mode's to read, not gems to add).
       return { state: s, granted: [] };
   }
 }
 
 /**
- * Applies a product the store has reported paid, with its transaction. A `hoursOfIncome` product is
- * the one case handed to the mode (src/engine/mode.ts `grantProduct`, with the arrival: id, store
- * date, and whether it is a quote's own sheet's result): the mode grants it at its saved quote, once
- * per `txId`, and returns the same object otherwise (also when no mode with `grantProduct` runs this
- * config). Every other kind is exactly applyProduct.
+ * Applies a product the store has reported paid, with its transaction. A product a mode grants
+ * (isModeGranted: `hoursOfIncome`, `quoted`) is the one case handed to the mode (src/engine/mode.ts
+ * `grantProduct`, with the arrival: id, store date, and whether it is a quote's own sheet's result):
+ * the mode grants it at its saved quote, once per `txId`, and returns the same object otherwise (also
+ * when no mode with `grantProduct` runs this config). Every other kind is exactly applyProduct.
  */
 export function grantPurchase(cfg: GameConfig, state: GameState, product: IapProduct, arrival: Omit<ProductArrival, 'productId'>, now: number): { state: GameState; granted: GrantedReward[] } {
-  if (product.kind !== 'hoursOfIncome') return applyProduct(cfg, state, product, now);
+  if (!isModeGranted(product)) return applyProduct(cfg, state, product, now);
   const mode = engineFor(cfg);
   if (!mode?.grantProduct) return { state, granted: [] };
   return { state: mode.grantProduct(cfg, state, { productId: product.id, ...arrival }), granted: [] };
@@ -188,9 +201,13 @@ export function afterListing(cfg: GameConfig, state: GameState, listing: Product
   return mode.afterListing(cfg, state, listing, now);
 }
 
-/** True when this config can sell a `hoursOfIncome` product: its installed mode grants them. */
+/**
+ * True when this config is on the grant route: it lists a product a mode grants (isModeGranted) and its
+ * installed mode grants them. The name is the first kind's and stays (market-round2.md 1.2): it also
+ * answers for a game that sells only `quoted` products.
+ */
 export function grantsHoursOfIncome(cfg: GameConfig): boolean {
-  return !!engineFor(cfg)?.grantProduct && cfg.monetization.iap.products.some((p) => p.kind === 'hoursOfIncome');
+  return !!engineFor(cfg)?.grantProduct && cfg.monetization.iap.products.some(isModeGranted);
 }
 
 /** True when the player already owns a non-consumable product. */

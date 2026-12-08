@@ -1,7 +1,8 @@
 {
-  "_comment": "Release log and release notes (spec 7.4, fingerprint dimension 19; read by scripts/lib/fingerprint.ts and scripts/sync.ts). Add a submission line, by hand, the day a build goes to a store: {\"version\", \"store\": \"apple\" | \"google\", \"date\": ISO, \"build\", \"scan\": the scan-binary.ts output file}. The first submission must be at least 14 days after Orbit Haulers' latest one (spec 1.2, dimension 19).",
+  "_comment": "Release log and release notes (spec 7.4, fingerprint dimension 19; read by scripts/lib/fingerprint.ts and scripts/sync.ts). Add a submission line, by hand, the day a build goes to a store: {\"version\", \"store\": \"apple\" | \"google\", \"date\": ISO, \"build\", \"scan\": the scan-binary.ts output file}. The first submission must be at least 14 days after Orbit Haulers' latest one (spec 1.2, dimension 19). storeRuns (docs/design/market-round2.md 7.1; read by scripts/lib/storeChecks.ts): this game sells eight consumables that are granted by the store's transaction id, a route that has never met a real store, so `npm run validate:release` refuses the game until this list holds, for the version being submitted, one line for each store: {\"version\", \"store\": \"apple\" | \"google\", \"date\": ISO, \"build\", \"by\", \"notes\"}. A line is written by hand the day the run of 7.1 (its nine points, with a sandbox account; the same list is in docs/design/market-monetization.md section 5) was done on a store build of that version on that store, by the person who did it; a point that fails is a defect of the route, fixed before any submission, and no line is written for it. The plain `npm run validate` says the same as a warning. The list is empty: no run has been done (no game has purchase keys yet).",
   "releaseNotes": {
     "1.0.0": "The lanterns are lit on Lantern Row. Six stalls, twenty lanterns to earn, and the first customers wait at the counters with their tickets."
   },
-  "submissions": []
+  "submissions": [],
+  "storeRuns": []
 }

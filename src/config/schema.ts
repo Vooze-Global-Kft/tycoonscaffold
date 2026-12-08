@@ -123,11 +123,15 @@ export const IapProductSchema = z.object({
    * consumable worth `value` hours of the mode's own rated income, granted only by the mode
    * (src/engine/mode.ts `grantProduct`) with the store's transaction id, at the amount the mode quoted
    * before the store's sheet opened (src/state/store.ts `buyQuoted`); never the shared time warp.
+   * quoted: a consumable the mode grants by its own rules (`EngineMode.grantProduct`) with the store's
+   * transaction id, at what the mode quoted and saved before the store's sheet opened (`buyQuoted`).
+   * `value` is the mode's to read. `hoursOfIncome` is the first kind of this family (src/engine/meta.ts
+   * `isModeGranted`; market-round2.md 1.2, Decision M59).
    */
-  kind: z.enum(['noAds', 'skipAds', 'multiplier', 'gems', 'starterPack', 'timeWarp', 'deal', 'clearance', 'unlock', 'cosmetic', 'hoursOfIncome']),
+  kind: z.enum(['noAds', 'skipAds', 'multiplier', 'gems', 'starterPack', 'timeWarp', 'deal', 'clearance', 'unlock', 'cosmetic', 'hoursOfIncome', 'quoted']),
   /** starterPack only: what it grants instead of "no ads plus `value` gems" (a pack without no-ads). */
   contents: z.array(RewardSchema).optional(),
-  /** Multiplier value, gem amount or warp hours, depending on kind. */
+  /** Multiplier value, gem amount or warp hours, depending on kind; a `quoted` product's is its mode's to read. */
   value: z.number().positive().default(1),
   icon: icon.optional(),
   /** Shown before store prices load (and in mock mode). */

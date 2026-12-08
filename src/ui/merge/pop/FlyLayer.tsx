@@ -9,7 +9,12 @@
  * (src/ui/hints/targets.ts): the first one on screen is flown to. One layer, mounted once by
  * MergeShell above every sheet, draws them all: a fixed pool of animated views (cached icons, no
  * canvas, no React render per frame). Each piece that lands pulses `pulse` (./feel.ts), so the
- * counter it lands on bumps. Flights that arrive while the pool is busy reuse the oldest pieces.
+ * counter it lands on bumps; `pulse` may be a map from landing place to key, so that a flight with
+ * a second landing place bumps the control it really landed on:
+ *
+ *   flyTo({ icon: 'art:mark', from: at, to: ['loyalty', 'button:shop'], count: 1, pulse: { loyalty: 'loyalty', 'button:shop': 'shop' } });
+ *
+ * Flights that arrive while the pool is busy reuse the oldest pieces.
  */
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -25,7 +30,18 @@ export interface PopFlight {
   /** Hint-target keys, the first on screen wins. */
   to: readonly string[];
   count: number;
-  pulse?: PulseKey;
+  /** The key bumped at each landing: one for the whole list, or one a landing place (a place the map lacks bumps nothing). */
+  pulse?: PulseKey | Readonly<Record<string, PulseKey>>;
+}
+
+/** The key a flight bumps when it lands on `place` (null: nowhere on screen; a map then bumps its first key's control). */
+function pulseOf(f: PopFlight, place: string | null): PulseKey {
+  const p = f.pulse;
+  if (!p) return 'none';
+  if (typeof p === 'string') return p;
+  if (place !== null) return p[place] ?? 'none';
+  for (const key of f.to) if (p[key]) return p[key];
+  return 'none';
 }
 
 type Listener = (f: PopFlight) => void;
@@ -116,7 +132,8 @@ export function PopFlyLayer() {
       const hit = targets.first(f.to);
       if (!hit) {
         // Nowhere to fly to (the counter is not on screen): the landing still happens.
-        if (f.pulse) pulse.emit(f.pulse, 1);
+        const key = pulseOf(f, null);
+        if (key !== 'none') pulse.emit(key, 1);
         return;
       }
       const x1 = hit.rect.x + Math.min(hit.rect.width / 2, 18);
@@ -139,7 +156,7 @@ export function PopFlyLayer() {
           cy: Math.min(sy, y1) - 30 - r() * 80,
           delay: i * 42,
           duration: 520 + r() * 170,
-          pulse: f.pulse ?? 'none',
+          pulse: pulseOf(f, hit.key),
           last: i === n - 1,
         });
       }

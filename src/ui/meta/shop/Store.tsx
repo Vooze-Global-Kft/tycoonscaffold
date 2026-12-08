@@ -21,11 +21,13 @@ const GROUP_OF: Record<IapProduct['kind'], Group | null> = {
   noAds: 'ads',
   skipAds: 'ads',
   starterPack: 'ads',
-  // Kinds of other modes (haul, merge), never in a tab-shell game's shop.
+  // Kinds of other modes (haul, merge, salvage), never in a tab-shell game's shop: a product its mode
+  // grants by quote (hoursOfIncome, quoted) is sold only by that mode's own shop.
   clearance: null,
   unlock: null,
   cosmetic: null,
   hoursOfIncome: null,
+  quoted: null,
   multiplier: 'boosts',
   gems: 'gems',
   timeWarp: 'warp',

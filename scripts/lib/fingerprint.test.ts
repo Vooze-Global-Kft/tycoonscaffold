@@ -197,9 +197,13 @@ describe('fingerprint check with the third game (Night Market, market-design.md 
     const night = real('night-market');
     expect(night.mode).toBe('merge');
     // Decision M13's {cosmetic, unlock, skipAds} and, since docs/design/market-monetization.md, the starter pack, the
-    // Master's Seal, the Night Owl Bundle (unlock) and five packs of Moonstones (gems): a multiset no other game has.
-    expect([...night.productKinds].sort()).toEqual(['cosmetic', 'gems', 'gems', 'gems', 'gems', 'gems', 'skipAds', 'starterPack', 'unlock', 'unlock', 'unlock']);
+    // Master's Seal and the Night Owl Bundle (unlock). Since docs/design/market-round2.md 1.3 (Decision M59) its eight
+    // consumables are of the shared kind quoted (six packs of Moonstones, which were five of kind gems, the Moon Pack and
+    // the Moon Card): fourteen products, a multiset no other game has (no other game lists the kind).
+    expect([...night.productKinds].sort()).toEqual(['cosmetic', 'quoted', 'quoted', 'quoted', 'quoted', 'quoted', 'quoted', 'quoted', 'quoted', 'skipAds', 'starterPack', 'unlock', 'unlock', 'unlock']);
+    expect(night.productIds).toHaveLength(14);
     expect(night.productIds.every((p) => p.startsWith('night_'))).toBe(true);
+    for (const other of ['pizza-empire', 'space-miner', 'high-office', 'scrap-yard']) expect(real(other).productKinds, other).not.toContain('quoted');
     for (const other of ['pizza-empire', 'space-miner']) {
       const r = comparePair(night, real(other), null);
       expect(r.mustSame, `${other}: ${formatPair(r)}`).toBe(0);

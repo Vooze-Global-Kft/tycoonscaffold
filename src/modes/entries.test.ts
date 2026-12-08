@@ -379,13 +379,20 @@ describe('the salvage entry (the scrapyard, docs/design/yard-ground.md, yard-sta
 });
 
 describe('the shop seams of stage 2 (src/engine/mode.ts grantProduct, adAudience; yard-stage2.md 2.15.7)', () => {
-  it('none of the four other games gains them: sim and classic install no engine; haul, merge and decree have neither', async () => {
+  it('sim and classic install no engine; haul and decree have neither; merge grants its consumables by transaction id and has no age band', async () => {
     for (const id of ['sim', 'classic'] as const) expect((await import(`./${id}`)).default.engine, id).toBeUndefined();
-    for (const id of ['haul', 'merge', 'decree'] as const) {
+    for (const id of ['haul', 'decree'] as const) {
       const engine = (await import(`./${id}`)).default.engine!;
       expect(engine.grantProduct, `${id}: no hoursOfIncome grant`).toBeUndefined();
+      expect(engine.afterListing, `${id}: no listing to hear of`).toBeUndefined();
       expect(engine.adAudience, `${id}: no age band for ads`).toBeUndefined();
     }
+    // Lantern Row sells every consumable by quote (docs/design/market-round2.md 1.4, Decision M59): the merge engine
+    // carries both hooks of that route (src/engine/merge/paid.ts), and still no age band.
+    const merge = (await import('./merge')).default.engine!;
+    expect(typeof merge.grantProduct, 'merge: grants a quoted product by its transaction id').toBe('function');
+    expect(typeof merge.afterListing, 'merge: hears of every listing').toBe('function');
+    expect(merge.adAudience, 'merge: no age band for ads').toBeUndefined();
   });
 
   it('the salvage engine, when it carries them (rules-money builds grantProduct), carries functions', async () => {

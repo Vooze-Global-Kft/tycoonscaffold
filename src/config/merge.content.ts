@@ -235,6 +235,13 @@ export const MERGE_STARTING_CONTENT: MergeContentInput = {
     welcome: 'night_welcome',
     seal: 'night_masters_seal',
     bundle: 'night_owl_bundle',
+    // docs/design/market-round2.md 1.3 (Decision M59): the eight consumables, each of the shared kind `quoted` and
+    // granted by its transaction's id. The six packs smallest first (80, 260, 480, 1,050, 2,300 and 6,500 Moonstones:
+    // each product's `value` in scripts/content/night-store.json), the Moon Pack and the Moon Card. An id here is a
+    // promise: it is never removed, re-kinded or given another amount.
+    packs: ['night_stones_80', 'night_stones_260', 'night_stones_480', 'night_stones_1050', 'night_stones_2300', 'night_stones_6500'],
+    moonPack: 'night_moon_pack',
+    moonCard: 'night_moon_card',
   },
   /**
    * Moonstones (docs/design/market-monetization.md; rules: src/engine/merge/shop.ts). Rules of that document, not
@@ -243,7 +250,8 @@ export const MERGE_STARTING_CONTENT: MergeContentInput = {
    *   minute / U is about 6.6 at minute 10, 3.1 at minute 30, 1.6 at minute 60 (U grows faster than the hand's
    *   income inside a season), 4.0 over all samples. At 4 × U a minute, 60, 240 and 960 × U are 15 min, 1 h and 4 h
    *   of play; the larger pouches pay 20 % and 50 % more coins a Moonstone.
-   * - the Moonstone packs themselves are products of the shared kind `gems` (scripts/content/night-store.json).
+   * - the Moonstone packs themselves are products (scripts/content/night-store.json), named by `products.packs`.
+   * - the Loyalty Card and the Moon Pack (docs/design/market-round2.md sections 3 and 4): rules too, used by no bot.
    */
   shop: {
     startStones: 10,
@@ -273,6 +281,60 @@ export const MERGE_STARTING_CONTENT: MergeContentInput = {
     welcomeAfterTickets: 12,
     sealPay: 1.5,
     adSkipHintAfter: 3,
+    // market-round2.md 3.1 and 4.1: the first 30 paid tickets mark no card and add nothing to the Moon Pack (the
+    // opening, the starter offer at ticket 12, the second lantern and the first gift box at ticket 25 come first).
+    startAfterTickets: 30,
+    /**
+     * The Loyalty Card (market-round2.md 3.1, Decision M61; rules: src/engine/merge/card.ts): a paid ticket marks it
+     * once, the Parade's gold ticket three times. Thirty rewards, the first five at 10, 30, 60, 100 and 150 marks, then
+     * one every 60 up to 1,650 (measured with the balance bot: about 8.1 hours of steady play, or day 14 at 40 minutes
+     * a day). Each has a free side and a Moon side (for a card that has its Moon Card). In all: 100 Moonstones and
+     * 6 Lucky Sparks free; 1,200 Moonstones and 15 Lucky Sparks on the Moon side. Promises once shipped: no reward is
+     * removed and no side lowered.
+     */
+    card: {
+      marks: { ticket: 1, gold: 3 },
+      tiers: [
+        { at: 10, free: { stones: 2, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 30, free: { stones: 2, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 60, free: { stones: 3, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 100, free: { stones: 3, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 150, free: { stones: 0, sparks: 1 }, moon: { stones: 45, sparks: 2 } },
+        { at: 210, free: { stones: 4, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 270, free: { stones: 4, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 330, free: { stones: 4, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 390, free: { stones: 4, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 450, free: { stones: 0, sparks: 1 }, moon: { stones: 45, sparks: 2 } },
+        { at: 510, free: { stones: 4, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 570, free: { stones: 4, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 630, free: { stones: 4, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 690, free: { stones: 4, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 750, free: { stones: 0, sparks: 1 }, moon: { stones: 45, sparks: 2 } },
+        { at: 810, free: { stones: 4, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 870, free: { stones: 4, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 930, free: { stones: 4, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 990, free: { stones: 4, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 1050, free: { stones: 0, sparks: 1 }, moon: { stones: 45, sparks: 2 } },
+        { at: 1110, free: { stones: 4, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 1170, free: { stones: 4, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 1230, free: { stones: 4, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 1290, free: { stones: 4, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 1350, free: { stones: 0, sparks: 1 }, moon: { stones: 45, sparks: 2 } },
+        { at: 1410, free: { stones: 4, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 1470, free: { stones: 4, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 1530, free: { stones: 4, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 1590, free: { stones: 4, sparks: 0 }, moon: { stones: 35, sparks: 0 } },
+        { at: 1650, free: { stones: 10, sparks: 1 }, moon: { stones: 135, sparks: 5 } },
+      ],
+    },
+    /**
+     * The Moon Pack (market-round2.md 4.1, Decision M62; rules: src/engine/merge/moonPack.ts): a paid ticket adds
+     * 1 Moonstone to it, the gold ticket 3; the first one of a game starts with 200 in it, every later one empty; it
+     * is for sale from 300 (more than the 260 a pack gives at the same listed price) and holds at most 600. Measured,
+     * from empty: 300 after 1.5 hours of steady play, 600 after 2.9. Promises once shipped: the cap is never lowered,
+     * `min` never raised, `ticket` and `gold` never lowered.
+     */
+    moonPack: { ticket: 1, gold: 3, start: 200, min: 300, cap: 600 },
   },
 };
 

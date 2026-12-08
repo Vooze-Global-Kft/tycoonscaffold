@@ -85,7 +85,12 @@ describe('season close (2.11)', () => {
     expect(new Set(listed).size).toBe(listed.length);
     // The Season scroll's items, in 2.11's order (no Pocket, M5).
     expect(SEASON_RESETS.map((x) => x.id)).toEqual(['coins', 'goods', 'gearLevels', 'stallLevels', 'minderLevels', 'stalls', 'bestTiers', 'shelves', 'tickets', 'till']);
-    expect(SEASON_STAYS.map((x) => x.id)).toEqual(['boardSpace', 'lanterns', 'ladderBook', 'giftGoods', 'luckySparks', 'moonstones', 'purchases', 'seasonedGear']);
+    expect(SEASON_STAYS.map((x) => x.id)).toEqual(['boardSpace', 'lanterns', 'ladderBook', 'giftGoods', 'luckySparks', 'moonstones', 'purchases', 'seasonedGear', 'loyaltyCard']);
+    // docs/design/market-round2.md 5.7: the Loyalty Card is listed among what the player keeps; the Moon Pack (what is in
+    // it is not the player's) and `merge.paid` are kept as bookkeeping, never listed.
+    expect(SEASON_STAYS.flatMap((x) => x.fields)).not.toContain('merge.moonPack');
+    expect(SEASON_BOOKKEEPING['merge.moonPack']).toBe('kept');
+    expect(SEASON_BOOKKEEPING['merge.paid']).toBe('kept');
   });
 
   it('resets exactly the "Resets" list, field by field', () => {

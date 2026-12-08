@@ -24,7 +24,8 @@
  * per `act` s (2.0 by default, the reference of M30; reported beside 1.5 and 2.5), `sheet` s after an
  * action that opens a sheet (a purchase, a gift box, Not tonight, the season close). Each slot it
  * does the first of:
- *   0. close the season if the Festival is filled (the box hoarder opens its boxes first);
+ *   0. close the season if the Festival is filled (the box hoarder opens its boxes first; the habit
+ *      "neverClose" of docs/design/market-round2.md 3.1 never does and plays on);
  *   1. deliver a board good that matches an open line: the Festival first, then a line that completes
  *      its ticket, then a gold ticket, then the highest tier;
  *   (habit "notTonight": send off a ticket with no filled line that the board cannot finish);
@@ -56,7 +57,10 @@ import * as R from '../merge';
 
 export type BotKind = 'active' | 'lazy' | 'deliver' | 'passive' | 'checkin' | 'idle';
 
-/** The four adversarial habits of 8.2, switches on the active bot (M6). */
+/**
+ * The four adversarial habits of 8.2, switches on the active bot (M6), and one habit of
+ * docs/design/market-round2.md 3.1 that is measured, not judged (`neverClose`).
+ */
 export interface BotHabits {
   /** "Not tonight" whenever ready, on a ticket with no filled line the board cannot finish. */
   notTonight?: boolean;
@@ -66,6 +70,12 @@ export interface BotHabits {
   sellBuyUndo?: boolean;
   /** The device clock moved 15 min forward before every ad, and 4 h forward, back and forward again once an hour. */
   clockJumps?: boolean;
+  /**
+   * The season is never closed: with the Festival filled the bot plays on in the same season. It
+   * fills more tickets without moving the game on (about an eighth more, market-round2.md 3.1), and
+   * so marks the Loyalty Card faster; `merge-bot.ts --tickets` measures by how much.
+   */
+  neverClose?: boolean;
 }
 
 export interface BotOptions {
@@ -205,6 +215,14 @@ export interface Trace {
   refused: { t: number; what: string }[];
   /** The clock-jump habit: coins paid by the returns after the first of each forward-back-forward cycle (must be 0), and the ads granted. */
   jumps: { cycles: number; repaid: number; grants: Record<string, number> };
+  /**
+   * The Moonstone ledger at the end of the run (the rules' own `mstats.stones`: what was given, by
+   * source, and what was spent). A bot buys nothing and claims nothing, so its ledger holds only
+   * what play gives by itself (the start, lanterns, season closes): build-night.py refuses a trace
+   * that holds a Moonstone from a pack, the Moon Pack or either side of the Loyalty Card
+   * (market-round2.md section 6), as it refuses one that bought a coin pouch.
+   */
+  stones: R.MergeStats['stones'];
 }
 
 export interface BotRun {
@@ -482,6 +500,7 @@ export function emptyTrace(kind: BotKind, seed: number, act: number, sheet: numb
     sessionSeconds: 0,
     refused: [],
     jumps: { cycles: 0, repaid: 0, grants: {} },
+    stones: { start: 0, daily: 0, lantern: 0, season: 0, ad: 0, pack: 0, moonPack: 0, card: 0, moon: 0, spend: 0 },
   };
 }
 
@@ -895,6 +914,7 @@ class Runner {
 
   finish(): BotRun {
     this.tr.t1 = this.clock;
+    this.tr.stones = { ...this.m.mstats.stones };
     return { trace: this.tr, game: this.g, states: this.states };
   }
 }
@@ -1053,8 +1073,9 @@ function activeStep(r: Runner, opt: { measure: boolean }): number | null {
   const festivalLine = goal.other?.kind === 'festival' && goal.other.target !== null ? goal.other.target : null;
   if (opt.measure && r.clock < 660) r.tr.slots.push({ t: r.clock, useful: anyMerge(v) || deliveries(r.m, v).length > 0 || affordable });
   if (affordable) r.tr.affordableUnbought += o.act;
-  // 0. close the season once the Festival is filled (the hoarder opens its boxes first)
-  if (R.canCloseSeason(cfg, r.g)) {
+  // 0. close the season once the Festival is filled (the hoarder opens its boxes first); the habit
+  // "neverClose" stays in the season and plays on
+  if (!h.neverClose && R.canCloseSeason(cfg, r.g)) {
     if (h.hoardBoxes && r.m.gift.boxes.length) {
       r.openBox();
       return o.sheet;
@@ -1583,6 +1604,49 @@ export function passiveDays(tr: Trace): { steamer: number | null; sweets: number
   };
 }
 
+/** The sources of Moonstones no bot may hold (market-round2.md section 6): a pack, the Moon Pack, and either side of the Loyalty Card. */
+export const PAID_STONE_SOURCES: readonly R.StoneSource[] = ['pack', 'moonPack', 'card', 'moon'];
+
+/**
+ * What a Moonstone ledger holds from those sources, by source: empty for a bot that bought nothing and
+ * claimed nothing. build-night.py and validate refuse a trace for which it is not (the gates measure
+ * the game without paying and without claiming).
+ */
+export function paidStones(stones: Trace['stones']): Partial<Record<R.StoneSource, number>> {
+  const out: Partial<Record<R.StoneSource, number>> = {};
+  for (const s of PAID_STONE_SOURCES) if (stones[s]) out[s] = stones[s];
+  return out;
+}
+
+/** What the Loyalty Card counts (market-round2.md 3.1): the first `startAfter` filled tickets of a game mark nothing, then a ticket marks `ticket` and the Parade's gold ticket `gold`. */
+export interface MarkRule {
+  startAfter: number;
+  ticket: number;
+  gold: number;
+}
+
+/**
+ * The tickets filled before game clock `until`, the gold ones among them, and the marks they made
+ * on the Loyalty Card by `rule`, counted from the trace alone (in the order they were filled, not
+ * drawn). For a bot, which never starts a next card, `marks` is what its card holds. A ticket
+ * filled at `until` itself belongs to what comes after, as the runner keeps its states (`keepAt`).
+ */
+export function ticketCount(tr: Trace, until: number, rule: MarkRule): { tickets: number; gold: number; marks: number } {
+  const filled = tr.tickets.filter((t) => t.filled !== null && t.filled < until - EVENT_LIMIT).sort((a, b) => (a.filled as number) - (b.filled as number) || a.id - b.id);
+  let gold = 0;
+  let marks = 0;
+  filled.forEach((t, i) => {
+    if (t.gold) gold++;
+    if (i >= rule.startAfter) marks += t.gold ? rule.gold : rule.ticket;
+  });
+  return { tickets: filled.length, gold, marks };
+}
+
+/** `merge-bot.ts --tickets` (market-round2.md 3.1 and section 6): `ticketCount` at the end of each hour of play, hours 1 to `hours`, all counted from the start. */
+export function ticketsByHour(tr: Trace, hours: number, rule: MarkRule): { hour: number; tickets: number; gold: number; marks: number }[] {
+  return Array.from({ length: Math.max(0, Math.floor(hours)) }, (_, i) => ({ hour: i + 1, ...ticketCount(tr, tr.t0 + (i + 1) * 3600, rule) }));
+}
+
 // ============================================================================================
 // all runs of one seed, and evaluate
 // ============================================================================================
@@ -2002,25 +2066,41 @@ export function hoursOneToThree(tr: Trace): { from: number; to: number; events: 
  * difference with the noise band.
  */
 export function pairedIncomes(cfg: R.MergeConfig, seed: number, act = 2): Record<string, number> {
+  return pairedRuns(cfg, seed, act).incomes;
+}
+
+/**
+ * `pairedIncomes` with the traces the incomes were read from (the active bot, its noise twin, the
+ * lazy and the deliver-only bot, the three habits), so that the command line can hand each one's
+ * coin sources and Moonstone ledger to build-night.py with the incomes (market-round2.md section 6:
+ * a comparison is refused too when one of its bots holds a Moonstone it could only have bought or
+ * claimed).
+ */
+export function pairedRuns(cfg: R.MergeConfig, seed: number, act = 2): { incomes: Record<string, number>; traces: Trace[] } {
   const common = { seed, act, sheet: act + 1 };
   const a = runMergeBot(cfg, { ...common, hours: 3, keepAt: [180] });
   const n = runMergeBot(cfg, { ...common, act: act + 0.001, sheet: act + 1.001, hours: 3 });
+  const lazy = runMergeBot(cfg, { ...common, kind: 'lazy', hours: 1 }).trace;
+  const traces: Trace[] = [a.trace, n.trace, lazy];
   const t0 = a.trace.t0;
   const out: Record<string, number> = {
     active3h: income(a.trace, t0, t0 + 10800),
     noise3h: income(n.trace, n.trace.t0, n.trace.t0 + 10800),
     active1h: income(a.trace, t0, t0 + 3600),
     noise1h: income(n.trace, n.trace.t0, n.trace.t0 + 3600),
-    lazy1h: income(runMergeBot(cfg, { ...common, kind: 'lazy', hours: 1 }).trace, t0, t0 + 3600),
+    lazy1h: income(lazy, t0, t0 + 3600),
   };
   const m3 = a.states[180];
   if (m3) {
+    const deliver = runMergeBot(cfg, { ...common, kind: 'deliver', start: m3, hours: (3600 - m3.stats.playSeconds) / 3600 }).trace;
+    traces.push(deliver);
     out.activeFrom3 = income(a.trace, m3.stats.playSeconds, t0 + 3600);
-    out.deliverFrom3 = income(runMergeBot(cfg, { ...common, kind: 'deliver', start: m3, hours: (3600 - m3.stats.playSeconds) / 3600 }).trace, m3.stats.playSeconds, t0 + 3600);
+    out.deliverFrom3 = income(deliver, m3.stats.playSeconds, t0 + 3600);
   }
   for (const h of ['notTonight', 'hoardBoxes', 'sellBuyUndo'] as const) {
     const tr = runMergeBot(cfg, { ...common, hours: 3, habits: { [h]: true } }).trace;
+    traces.push(tr);
     out[h] = income(tr, tr.t0, tr.t0 + 10800);
   }
-  return out;
+  return { incomes: out, traces };
 }

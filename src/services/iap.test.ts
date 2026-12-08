@@ -9,6 +9,8 @@
  * without the module (Expo Go) a purchase is simulated with a made-up id that lists only itself. Every
  * listing carries the store's own request time (customer info's requestDate; null when unreadable, never
  * the device's clock; the simulation's own clock in Expo Go), RULING2 15.12 a.
+ * priceNumber (market-round2.md 1.2) is the store's own price as a number with its currency: null until the
+ * store has given the product, the typed price as US dollars only on the simulated store of a development build.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -25,6 +27,8 @@ const h = vi.hoisted(() => ({
   invalidations: 0,
   invalidateFails: false,
   infoFails: false,
+  /** What the store returns for the product fetch; null: every asked product at $1.99 (the stand-in's default). */
+  products: null as null | ((ids: string[]) => unknown[]),
 }));
 
 const PRODUCTS = [
@@ -42,7 +46,7 @@ vi.mock('./sdks', () => ({
       ? {
           configure: () => {},
           PRODUCT_CATEGORY: { NON_SUBSCRIPTION: 'NON_SUBSCRIPTION' },
-          getProducts: async (ids: string[]) => ids.map((identifier) => ({ identifier, priceString: '$1.99', price: 1.99, currencyCode: 'USD' })),
+          getProducts: async (ids: string[]) => (h.products ? h.products(ids) : ids.map((identifier) => ({ identifier, priceString: '$1.99', price: 1.99, currencyCode: 'USD' }))),
           purchaseStoreProduct: async () => h.purchase!(),
           getCustomerInfo: async () => {
             if (h.infoFails) throw new Error('offline');
@@ -83,6 +87,7 @@ const pack = PRODUCTS[0] as never;
 
 afterEach(() => {
   vi.useRealTimers();
+  h.products = null;
   delete (globalThis as { __DEV__?: boolean }).__DEV__;
   delete (globalThis as Record<string, unknown>).__itfIapNativeListener;
 });
@@ -255,5 +260,94 @@ describe('the listing, the listener and restore', () => {
     const iap = await service();
     h.info = { nonSubscriptionTransactions: [tx('a', 'test_pack2', '2026-11-26T01:00:00Z'), tx('b', 'test_look', '2026-11-25T01:00:00Z')] };
     expect(await iap.restore()).toEqual(['test_pack2', 'test_look']);
+  });
+});
+
+describe('init configures the service in the call itself (market-round2.md 1.2: a start that does not wait for it relies on this)', () => {
+  it('while the product fetch is still out, the listing, owned() and the listener can be asked; prices come later through onChange', async () => {
+    vi.resetModules();
+    h.module = true;
+    h.listens = 0;
+    h.invalidateFails = false;
+    h.infoFails = false;
+    (globalThis as { __DEV__?: boolean }).__DEV__ = false;
+    let arrive: (found: unknown[]) => void = () => {};
+    h.products = () => new Promise<unknown[]>((r) => (arrive = r)) as never;
+    h.info = { requestDate: '2026-12-02T10:00:00Z', nonSubscriptionTransactions: [tx('a', 'test_look', '2026-12-01T10:00:00Z')] };
+    const { iap } = await import('./iap');
+    let answered = false;
+    const init = iap.init().then(() => void (answered = true));
+    // Nothing was awaited since init() was called.
+    const listing = iap.listing();
+    const owned = iap.owned();
+    iap.onTransactions(() => {});
+    expect(h.listens, 'the native listener is added at once').toBe(1);
+    expect(await listing).toEqual({ txs: [{ productId: 'test_look', txId: 'a', purchasedMs: Date.parse('2026-12-01T10:00:00Z') }], fresh: true, requestMs: Date.parse('2026-12-02T10:00:00Z') });
+    expect(await owned).toEqual(['test_look']);
+    expect(answered, 'init itself still waits for the products').toBe(false);
+    expect(iap.priceNumber(pack)).toBeNull();
+    let changed = 0;
+    iap.onChange(() => changed++);
+    arrive(PRODUCTS.map((p) => ({ identifier: p.id, priceString: '$1.99', price: 1.99, currencyCode: 'USD' })));
+    await init;
+    expect(changed, 'the prices arrive through the change listener').toBe(1);
+    expect(iap.priceNumber(pack)).toEqual({ amount: 1.99, currency: 'USD' });
+  });
+});
+
+describe("priceNumber: the store's own price as a number with its currency (market-round2.md 1.2)", () => {
+  const look = PRODUCTS[1] as never;
+  /** A product as game.json lists it, with a typed price of its own. */
+  const typed = (fallbackPrice: unknown) => ({ ...PRODUCTS[0], id: 'test_typed', fallbackPrice }) as never;
+
+  it("gives the store product's price and currency code, never the typed price, in the buyer's own currency", async () => {
+    h.products = (ids) => ids.map((identifier) => ({ identifier, priceString: '2,29 €', price: 2.29, currencyCode: 'EUR' }));
+    const iap = await service(true, true);
+    expect(iap.priceNumber(pack), 'typed $1.99; the store says 2,29 €').toEqual({ amount: 2.29, currency: 'EUR' });
+    expect(iap.priceNumber(look)).toEqual({ amount: 2.29, currency: 'EUR' });
+    expect(iap.price(pack), 'the same store product as the price string').toBe('2,29 €');
+    const bare = iap.priceNumber;
+    expect(bare(pack), 'it can be handed over as a bare function').toEqual({ amount: 2.29, currency: 'EUR' });
+  });
+
+  it('is null until the store has given the product, also in a development build: a live store never answers from a typed price', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); // the service retries its product fetch on a timer
+    h.products = () => [];
+    const iap = await service(true, true);
+    expect(iap.priceNumber(pack)).toBeNull();
+    expect(iap.price(pack)).toBe('Unavailable');
+    // The retry brings one of the two products: that one has its number, the other still none.
+    h.products = () => [{ identifier: 'test_pack2', priceString: '¥300', price: 300, currencyCode: 'JPY' }];
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(iap.priceNumber(pack)).toEqual({ amount: 300, currency: 'JPY' });
+    expect(iap.priceNumber(look)).toBeNull();
+  });
+
+  it('a store product without a price above zero, or without a currency code, gives null (nothing can be worked out from it)', async () => {
+    const odd: Record<string, unknown> = {
+      test_pack2: { identifier: 'test_pack2', priceString: 'Free', price: 0, currencyCode: 'USD' },
+      test_look: { identifier: 'test_look', priceString: '1.99', price: 1.99, currencyCode: '' },
+    };
+    h.products = (ids) => ids.map((id) => odd[id]);
+    const iap = await service();
+    expect(iap.priceNumber(pack)).toBeNull();
+    expect(iap.priceNumber(look)).toBeNull();
+    h.products = (ids) => ids.map((identifier) => ({ identifier, priceString: '?', price: Number.NaN, currencyCode: 'USD' }));
+    expect((await service()).priceNumber(pack)).toBeNull();
+  });
+
+  it('on the simulated store of a development build: the number read from the typed price, as US dollars; null when none can be read', async () => {
+    const iap = await service(false, true);
+    expect(iap.priceNumber(pack)).toEqual({ amount: 1.99, currency: 'USD' });
+    expect(iap.priceNumber(typed('$49.99'))).toEqual({ amount: 49.99, currency: 'USD' });
+    expect(iap.priceNumber(typed('$5'))).toEqual({ amount: 5, currency: 'USD' });
+    expect(iap.priceNumber(typed('4,99 €')), 'a comma for the point; the typed price is still read as US dollars').toEqual({ amount: 4.99, currency: 'USD' });
+    for (const none of ['', 'Unavailable', '$0.00', '$0', undefined, null, 4.99]) expect(iap.priceNumber(typed(none)), String(none)).toBeNull();
+  });
+
+  it('a release build without the purchase module gives null, as its price string is "Unavailable"', async () => {
+    const iap = await service(false, false);
+    expect(iap.priceNumber(pack)).toBeNull();
+    expect(iap.price(pack)).toBe('Unavailable');
   });
 });

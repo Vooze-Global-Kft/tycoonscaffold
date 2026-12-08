@@ -20,6 +20,7 @@ import { festivalFor } from './festival';
 import { currentMods } from './lanterns';
 import { baseTier, maxPopAt, RECENT_BUCKET, RECENT_BUCKETS, withBank } from './params';
 import { commitStones, perksFor } from './perks';
+import { freshKept, readKept } from './repairKept';
 import { openingBoard, seasonedStartLevel } from './season';
 import { BOARD_CELLS, CHAINS, TIERS, type Cell, type ChainState, type Counter, type MergeConfig, type MergeGame, type MergeState, type MergeStats, type TicketLine } from './types';
 
@@ -34,7 +35,7 @@ const zeroStats = (): MergeStats => ({
   giftBoxesOpened: 0,
   ticketsThisSeason: 0,
   adsWatched: 0,
-  stones: { start: 0, daily: 0, lantern: 0, season: 0, ad: 0, spend: 0 },
+  stones: { start: 0, daily: 0, lantern: 0, season: 0, ad: 0, pack: 0, moonPack: 0, card: 0, moon: 0, spend: 0 },
 });
 
 /**
@@ -156,6 +157,8 @@ export function createMerge(cfg: MergeConfig, clock: number, seed: number): Merg
     daily: { day: 0, streak: 0 },
     perks: { pay: 1 },
     welcomeShown: false,
+    // docs/design/market-round2.md: a new card, a first Moon Pack (`shop.moonPack.start` in it), no quote and no transaction.
+    ...freshKept(cfg),
   };
   let state = startSeason(cfg, empty, 0, clock);
   state = { ...state, gift: { ...state.gift, ticketsToBox: currentMods(cfg, state).giftEvery } };
@@ -201,7 +204,9 @@ const isGoodRaw = (x: unknown): x is { c: number; k: number } => !!obj(x) && Num
  * saved best stays (M32, M51: only merges and drops raise it; maxPop only for a chain saved without
  * one; the Ladder Book is the saved one, with each best tier and every good on the board stamped); counters follow the lit lanterns; a ticket whose lines are not
  * possible now (bound (a)) or that a base drop would fill (bound (d1)) goes, and its counter draws
- * again; the Basket's undo chip is cleared (2.5).
+ * again; the Basket's undo chip is cleared (2.5). The Loyalty Card, the Moon Pack and `merge.paid`
+ * are NOT read here (they come out as a new game's): `reconcileMerge` reads them on top, so they
+ * outlive a board this repair cannot use.
  */
 function repairMerge(cfg: MergeConfig, raw: unknown, clock: number, seed: number): MergeState | null {
   const s = obj(raw);
@@ -290,6 +295,8 @@ function repairMerge(cfg: MergeConfig, raw: unknown, clock: number, seed: number
   state.tillAt = num(s.tillAt, clock + k.minders.tillRoll);
   if (state.tillAt < clock - k.minders.tillRoll) state.tillAt = state.seasonStartedAt + k.minders.tillRoll * (Math.floor((clock - state.seasonStartedAt) / k.minders.tillRoll) + 1);
   const mods = currentMods(cfg, state);
+  // A gear waits only with a full shelf (2.4 event 1): a saved wait with room on the shelf would never end, as only a release restarts it.
+  for (const ch of state.chains) if (ch.waiting && ch.shelf.length < mods.shelfCap) ch.waiting = false;
   // Counters: as many as the lit lanterns allow; a ticket only if its lines are possible now and no base drop fills them.
   const rawCounters = Array.isArray(s.counters) ? (s.counters as unknown[]) : [];
   let maxId = 0;
@@ -375,20 +382,29 @@ function repairMerge(cfg: MergeConfig, raw: unknown, clock: number, seed: number
 /**
  * EngineMode.reconcile: a loaded save on top of the reconciled shared fields (`base`). Never
  * throws: a save the repair cannot use (no board or chains of this shape, or anything that throws)
- * starts afresh; otherwise it is repaired field by field (`repairMerge`), the Basket's undo chip
- * cleared (2.5).
+ * starts the board afresh; otherwise it is repaired field by field (`repairMerge`), the Basket's
+ * undo chip cleared (2.5).
+ *
+ * The Loyalty Card, the Moon Pack and `merge.paid` (docs/design/market-round2.md 1.4, "Repair") are
+ * not the board's: each is read by its own reader in its own guard (./repairKept.ts `readKept`) and
+ * laid over whatever board came out, the fresh one included. So a save whose board cannot be used
+ * keeps all three (what a purchase paid for, the quotes still waiting and every granted id), and a
+ * fault in one of them never resets the board or the others.
  */
 export function reconcileMerge(cfg: MergeConfig, base: GameState, raw: unknown): MergeGame {
+  let saved: unknown;
+  let out: MergeGame | null = null;
   try {
-    const saved = (raw as { merge?: unknown } | null)?.merge;
+    saved = (raw as { merge?: unknown } | null)?.merge;
     const clock = fin(base.stats?.playSeconds) ? base.stats.playSeconds : 0;
     const merge = repairMerge(cfg, saved, clock, base.rng ?? 0);
     // The perks are never read from the save: they follow the products the shared state owns now (a restore, an old save).
-    if (merge) return { ...base, merge: { ...merge, perks: perksFor(cfg, base.entitlements?.products) } };
+    if (merge) out = { ...base, merge: { ...merge, perks: perksFor(cfg, base.entitlements?.products) } };
   } catch {
-    // fall through to a fresh state
+    // fall through to a fresh board
   }
-  // A save the repair cannot use: the merge state starts afresh on the kept shared fields (the saved
+  // A save the repair cannot use: the board starts afresh on the kept shared fields (the saved
   // Moonstones among them); the start Moonstones are a new game's and are not given again.
-  return freshFields(cfg, base);
+  if (!out) out = freshFields(cfg, base);
+  return { ...out, merge: { ...out.merge, ...readKept(cfg, saved) } };
 }

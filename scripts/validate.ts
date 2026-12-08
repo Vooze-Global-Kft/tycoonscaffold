@@ -26,6 +26,18 @@
  * sells products, placeholder app ids): test ads on, no privacy policy URL, chests for sale,
  * near-identical store text, pacing the bot finds off. Store files that differ from what sync would
  * write, banned words (scripts/lib/checks.ts) and "Idle ... Tycoon" titles are errors.
+ *
+ * What a game hands to the consoles besides its listing (docs/design/market-round2.md section 6 and
+ * 7.1; scripts/lib/storeChecks.ts): for every game, warnings that become errors with --release: the
+ * app's review notes over 4,000 bytes between the two rules of store/REVIEW-NOTES.md, no support
+ * address (`store.supportUrl`) for a game that sells, and, for a game that sells a product its mode
+ * grants by transaction id, no store-build run of the version on both stores in store/releases.json
+ * `storeRuns`. For a game that has a store/console.json (the consoles' name, description and review
+ * note of each product): errors when a product has no entry, an entry names no product or a length
+ * is over the console's; a review picture not taken yet is a warning, never an error. For a merge
+ * game: errors when fingerprint.json's `meta_systems` and the block disagree about "loyalty-card" or
+ * "moon-pack", when a store text breaks the word rules of 7.2, or when the listing prints what
+ * section 6 says it never does.
  */
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -33,12 +45,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { lintGameConfig } from '../src/config/lint';
-import { acrossSeeds } from '../src/engine/merge/bot';
+import { acrossSeeds, paidStones, type Trace } from '../src/engine/merge/bot';
 import { PORTRAIT_MODES } from '../src/config/artIcons';
 import { GameConfigSchema, type GameConfig } from '../src/config/schema';
 import { args } from './lib/cli';
 import { economyTableClash, storeTextProblems, textSimilarity } from './lib/checks';
 import { comparePair, formatPair, gameFacts, pairFailures, promotionalTextOf, tableStrings, type AudioScore, type ReleasesFile } from './lib/fingerprint';
+import { consoleEntries, consolePicturesMissing, consoleProblems, declaredSystemProblems, listingNeverPrints, mergeSells, reviewNotesProblems, storeRunProblems, supportProblems, wordRuleProblems } from './lib/storeChecks';
 import { storeFiles } from './sync';
 
 const games = require('./lib/games.js');
@@ -139,9 +152,11 @@ function pacing(id: string, hours: number, extra: string[] = [], timeout = 120_0
  * (M3 at the median seed, M25's slowest season 1 / fastest) too. While game.json is still the
  * skeleton's placeholder (its text says PLACEHOLDER: build-night.py has not written it, and it writes
  * only after every hard gate passes) a missed hard target is a warning, and a run that stops at a rule
- * not built yet (NotBuiltError) is a warning naming the rule.
+ * not built yet (NotBuiltError) is a warning naming the rule. A trace whose Moonstone ledger holds one
+ * from a pack, the Moon Pack or either side of the Loyalty Card is an error too (docs/design/
+ * market-round2.md section 6: no bot buys or claims, so the guards measure the game itself).
  */
-type MergeSeed = { seed?: number; rows?: { name: string; kind: string; aim: string; value: unknown; ok: boolean; num?: number | null }[]; summary?: { useful: number[]; season1: number | null; seasons?: { festival: number | null }[] }; notBuilt?: string; error?: string; crashed?: boolean; traces?: ({ kind: string; unbooked: { count: number } } | null)[] };
+type MergeSeed = { seed?: number; rows?: { name: string; kind: string; aim: string; value: unknown; ok: boolean; num?: number | null }[]; summary?: { useful: number[]; season1: number | null; seasons?: { festival: number | null }[] }; notBuilt?: string; error?: string; crashed?: boolean; traces?: ({ kind: string; habits?: string[]; unbooked: { count: number }; stones?: Trace['stones'] } | null)[] };
 /**
  * The pacing guards of a merge game (docs/design/market-design.md, Decisions M2 and M54): the bands
  * the lead set once from what the tuned game measures (15 seeds at 2.0 s per action, and the five
@@ -211,6 +226,13 @@ function mergePacing(id: string, problems: string[], warnings: string[]): void {
     else if (r.crashed || !r.rows) problems.push(`merge pacing, seed ${seed}: the bot crashed: ${String(r.error).split('\n').slice(0, 3).join(' ')}`);
     else {
       results.push(r);
+      // docs/design/market-round2.md section 6: the guards measure the game without paying and without claiming. A
+      // bot whose Moonstone ledger holds one from a pack, the Moon Pack or either side of the Loyalty Card played
+      // another game than the one the guards are set for (build-night.py refuses the same trace before it writes).
+      for (const t of r.traces ?? []) {
+        const paid = t?.stones ? Object.entries(paidStones(t.stones)) : [];
+        if (t && paid.length) (placeholder ? warnings : problems).push(`merge pacing, seed ${seed}: the ${t.kind} bot${t.habits?.length ? ` (${t.habits.join(', ')})` : ''} holds ${paid.map(([source, n]) => `${n} Moonstone(s) from ${source}`).join(', ')}: no bot buys or claims, so that the guards measure the game itself (docs/design/market-round2.md section 6)`);
+      }
       for (const row of r.rows) {
         if (row.kind === 'report') continue;
         const guard = row.kind === 'aim' ? MERGE_GUARDS.find(([prefix]) => row.name.startsWith(prefix) && !/^\d/.test(row.name.slice(prefix.length))) : undefined;
@@ -565,6 +587,9 @@ for (const id of ids) {
     const abs = path.join(games.ROOT, rel);
     return !fs.existsSync(abs) || fs.readFileSync(abs, 'utf8') !== content;
   });
+  // What a merge game's block says of its Loyalty Card, its Moon Pack and its packs, read as the rules read it
+  // (null for every other mode, and for a block the mode's schema refuses: lintGameConfig has reported that).
+  const mergeBlockSells = g.mode === 'merge' ? mergeSells((g as unknown as { merge?: unknown }).merge, g.monetization.iap.products) : null;
   // The fingerprint declares the meta systems; the daily gift is one the data can confirm (Decision 53).
   const fpFile = path.join(games.gameDir(id), 'store', 'fingerprint.json');
   if (fs.existsSync(fpFile)) {
@@ -577,9 +602,42 @@ for (const id of ids) {
       const hasGift = g.economy.daily.gems.length > 0 || mergeGift;
       const where = g.mode === 'merge' ? 'merge.shop.daily gives' : 'economy.daily.gems is';
       if (declared.includes('daily-gift') !== hasGift) problems.push(`store/fingerprint.json meta_systems ${hasGift ? 'leaves out' : 'lists'} "daily-gift" but ${where} ${hasGift ? (g.mode === 'merge' ? 'a gift' : 'not empty') : g.mode === 'merge' ? 'nothing' : 'empty'}`);
+      // The Loyalty Card and the Moon Pack are two more the data can confirm (docs/design/market-round2.md section 6):
+      // "loyalty-card" exactly when merge.shop.card.tiers is not empty, "moon-pack" exactly when the block's Moon Pack is sold.
+      problems.push(...declaredSystemProblems(declared, mergeBlockSells));
     } catch {
       /* the fingerprint check reports an unreadable file */
     }
+  }
+  // --- what the game hands to the stores' consoles besides its listing (docs/design/market-round2.md section 6 and
+  // 7.1; the checks are scripts/lib/storeChecks.ts, tested there) ---
+  const storeDir = path.join(games.gameDir(id), 'store');
+  // console.json (any game may have one): the consoles' texts of every product. Its faults are errors; a review
+  // picture that is not taken yet is a warning, also at a release (the pictures are taken last).
+  let consoleFile: unknown = null;
+  if (fs.existsSync(path.join(storeDir, 'console.json'))) {
+    try {
+      consoleFile = JSON.parse(fs.readFileSync(path.join(storeDir, 'console.json'), 'utf8'));
+      problems.push(...consoleProblems(consoleFile, g.monetization.iap.products, id));
+      warnings.push(...consolePicturesMissing(consoleFile, (rel) => fs.existsSync(path.join(games.ROOT, rel))));
+    } catch (e) {
+      problems.push(`store/console.json: ${(e as Error).message}`);
+    }
+  }
+  // For every game, a warning that a release refuses: the app's review notes fit the console's field (4,000 bytes
+  // between the two rules of REVIEW-NOTES.md), and a game that sells has a support address.
+  const reviewNotes = path.join(storeDir, 'REVIEW-NOTES.md');
+  if (fs.existsSync(reviewNotes)) (release ? problems : warnings).push(...reviewNotesProblems(fs.readFileSync(reviewNotes, 'utf8')));
+  (release ? problems : warnings).push(...supportProblems(g.store, g.monetization.iap.products));
+  // 7.1: a game that sells a product its mode grants by transaction id has the store-build run of its version on
+  // both stores in releases.json `storeRuns`: a release is refused without it, and every other run says so.
+  (release ? problems : warnings).push(...storeRunProblems(releases, g.monetization.iap.products, g.app.version));
+  // 7.2 and section 6: the word rules over a merge game's store texts (the listing's paragraphs, the console entries
+  // and the product rows of its Moon Pack and its Moon Card), and what its listing never prints.
+  if (mergeBlockSells) {
+    const otherTexts = { subtitle: g.store.subtitle, 'short description': g.store.shortDescription, 'promotional text': promotionalTextOf(g, rawStore), 'release notes': releases?.releaseNotes?.[g.app.version] };
+    problems.push(...wordRuleProblems({ description: g.store.description, otherTexts, console: consoleEntries(consoleFile), products: g.monetization.iap.products, moonPackId: mergeBlockSells.moonPackId, moonCardId: mergeBlockSells.moonCardId }));
+    if (mergeBlockSells.cardRewards > 0 || mergeBlockSells.moonPackSold) problems.push(...listingNeverPrints(g.store.description, mergeBlockSells.moonPackStart));
   }
   (release ? problems : warnings).push(...staleScreenshots(id, g.mode));
   if (stale.length) problems.push(`store files out of date with game.json (run npm run sync): ${stale.map(([rel]) => path.relative(path.join('games', id), rel)).join(', ')}`);
