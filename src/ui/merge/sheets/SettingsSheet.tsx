@@ -1,9 +1,13 @@
 /**
  * Settings (spec 4.4), opened by the menu button of the top bar: sound, music and haptics switches
- * that apply at once (the shared fx settings), "Restore purchases" (the result said in place), the
- * privacy choices where ads run, the privacy policy link (the store listing's URL), and the app's
- * name, version and build. The merge mode's own sheet: the first game's settings live in the tab
- * family, which this bundle never contains. Owned by the bars package (BARS, 7a).
+ * that apply at once (the shared fx settings); where a player can turn about a purchase
+ * (docs/design/market-round2.md 5.6): "Purchases on this phone" (the list of what was bought and
+ * what it gave, ./PurchasesSheet.tsx) and, when the game has a support address
+ * (`store.supportUrl`), "Help with a purchase"; "Restore purchases" with what Restore does standing
+ * under it at all times, and its answer said in place, short; the privacy choices where ads run,
+ * the privacy policy link (the store listing's URL), and the app's name, version and build. The
+ * merge mode's own sheet: the first game's settings live in the tab family, which this bundle never
+ * contains. Owned by the bars package (BARS, 7a).
  */
 import { useState } from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
@@ -37,6 +41,7 @@ function SettingsBody({ note, setNote }: { note: string | null; setNote: (s: str
   const settings = useFxSettings();
   const app = useGame((s) => s.cfg.app);
   const privacyUrl = useGame((s) => s.cfg.store.privacyPolicyUrl);
+  const supportUrl = useGame((s) => s.cfg.store.supportUrl);
   const restore = useGame((s) => s.restorePurchases);
   const [busy, setBusy] = useState(false);
   const toggle = (key: Key) => {
@@ -53,23 +58,32 @@ function SettingsBody({ note, setNote }: { note: string | null; setNote: (s: str
           ))}
         </View>
       </Card>
-      <Btn
-        kind="plain"
-        label={busy ? S.sheets.restoring : S.sheets.restore}
-        enabled={!busy}
-        onPress={async () => {
-          if (busy) return;
-          setBusy(true);
-          const n = await restore();
-          setBusy(false);
-          setNote(n > 0 ? S.sheets.restored(n) : S.sheets.restoredNone);
-        }}
-      />
-      {note ? (
-        <Txt size={ty.small} color={INK.soft} center>
-          {note}
+      <Btn kind="plain" label={S.sheets.purchases} onPress={() => useMergeUi.getState().openSheet({ type: 'purchases' })} />
+      {supportUrl ? <Btn kind="plain" label={S.sheets.purchaseHelp} onPress={() => void Linking.openURL(supportUrl).catch(() => null)} /> : null}
+      <View style={styles.restore}>
+        <Btn
+          kind="plain"
+          label={busy ? S.sheets.restoring : S.sheets.restore}
+          enabled={!busy}
+          onPress={async () => {
+            if (busy) return;
+            setBusy(true);
+            setNote(null);
+            const n = await restore();
+            setBusy(false);
+            setNote(n > 0 ? S.sheets.restored(n) : S.sheets.restoredNone);
+          }}
+        />
+        {note ? (
+          <Txt size={ty.small} color={INK.text} bold center>
+            {note}
+          </Txt>
+        ) : null}
+        {/* What Restore does is read before the press, not after: it stands here at all times. */}
+        <Txt size={ty.tiny} color={INK.faint} center>
+          {S.shop.restoreNote}
         </Txt>
-      ) : null}
+      </View>
       {privacyUrl ? <Btn kind="plain" label={S.sheets.privacy} onPress={() => void Linking.openURL(privacyUrl).catch(() => null)} /> : null}
       {ads.available ? <Btn kind="plain" label={S.sheets.privacyChoices} onPress={() => void ads.showPrivacyOptions()} /> : null}
       <Txt size={ty.tiny} color={INK.faint} center>
@@ -82,4 +96,5 @@ function SettingsBody({ note, setNote }: { note: string | null; setNote: (s: str
 const styles = StyleSheet.create({
   switches: { flexDirection: 'row', gap: 8 },
   switch: { flex: 1 },
+  restore: { gap: 5 },
 });

@@ -3,18 +3,22 @@
  * Moon Pack `merge.moonPack`, the quotes and granted transactions `merge.paid`;
  * src/engine/merge/repairKept.ts, section 1.4 "Repair" and "Load invariants", section 4.2 "Repair"):
  * - a save from before this build gets a new card, a first Moon Pack and an empty `merge.paid`;
- * - a reload keeps every new field exactly;
+ * - a reload keeps every new field exactly, but for the one thing a load knows: no sheet can be up,
+ *   so a quote saved `open` is a sheet that was left and is read back `old`, of the group that was
+ *   left and told (section 1.4, "At a load"); it stays matchable, and a second reload changes
+ *   nothing more;
  * - junk in any field of any block is repaired by that field's own rule, without touching the
  *   board or the other blocks;
  * - a quote is dropped only when its product or its `known` cannot be read; ids are never cut; the
- *   ledger keeps every entry with an id; no list is capped by count;
+ *   ledger keeps every entry with an id; no list is capped by count, but for the rules' own bound of
+ *   the old quotes (of each product, each of the two groups keeps its newest three, as in play);
  * - a save whose board cannot be used keeps all three, and a fault in one never resets the others;
  * - the load invariants (`fixtureProblems`) hold for every repaired save and catch what breaks them.
  * Every rule is the real one, through the engine's own reconcile.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as E from '../economy';
-import { FIXTURE_NOW, baseGameState, fixtureProblems, mergeFixtures, mergeSellingConfig, mergeTestConfig } from '../fixtures/merge';
+import { FIXTURE_NOW, baseGameState, fixtureProblems, mergeFixtures, mergeSellingConfig, mergeTestConfig, paidAsLoaded } from '../fixtures/merge';
 import * as R from '../merge';
 import { mergeEngineMode } from '../mergeMode';
 import { installEngineMode } from '../mode';
@@ -35,7 +39,11 @@ const reconcile = (g: R.MergeGame, raw: unknown, c: R.MergeConfig = cfg) => merg
 const quote = (id: string, product: string, what: R.PaidWhat, state: R.PendingQuote['state'], known: string[], extra: Partial<R.PendingQuote> = {}): R.PendingQuote => ({ id, product, atMs: FIXTURE_NOW - 5 * HOUR, askedMs: FIXTURE_NOW - 5 * HOUR - 1234, known, state, wait: null, told: false, what, ...extra });
 const entry = (txId: string, product: string, quoteId: string, what: R.PaidWhat, gave: Partial<R.PaidGave>, extra: Partial<R.PaidEntry> = {}): R.PaidEntry => ({ txId, product, quote: quoteId, what, purchasedMs: FIXTURE_NOW - 30 * HOUR, gave: { stones: 0, sparks: 0, card: null, banked: false, readyStones: 0, readySparks: 0, ...gave }, seen: true, ...extra });
 
-/** A late game with something in every field of the three blocks: every kind of quote in every state, every kind of ledger entry. */
+/**
+ * A late game with something in every field of the three blocks: every kind of quote in every state, every kind of ledger
+ * entry. It is the game as it RUNS: q3's sheet is up (`open`). A save of it read back is the next start, where no sheet can
+ * be up: q3 is then a sheet that was left (`LEFT`).
+ */
 function rich(): R.MergeGame {
   const g = mergeFixtures(cfg).festivalNear;
   const paid: R.PaidState = {
@@ -56,6 +64,11 @@ function rich(): R.MergeGame {
   };
   return { ...g, merge: { ...g.merge, card: { n: 3, marks: 777, moon: true, banked: 2, claimedFree: 12, claimedMoon: 9 }, moonPack: { stones: 345, bought: 4 }, paid } };
 }
+
+/** What a load makes of a quote that was saved `open` (1.4, "At a load"): a sheet that was left. Nothing else of it changes. */
+const LEFT = { state: 'old', wait: null, told: true } as const;
+/** The rich state's `merge.paid` as the next start reads it: q3 a sheet that was left, every other quote and every entry exactly as saved. */
+const richLoaded = (g: R.MergeGame): R.PaidState => ({ ...g.merge.paid, pending: g.merge.paid.pending.map((q) => (q.id === 'q3' ? { ...q, ...LEFT } : q)) });
 
 describe('saves and the Loyalty Card, the Moon Pack and merge.paid', () => {
   beforeAll(() => installEngineMode(mergeEngineMode));
@@ -103,21 +116,34 @@ describe('saves and the Loyalty Card, the Moon Pack and merge.paid', () => {
     }
   });
 
-  it('a reload keeps every new field exactly, twice over', () => {
+  it('a reload keeps every new field exactly, twice over, but for the quote saved `open`: no sheet can be up at a load, so it is a sheet that was left (old, told)', () => {
     const g = rich();
+    expect(g.merge.paid.pending.map((q) => [q.id, q.state, q.wait, q.told])).toEqual([['q3', 'open', null, false], ['q5', 'waiting', 'pending', false], ['q6', 'old', 'unconfirmed', true], ['q9', 'waiting', 'unconfirmed', false]]);
     const back = load(copy(g));
     expect(back.merge.card).toEqual(g.merge.card);
     expect(back.merge.moonPack).toEqual(g.merge.moonPack);
-    expect(back.merge.paid).toEqual(g.merge.paid);
+    // q3 alone moved, and of q3 only its state and its told mark: its id, product, times, known ids and what it froze are
+    // as saved; the three other quotes, the five entries and the count are exactly as saved.
+    expect(back.merge.paid.pending.map((q) => [q.id, q.state, q.wait, q.told])).toEqual([['q3', 'old', null, true], ['q5', 'waiting', 'pending', false], ['q6', 'old', 'unconfirmed', true], ['q9', 'waiting', 'unconfirmed', false]]);
+    expect(back.merge.paid).toEqual({ pending: [{ ...g.merge.paid.pending[0], state: 'old', told: true }, ...g.merge.paid.pending.slice(1)], ledger: g.merge.paid.ledger, n: 9 });
+    expect(back.merge.paid).toEqual(richLoaded(g));
+    expect(back.merge.paid).toEqual(paidAsLoaded(g.merge.paid));
     expect(back.merge.mstats.stones).toEqual(g.merge.mstats.stones);
+    // A second reload changes nothing more: a state a start has read is read back exactly.
     const again = load(copy(back));
     expect(again.merge.card).toEqual(g.merge.card);
     expect(again.merge.moonPack).toEqual(g.merge.moonPack);
-    expect(again.merge.paid).toEqual(g.merge.paid);
+    expect(again.merge.paid).toEqual(back.merge.paid);
     expect(fixtureProblems(cfg, again, { afterPlay: true })).toEqual([]);
-    // Every fixture, in both test configs.
+    // With q3's sheet answered (no quote open) the same save reads back exactly, every quote as it was.
+    for (const answered of [{ state: 'waiting', wait: 'pending' }, { state: 'old', wait: null, told: true }, { state: 'old', wait: 'unconfirmed' }] as Partial<R.PendingQuote>[]) {
+      const settled: R.MergeGame = { ...g, merge: { ...g.merge, paid: { ...g.merge.paid, pending: g.merge.paid.pending.map((q) => (q.id === 'q3' ? { ...q, ...answered } : q)) } } };
+      expect(load(copy(settled)).merge.paid, JSON.stringify(answered)).toEqual(settled.merge.paid);
+    }
+    // Every fixture, in both test configs: none holds an open quote (each is a state as a start reads it), so each reads back exactly.
     for (const c of [cfg, plain]) {
       for (const [name, f] of Object.entries(mergeFixtures(c))) {
+        expect(f.merge.paid.pending.map((q) => q.state), name).not.toContain('open');
         const b = load(copy(f), c);
         expect([b.merge.card, b.merge.moonPack, b.merge.paid], name).toEqual([f.merge.card, f.merge.moonPack, f.merge.paid]);
       }
@@ -142,9 +168,13 @@ describe('junk in a block is repaired by its own rule, without touching the boar
     return back;
   }
 
-  it('the clean reload is the state itself', () => {
-    expect([clean.merge.card, clean.merge.moonPack, clean.merge.paid]).toEqual([g.merge.card, g.merge.moonPack, g.merge.paid]);
+  it('the clean reload is the state itself, its open quote read as a sheet that was left; read once more it is itself exactly', () => {
+    expect([clean.merge.card, clean.merge.moonPack, clean.merge.paid]).toEqual([g.merge.card, g.merge.moonPack, richLoaded(g)]);
+    expect(clean.merge.paid.pending[0]).toEqual({ ...g.merge.paid.pending[0], state: 'old', wait: null, told: true });
     expect(clean.merge.board).toEqual(g.merge.board);
+    // The junk tests below compare with this clean reload: what a load does to a sound save is not theirs to show again.
+    const twice = reconcile(clean, copy(clean));
+    expect([twice.merge.card, twice.merge.moonPack, twice.merge.paid]).toEqual([clean.merge.card, clean.merge.moonPack, clean.merge.paid]);
   });
 
   it('the card (3.3): every field by itself, and what one cannot say the others do; a counter no play could reach is unreadable; the claims stay inside the rewards reached', () => {
@@ -284,7 +314,8 @@ describe('junk in a block is repaired by its own rule, without touching the boar
       else expect(ids(noProduct), `product = ${tag}`).toEqual(['q3', 'q6', 'q9']);
       // The known ids: not a list.
       const noKnown = broken((m) => (m.paid.pending[0].known = j), ['paid']).merge.paid;
-      if (Array.isArray(j)) expect(noKnown.pending[0], `known = ${tag}`).toEqual({ ...g.merge.paid.pending[0], known: ['tx-a'] });
+      // (Kept, q3 is the quote the save held open: a sheet that was left, as in every load of this save.)
+      if (Array.isArray(j)) expect(noKnown.pending[0], `known = ${tag}`).toEqual({ ...g.merge.paid.pending[0], ...LEFT, known: ['tx-a'] });
       else expect(ids(noKnown), `known = ${tag}`).toEqual(['q5', 'q6', 'q9']);
       // A quote that is no object at all.
       expect(ids(broken((m) => (m.paid.pending[2] = j), ['paid']).merge.paid), `quote = ${tag}`).toEqual(['q3', 'q5', 'q9']);
@@ -357,7 +388,7 @@ describe('junk in a block is repaired by its own rule, without touching the boar
     expect(forgot.pending[3].known).toEqual([]);
   });
 
-  it('ids are never cut or shortened, and no list is capped by count', () => {
+  it('ids are never cut or shortened, and no list is capped by count (a load applies one bound only, the rules\' own: the old quotes of a group keep their three)', () => {
     const long = 'T'.repeat(5000);
     const many = Array.from({ length: 3000 }, (_, i) => `store-${i}-${'x'.repeat(300)}`);
     const back = broken((m) => {
@@ -373,6 +404,27 @@ describe('junk in a block is repaired by its own rule, without touching the boar
     expect(back.pending[3].known).toEqual(many);
     expect(back.pending[0].known).toEqual(['store-1', long]);
     expect(back.n).toBe(139);
+    // The forty are WAITING quotes: any number of them is kept. Old quotes are bound by the rules (amendment 1: of a
+    // product, three that waited and three that were left), in play and so at a load: forty more of the Wagonload that
+    // waited and turned old, and forty of its sheets that the save held open, are the newest three of each group.
+    const old = broken((m) => {
+      for (let i = 0; i < 40; i++) m.paid.pending.push({ ...m.paid.pending[3], id: `q${100 + i}`, state: 'old' }, { ...m.paid.pending[3], id: `q${200 + i}`, state: 'open', wait: null });
+    }, ['paid']).merge.paid;
+    expect(old.pending.map((q) => [q.id, q.state, q.wait])).toEqual([
+      ['q3', 'old', null],
+      ['q5', 'waiting', 'pending'],
+      ['q6', 'old', 'unconfirmed'],
+      ['q9', 'waiting', 'unconfirmed'],
+      ['q137', 'old', 'unconfirmed'],
+      ['q237', 'old', null],
+      ['q138', 'old', 'unconfirmed'],
+      ['q238', 'old', null],
+      ['q139', 'old', 'unconfirmed'],
+      ['q239', 'old', null],
+    ]);
+    // The count of quotes made never goes back, so no new quote takes the id of one that went.
+    expect(old.n).toBe(239);
+    expect(old.ledger).toEqual(g.merge.paid.ledger);
   });
 });
 
@@ -381,6 +433,8 @@ describe('a save whose board cannot be used keeps all three, and a fault in one 
   afterAll(() => installEngineMode(null));
   const g = rich();
   const kept = (x: R.MergeGame) => [x.merge.card, x.merge.moonPack, x.merge.paid];
+  /** The three blocks of the rich save as ANY load of it reads them, whatever became of the board: the card and the Moon Pack exactly, merge.paid with its open quote a sheet that was left. */
+  const keptLoaded = [g.merge.card, g.merge.moonPack, richLoaded(g)];
 
   it('the fresh-start fallback keeps the card, the Moon Pack and merge.paid on a new board', () => {
     const boards: ((m: Json) => void)[] = [(m) => (m.board = 'gone'), (m) => (m.chains = 'no'), (m) => (m.board = m.board.slice(0, 55)), (m) => delete m.board, (m) => (m.chains = [])];
@@ -389,7 +443,9 @@ describe('a save whose board cannot be used keeps all three, and a fault in one 
       raw.gems = 333;
       breakIt(raw.merge);
       const back = load(raw);
-      expect(kept(back), breakIt.toString()).toEqual(kept(g));
+      // The same three blocks as a load with a sound board reads: the board's fault changes nothing of them.
+      expect(kept(back), breakIt.toString()).toEqual(keptLoaded);
+      expect(kept(back), breakIt.toString()).toEqual(kept(load(copy(g))));
       // The board is a new game's; the saved Moonstones stay and the start gift is not given again.
       expect(back.merge.season).toBe(0);
       expect(back.merge.feats.tickets).toBe(0);
@@ -404,7 +460,7 @@ describe('a save whose board cannot be used keeps all three, and a fault in one 
     }
     // A merge block that holds nothing but the three.
     const only = load({ ...copy(g), merge: { card: g.merge.card, moonPack: g.merge.moonPack, paid: g.merge.paid } });
-    expect(kept(only)).toEqual(kept(g));
+    expect(kept(only)).toEqual(keptLoaded);
     // No merge block at all: a new game's three.
     const none = load({ ...copy(g), merge: undefined });
     expect(kept(none)).toEqual([R.NEW_CARD, { stones: 200, bought: 0 }, { pending: [], ledger: [], n: 0 }]);
@@ -421,7 +477,7 @@ describe('a save whose board cannot be used keeps all three, and a fault in one 
     // A new card, numbered as the purchases name it (card 3), so that no quote is moved to another card.
     expect(noCard.merge.card).toEqual({ ...R.NEW_CARD, n: 3 });
     expect(noCard.merge.moonPack).toEqual(g.merge.moonPack);
-    expect(noCard.merge.paid).toEqual(g.merge.paid);
+    expect(noCard.merge.paid).toEqual(richLoaded(g));
     expect({ ...noCard.merge, card: clean.merge.card }).toEqual(clean.merge);
     // The Moon Pack's.
     const b = copy(g);
@@ -441,7 +497,7 @@ describe('a save whose board cannot be used keeps all three, and a fault in one 
     const noBoard = reconcile(g, d);
     expect(noBoard.merge.season).toBe(0);
     expect(noBoard.merge.script).toBe('fox');
-    expect(kept(noBoard)).toEqual(kept(g));
+    expect(kept(noBoard)).toEqual(keptLoaded);
     for (const x of [noCard, noPack, noPaid, noBoard]) expect(fixtureProblems(cfg, x, { afterPlay: true })).toEqual([]);
   });
 
@@ -449,6 +505,119 @@ describe('a save whose board cannot be used keeps all three, and a fault in one 
     for (const raw of [null, undefined, 42, 'x', [], {}, { card: 'x', moonPack: [], paid: 9 }, { paid: { pending: 'x', ledger: {}, n: 'n' } }, { paid: { pending: [null, 7, {}], ledger: [null, { txId: 5 }] } }]) {
       expect(R.readKept(cfg, raw)).toEqual({ card: R.NEW_CARD, moonPack: { stones: 200, bought: 0 }, paid: { pending: [], ledger: [], n: 0 } });
     }
+  });
+});
+
+describe('at a load no sheet can be up (1.4, "At a load"): a quote saved `open` is a sheet that was left', () => {
+  beforeAll(() => installEngineMode(mergeEngineMode));
+  afterAll(() => installEngineMode(null));
+  const g = rich();
+  const brief = (p: R.PaidState) => p.pending.map((q) => [q.id, q.state, q.wait, q.told]);
+  /** The save's reader on a `merge.paid` that holds these quotes (the rich card, the rich ledger), as JSON gives them back. */
+  const read = (pending: Json[], more: Json = {}) => R.readPaid(cfg, JSON.parse(JSON.stringify({ ...g.merge.paid, pending, ...more })), g.merge.card);
+  /** A saved quote of a pack the rich ledger holds no purchase of (the Bowl; `product`: another pack), in `state`. */
+  const saved = (id: string, state: unknown, extra: Json = {}, product = P.packs[1]): Json => ({ ...quote(id, product, { kind: 'pack', stones: R.packStones(cfg, product)! }, 'open', []), state, ...extra });
+  const open = (id: string, product?: string) => saved(id, 'open', {}, product);
+  /** A sheet that was cancelled, or left at an earlier start. */
+  const left = (id: string, product?: string) => saved(id, 'old', { told: true }, product);
+  /** A purchase that waited for its answer and turned old: its line still shows. */
+  const waited = (id: string, product?: string) => saved(id, 'old', { wait: 'pending' }, product);
+  const waits = (id: string, product?: string) => saved(id, 'waiting', { wait: 'unconfirmed' }, product);
+
+  it('it is read old, of the group that was left (wait null) and told, whatever the save says of its wait and of its told mark; nothing else of it changes', () => {
+    for (const wait of [null, 'pending', 'unconfirmed', 7, 'x', undefined]) {
+      for (const told of [false, true, 'x', null, undefined]) {
+        const paid = read([saved('q11', 'open', { wait, told, known: ['store-1', 'store-2'], atMs: 1234, askedMs: 999 })], { n: 11 });
+        expect(paid.pending, `wait = ${String(wait)}, told = ${String(told)}`).toEqual([{ id: 'q11', product: P.packs[1], atMs: 1234, askedMs: 999, known: ['store-1', 'store-2'], state: 'old', wait: null, told: true, what: { kind: 'pack', stones: 260 } }]);
+        expect([paid.ledger, paid.n]).toEqual([g.merge.paid.ledger, 11]);
+      }
+    }
+    // Each of the three things, what it froze as saved; and the last step still tells it the ledger's ids of its product (amendment 3).
+    const three = [quote('q11', P.packs[5], { kind: 'pack', stones: 6500 }, 'open', ['store-1']), quote('q12', P.moonPack, { kind: 'moonPack', shown: 412 }, 'open', []), quote('q13', P.moonCard, { kind: 'moonCard', card: 2 }, 'open', ['tx-c'])];
+    expect(read(three, { n: 13 }).pending).toEqual([
+      { ...three[0], ...LEFT },
+      { ...three[1], ...LEFT, known: ['tx-b'] },
+      { ...three[2], ...LEFT, known: ['tx-c', 'tx-d', 'tx-e'] },
+    ]);
+  });
+
+  it('only `open` is read so: a waiting quote is read waiting, an old one as it is, each with its wait and its told mark; an unreadable state is old and keeps both too', () => {
+    for (const wait of [null, 'pending', 'unconfirmed'] as const) {
+      for (const told of [false, true]) {
+        expect(brief(read([saved('q11', 'waiting', { wait, told })]))).toEqual([['q11', 'waiting', wait, told]]);
+        expect(brief(read([saved('q11', 'old', { wait, told })]))).toEqual([['q11', 'old', wait, told]]);
+        for (const state of ['OPEN', 'opened', ' open', 'left', '', 0, null, ['open'], { state: 'open' }]) expect(brief(read([saved('q11', state, { wait, told })])), JSON.stringify(state)).toEqual([['q11', 'old', wait, told]]);
+      }
+    }
+  });
+
+  it('it stays matchable and stands for nothing: a purchase paid at that sheet is granted to it as a later arrival, with a receipt to show', () => {
+    const back = load(copy(g));
+    const handful = P.packs[0];
+    expect(back.merge.paid.pending[0]).toEqual({ ...g.merge.paid.pending[0], ...LEFT });
+    // It stood while its sheet was up; after the load nothing stands for it and no line shows.
+    expect([R.standingQuotes(g, handful), R.standingQuotes(back, handful)]).toEqual([1, 0]);
+    expect(R.paidView(cfg, back, handful, FIXTURE_NOW)).toEqual({ standing: 0, waiting: false, lapsed: false, refusal: null });
+    expect(R.quoteKept(back, handful)).toBe(true);
+    // The transaction of that sheet, dated after the quote was asked: this quote's, at what it froze, unseen (a receipt tells it).
+    const paid = R.grantPaid(cfg, back, { productId: handful, txId: 'tx-at-the-sheet', purchasedMs: FIXTURE_NOW - 5 * HOUR, own: null });
+    expect(paid.gems).toBe(back.gems + 80);
+    expect(paid.merge.paid.pending.map((q) => q.id)).toEqual(['q5', 'q6', 'q9']);
+    expect(paid.merge.paid.ledger[5]).toEqual({ txId: 'tx-at-the-sheet', product: handful, quote: 'q3', what: { kind: 'pack', stones: 80 }, purchasedMs: FIXTURE_NOW - 5 * HOUR, gave: { stones: 80, sparks: 0, card: null, banked: false, readyStones: 0, readySparks: 0 }, seen: false });
+    expect(R.paidUnseen(cfg, paid).map((r) => r.txId)).toEqual(['tx-b', 'tx-c', 'tx-at-the-sheet']);
+    expect(fixtureProblems(cfg, paid, { afterPlay: true })).toEqual([]);
+    // What it knew at Buy, and a purchase the store dates before it was asked, are no more its own than before the load.
+    for (const a of [{ txId: 'store-1', purchasedMs: null }, { txId: 'tx-a', purchasedMs: null }, { txId: 'tx-history', purchasedMs: FIXTURE_NOW - 30 * HOUR }]) expect(R.grantPaid(cfg, back, { productId: handful, own: null, ...a }), a.txId).toBe(back);
+  });
+
+  it('the old quotes a load makes obey the bound of their group: of a product the sheets that were left keep their newest three, and the oldest goes', () => {
+    const ids = (p: R.PaidState) => p.pending.map((q) => q.id);
+    // Three sheets that were cancelled or left before, and a fourth the save holds open.
+    const four = read([left('q11'), left('q12'), left('q13'), open('q14')], { n: 14 });
+    expect(brief(four)).toEqual([['q12', 'old', null, true], ['q13', 'old', null, true], ['q14', 'old', null, true]]);
+    // Three that stood open in the running game (the rules let no more stand): all three are kept, none stands.
+    expect(brief(read([open('q11'), open('q12'), open('q13')], { n: 13 }))).toEqual([['q11', 'old', null, true], ['q12', 'old', null, true], ['q13', 'old', null, true]]);
+    // Three that were left and three open: the three that were open are the newest.
+    expect(ids(read([left('q11'), left('q12'), left('q13'), open('q14'), open('q15'), open('q16')], { n: 16 }))).toEqual(['q14', 'q15', 'q16']);
+    // The quotes that WAITED are another group: a sheet that was left never pushes one of them out, nor they one of it; a
+    // quote that still waits is in neither.
+    const mixed = read([waited('q11'), waited('q12'), waited('q13'), left('q14'), waits('q15'), open('q16'), open('q17'), open('q18')], { n: 18 });
+    expect(brief(mixed)).toEqual([
+      ['q11', 'old', 'pending', false],
+      ['q12', 'old', 'pending', false],
+      ['q13', 'old', 'pending', false],
+      ['q15', 'waiting', 'unconfirmed', false],
+      ['q16', 'old', null, true],
+      ['q17', 'old', null, true],
+      ['q18', 'old', null, true],
+    ]);
+    // Each product is counted by itself.
+    const jar = P.packs[2];
+    expect(ids(read([open('q11'), left('q12', jar), open('q13'), left('q14', jar), open('q15'), left('q16', jar), open('q17'), open('q18', jar)], { n: 18 }))).toEqual(['q13', 'q14', 'q15', 'q16', 'q17', 'q18']);
+    // The count of quotes made never goes back: the next quote's id is a new one, not the one that went.
+    expect(four.n).toBe(14);
+    const next = R.quotePaid(cfg, { ...g, merge: { ...g.merge, paid: four } }, P.packs[1], FIXTURE_NOW, [], FIXTURE_NOW);
+    expect(ids(next.merge.paid)).toEqual(['q12', 'q13', 'q14', 'q15']);
+    // What the reader gives is what `paidAsLoaded` says, and a second load of it is itself.
+    for (const quotes of [[left('q11'), left('q12'), left('q13'), open('q14')], [waited('q11'), waited('q12'), waited('q13'), left('q14'), waits('q15'), open('q16'), open('q17'), open('q18')]]) {
+      const raw = { ...g.merge.paid, pending: quotes, n: 18 } as unknown as R.PaidState;
+      const once = R.readPaid(cfg, JSON.parse(JSON.stringify(raw)), g.merge.card);
+      expect(once).toEqual(paidAsLoaded(raw));
+      expect(R.readPaid(cfg, JSON.parse(JSON.stringify(once)), g.merge.card)).toEqual(once);
+    }
+  });
+
+  it('it is the rules\' own bound, as in play: a group the save holds fuller than three (no rule makes such a save) is cut as the next quote to turn old would cut it', () => {
+    const five = [left('q11'), left('q12'), left('q13'), left('q14'), left('q15')];
+    const fourWaited = [waited('q21'), waited('q22'), waited('q23'), waited('q24')];
+    const loaded = read([...five, ...fourWaited], { n: 25 });
+    expect(loaded.pending.map((q) => q.id)).toEqual(['q13', 'q14', 'q15', 'q22', 'q23', 'q24']);
+    // In play: the same lists, and one sheet of another product is cancelled.
+    const jar = P.packs[2];
+    const at = FIXTURE_NOW - HOUR;
+    const running: R.MergeGame = { ...g, merge: { ...g.merge, paid: { ...g.merge.paid, pending: [...five, ...fourWaited, { ...open('q26', jar), atMs: at }] as unknown as R.PendingQuote[], n: 26 } } };
+    const cancelled = R.settlePaid(cfg, running, 'cancelled', { product: jar, atMs: at });
+    expect(cancelled.merge.paid.pending.map((q) => q.id)).toEqual(['q13', 'q14', 'q15', 'q22', 'q23', 'q24', 'q26']);
   });
 });
 

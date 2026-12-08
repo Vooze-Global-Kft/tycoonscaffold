@@ -259,8 +259,8 @@ export const S = {
     oneTime: 'One time',
     free: 'Free',
     yours: 'Yours',
+    /** The largest pack's ribbon, alone: its "+N %" is a second small ribbon beside its amount. */
     best: 'Most stones',
-    bestBonus: (pct: number) => `Most stones +${pct}%`,
     /** A pack's extra Moonstones over the smallest pack's rate, at the listed prices. */
     bonus: (pct: number) => `+${pct}%`,
     /** Under the packs: what "+ %" is measured against (the smallest pack's name comes from game.json). */
@@ -331,8 +331,9 @@ export const S = {
     stonesGot: (n: string) => `+${n} Moonstones`,
     sparksGot: (n: number) => `+${n} Lucky Sparks`,
     coinsGot: (coins: string) => `+${coins}`,
-    /** Accessibility: a price in Moonstones. */
+    /** Accessibility: a price in Moonstones, and the same with what it is in money ("30 Moonstones, about $0.37"). */
     stonesPrice: (n: number) => `${n} Moonstones`,
+    stonesPriceAbout: (n: number, money: string) => `${n} Moonstones, about ${money}`,
   },
   // ===== the Loyalty Card and the Moon Card (M61; docs/design/market-round2.md 3, 5.1 to 5.3) ====
   // Word rules (strings.test.ts holds them): nothing in this section says earned, missing, lost,
@@ -457,6 +458,8 @@ export const S = {
     asking: 'Asking the store...',
     /** A day after a purchase got no answer the button works again: said beside it, so a second Buy is a choice. */
     standingNote: 'An earlier purchase has no answer yet. Buying again is a second purchase.',
+    /** The same under a row of packs, where the line must name its pack (the title from game.json). */
+    standingFor: (product: string) => `${product}: an earlier purchase has no answer yet. Buying again is a second purchase.`,
     /** While the store has not answered: on a pack's card, and in full on the Moon Pack's card and at the Moon Card's foot. */
     waiting: 'Waiting',
     waitingLong: 'Waiting for the store\'s answer. Nothing is added until it confirms. Keep the game on this phone until it arrives.',
@@ -483,6 +486,8 @@ export const S = {
     listWaiting: 'Waiting for the store\'s answer',
     listLapsed: 'Has not arrived',
     listGave: (what: string) => `Gave ${what}`,
+    /** A Moon Card put on its card gave nothing into the purse at once: it made the Moon side of the rewards already reached claimable. */
+    listReady: (what: string) => `Made ${what} ready to claim`,
     listKept: 'Kept for the next card',
     listMoonCard: (card: number) => `For card ${card}`,
     /** A date as the list prints it: "2 Dec 2026". */

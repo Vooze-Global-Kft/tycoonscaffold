@@ -311,14 +311,17 @@ export type PaidWhat = { kind: 'pack'; stones: number } | { kind: 'moonPack'; sh
 /**
  * A quote: what the mode saved before the store's sheet opened for a consumable (section 1.4, after
  * RULING 15 of docs/design/yard-decisions.md). A transaction is granted only to a quote, once, by
- * its id. `open` from Buy until the sheet's outcome; `waiting` when the store answered pending or
+ * its id. `open` from Buy until the sheet's outcome, in the running app only: at a load no sheet
+ * can be up, so a save never gives one back (the reader, ./repairKept.ts, reads a quote saved `open`
+ * as `old`: the app was closed or died at that sheet). `waiting` when the store answered pending or
  * with an error that does not prove nothing was charged; `old` once 72 store hours passed with no
- * answer, and at once when the sheet was cancelled or the store declined: an old quote no longer
- * stands (it counts for nothing a screen shows) but keeps its place and is matched like a standing
- * one, because nothing is deleted by time (amendment 1). Old quotes are kept in two groups a
- * product, each of at most three: those that were waiting when they turned old (`wait` is not null:
- * a charge may be on its way, and their one line shows until `told`), and the others (`wait` null: a
- * sheet that was left or cancelled; `told` from the start, never shown).
+ * answer, at once when the sheet was cancelled or the store declined, and at the next start when
+ * the sheet was still up as the game was saved: an old quote no longer stands (it counts for
+ * nothing a screen shows) but keeps its place and is matched like a standing one, because nothing
+ * is deleted by time (amendment 1). Old quotes are kept in two groups a product, each of at most
+ * three: those that were waiting when they turned old (`wait` is not null: a charge may be on its
+ * way, and their one line shows until `told`), and the others (`wait` null: a sheet that was left
+ * or cancelled; `told` from the start, never shown).
  */
 export interface PendingQuote {
   /** `q<n>`, n the count of quotes made when this one was (`PaidState.n`). */
@@ -774,7 +777,7 @@ export interface CardView {
   /** The Moon side of the rewards not yet reached. */
   moonLaterStones: number;
   moonLaterSparks: number;
-  /** How many purchases of the Moon Card stand (quotes open or waiting): above 0, one is on its way. */
+  /** How many purchases of the Moon Card stand (quotes open or waiting): above 0, one is on its way. A sheet the app was closed at stands for nothing after the next start (it is read as a sheet that was left). */
   standing: number;
   /** "Next card" would close a Moon side: the card is full, has no Moon Card, and the game sells one. */
   nextLeavesMoon: boolean;
@@ -817,7 +820,7 @@ export interface MoonPackView {
   /** How many were bought; `first`: this one began with something in it (`start` above 0 and none bought). */
   bought: number;
   first: boolean;
-  /** A purchase of it stands (a quote open or waiting). */
+  /** A purchase of it stands (a quote open or waiting; after a start, waiting only). */
   standing: boolean;
 }
 

@@ -10,6 +10,9 @@
  * - a pack is given once, with the Moonstones of its product, whoever lists its transaction again;
  * - a purchase that is answered later (an approval, a start after the app was closed at the sheet,
  *   a sheet the store called cancelled) is given when the store delivers it, and told by a receipt;
+ * - a quote whose sheet was up when the app was closed is read by the next start as a sheet that
+ *   was left (at a load no sheet can be up): nothing stands or shows for it, three of them refuse
+ *   no Buy, and it is matched all the same;
  * - nothing is given without a quote of this save, for an id a quote knew, or for a purchase dated
  *   before the quote was asked; Restore gives no consumable;
  * - a Buy the rules refuse reads no listing and shows no sheet;
@@ -616,9 +619,12 @@ describe('a pack of Moonstones is granted once, by its transaction (1.4, 1.5)', 
     const a = await start();
     const gems = a.game().gems;
     const saved = await killAtSheet(() => a.actions.buyPack(HANDFUL));
-    expect(saved.merge.paid.pending.map((q) => q.known)).toEqual([[]]);
+    expect(saved.merge.paid.pending.map((q) => [q.id, q.state, q.known])).toEqual([['q1', 'open', []]]);
     const b = await start();
-    expect(b.view(HANDFUL).standing).toBe(1);
+    // No sheet can be up at a start: the quote the kill left is a sheet that was left. It is kept, old and silent, every
+    // other field as it was saved, and nothing stands for it (no line says an earlier purchase has no answer yet).
+    expect(b.game().merge.paid.pending).toEqual([{ ...saved.merge.paid.pending[0], state: 'old', told: true }]);
+    expect(b.view(HANDFUL)).toEqual({ standing: 0, waiting: false, lapsed: false, refusal: null });
     // Restore: the store names every product of the account's history, and its listener reports that history.
     h.restoreIds = [HANDFUL, AWNINGS];
     expect(await b.useGame.getState().restorePurchases()).toBe(1);
@@ -628,13 +634,78 @@ describe('a pack of Moonstones is granted once, by its transaction (1.4, 1.5)', 
     // The old pack is not this quote's: the store dates it before the quote was asked.
     expect(b.game().gems).toBe(gems);
     expect(b.ledger()).toEqual([]);
-    // The purchase the kill interrupted, once the store delivers it, is this quote's.
+    expect(b.game().merge.paid.pending.map((q) => [q.id, q.state, q.wait, q.told])).toEqual([['q1', 'old', null, true]]);
+    // The purchase the kill interrupted, once the store delivers it, is this quote's: given, and told by its receipt.
     arrives('tx-interrupted', HANDFUL);
     expect(b.game().gems).toBe(gems + 80);
     expect(b.ledger()).toEqual(['tx-interrupted']);
+    expect(b.game().merge.paid.pending).toEqual([]);
+    expect(b.receipts()).toMatchObject([{ txId: 'tx-interrupted', product: HANDFUL, kind: 'pack', ...NOTHING, stones: 80 }]);
     // A second Restore finds nothing more.
     expect(await b.useGame.getState().restorePurchases()).toBe(0);
     expect(b.game().gems).toBe(gems + 80);
+  });
+
+  it('the app closed at the sheet with nothing paid: the next start reads the quote as a sheet that was left; nothing stands or shows for it, three such sheets refuse no Buy, and a purchase finished after all is still given', async () => {
+    let a = await start();
+    const gems = a.game().gems;
+    for (let n = 1; n <= 3; n++) {
+      // The sheet is up, the purchase stands (the app runs) ...
+      const saved = await killAtSheet(() => a.actions.buyPack(HANDFUL));
+      expect(saved.merge.paid.pending.at(-1)).toMatchObject({ id: `q${n}`, product: HANDFUL, state: 'open', wait: null, told: false });
+      expect(a.view(HANDFUL), `sheet ${n} is up`).toMatchObject({ standing: 1, waiting: false, lapsed: false, refusal: null });
+      // ... and the app is closed at it. An hour later it is started again.
+      vi.setSystemTime(T0 + n * HOUR);
+      a = await start();
+      // No purchase stands: the button sells, with no line under it; nothing arrived and nothing is said.
+      expect(a.view(HANDFUL), `after sheet ${n}`).toEqual({ standing: 0, waiting: false, lapsed: false, refusal: null });
+      expect(a.game().merge.paid.pending.map((q) => [q.id, q.state, q.wait, q.told]), `after sheet ${n}`).toEqual(Array.from({ length: n }, (_, i) => [`q${i + 1}`, 'old', null, true]));
+      expect(a.receipts()).toEqual([]);
+      expect(a.notices()).toEqual([]);
+      expect(a.game().gems).toBe(gems);
+    }
+    expect(h.sheets).toEqual([HANDFUL, HANDFUL, HANDFUL]);
+    // The fourth Buy is sold like the first.
+    h.purchase = sheet.pays('tx-4');
+    h.logged = [];
+    expect(await a.actions.buyPack(HANDFUL)).toEqual({ outcome: 'granted', gave: { ...NOTHING, stones: 80 }, refusal: null });
+    expect(h.logged.filter(([name]) => name === 'paid_refused')).toEqual([]);
+    expect(a.game().merge.paid.ledger.map((e) => [e.txId, e.quote, e.seen])).toEqual([['tx-4', 'q4', true]]);
+    // The purchase of the second sheet was finished in the phone's settings after all: it is given, and a receipt tells it.
+    arrives('tx-2', HANDFUL, T0 + HOUR + 60_000);
+    expect(a.game().gems).toBe(gems + 160);
+    expect(a.ledger()).toEqual(['tx-4', 'tx-2']);
+    expect(a.receipts()).toMatchObject([{ txId: 'tx-2', product: HANDFUL, kind: 'pack', ...NOTHING, stones: 80 }]);
+    // Once, whoever lists it again.
+    deliver();
+    await flush();
+    const b = await start();
+    expect(b.game().gems).toBe(gems + 160);
+    expect(b.ledger()).toEqual(['tx-4', 'tx-2']);
+    expect(b.view(HANDFUL)).toEqual({ standing: 0, waiting: false, lapsed: false, refusal: null });
+  });
+
+  it('a fourth sheet that was left: the three newest quotes are kept (the oldest goes), and the purchases of those three are still given', async () => {
+    let a = await start();
+    const gems = a.game().gems;
+    for (let n = 1; n <= 4; n++) {
+      await killAtSheet(() => a.actions.buyPack(BOWL));
+      vi.setSystemTime(T0 + n * HOUR);
+      a = await start();
+    }
+    expect(a.game().merge.paid.pending.map((q) => [q.id, q.state, q.wait, q.told, q.askedMs - T0])).toEqual([
+      ['q2', 'old', null, true, HOUR],
+      ['q3', 'old', null, true, 2 * HOUR],
+      ['q4', 'old', null, true, 3 * HOUR],
+    ]);
+    expect(a.game().merge.paid.n).toBe(4);
+    expect(a.view(BOWL)).toEqual({ standing: 0, waiting: false, lapsed: false, refusal: null });
+    // The store delivers the purchases of the last three sheets, the newest first.
+    for (const n of [4, 3, 2]) arrives(`tx-${n}`, BOWL, T0 + (n - 1) * HOUR + 60_000);
+    expect(a.game().gems).toBe(gems + 3 * 260);
+    expect(a.ledger()).toEqual(['tx-4', 'tx-3', 'tx-2']);
+    expect(a.game().merge.paid.pending).toEqual([]);
+    expect(a.receipts().map((r) => r.txId)).toEqual(['tx-4', 'tx-3', 'tx-2']);
   });
 });
 
@@ -864,7 +935,8 @@ describe('the Moon Card (section 3.2; the four cases of 1.4)', () => {
     expect(a.game().gems).toBe(g0.gems);
     expect(a.game().merge.card).toEqual(card(510, { claimedFree: 11, moon: true }));
     expect(a.cardView()).toMatchObject({ moon: true, waiting: 11, claimStones: 405, claimSparks: 4 });
-    expect(h.logged.filter(([name]) => name === 'moon_card')).toEqual([['moon_card', { card: 1, at_once: false, banked: false }]]);
+    // The Buy's own event: the card it went to, and what entered the purse at once with it (nothing: the rewards wait on Claim).
+    expect(h.logged.filter(([name]) => name === 'moon_card')).toEqual([['moon_card', { card: 1, at_once: false, banked: false, stones: 0, sparks: 0 }]]);
     expect(h.logged.filter(([name]) => name === 'stones_earn')).toEqual([]);
     await flush();
     expect(onDisk().merge.card.moon).toBe(true);
@@ -922,7 +994,8 @@ describe('the Moon Card (section 3.2; the four cases of 1.4)', () => {
     expect(a.receipts()).toMatchObject([{ txId: 'tx-moon-card', product: MOON_CARD, kind: 'moonCard', stones: 1200, sparks: 15, card: 1, banked: false, readyStones: 0, readySparks: 0 }]);
     h.logged = [];
     expect(a.actions.markPaidSeen('tx-moon-card')).toBe(true);
-    expect(h.logged).toEqual([['moon_card', { card: 1, at_once: true, banked: false, late: true }]]);
+    // The late event carries what entered the purse at once: the whole Moon side of the card that was left (the receipt's own figures).
+    expect(h.logged).toEqual([['moon_card', { card: 1, at_once: true, banked: false, stones: 1200, sparks: 15, late: true }]]);
   });
 
   it('paid twice for one card: the second is kept, and the next card starts with it', async () => {
@@ -940,7 +1013,8 @@ describe('the Moon Card (section 3.2; the four cases of 1.4)', () => {
     expect(a.receipts()).toMatchObject([{ txId: 'tx-a', product: MOON_CARD, kind: 'moonCard', stones: 0, sparks: 0, card: null, banked: true, readyStones: 0, readySparks: 0 }]);
     h.logged = [];
     expect(a.actions.markPaidSeen('tx-a')).toBe(true);
-    expect(h.logged).toEqual([['moon_card', { card: 1, at_once: false, banked: true, late: true }]]);
+    // A Moon Card that is kept put nothing in the purse.
+    expect(h.logged).toEqual([['moon_card', { card: 1, at_once: false, banked: true, stones: 0, sparks: 0, late: true }]]);
     expect(a.actions.claimCard()).toBe(true);
     h.logged = [];
     expect(a.actions.nextCard()).toBe(true);
@@ -969,6 +1043,66 @@ describe('the Moon Card (section 3.2; the four cases of 1.4)', () => {
       ends.push([a.game().gems - g0.gems, a.game().merge.luckySparks - g0.merge.luckySparks]);
     }
     expect(ends).toEqual([[1300, 21], [1300, 21], [1300, 21]]);
+  });
+
+  it('the event `moon_card` carries what entered the purse at once with the purchase: nothing for a Moon Card put on its card, that card\'s whole Moon side when the card was left, for the Buy\'s own event and for the late one', async () => {
+    const moonCards = () => h.logged.filter(([name]) => name === 'moon_card').map(([, params]) => params);
+    // The Buy's own, the card left under the sheet (should a phone let the game be played under the store's sheet): the
+    // quote was made for card 1, "Next card" is pressed, the sheet answers. Card 1's whole Moon side is paid at once.
+    const a = await start();
+    a.play({ card: card(1700, { claimedFree: 30 }) });
+    const g0 = a.game();
+    const { up, answer } = heldSheet();
+    const buying = a.actions.buyMoonCard();
+    await up;
+    expect(a.actions.nextCard()).toBe(true);
+    h.txs.push(tx('tx-under-the-sheet', MOON_CARD));
+    answer({ ok: true, txId: 'tx-under-the-sheet', purchasedMs: T0, listed: [...h.txs], requestMs: T0 });
+    expect(await buying).toEqual({ outcome: 'granted', gave: { stones: 1200, sparks: 15, card: 1, banked: false, readyStones: 0, readySparks: 0 }, refusal: null });
+    expect([a.game().gems - g0.gems, a.game().merge.luckySparks - g0.merge.luckySparks]).toEqual([1200, 15]);
+    expect(a.game().merge.card).toEqual(card(50, { n: 2 }));
+    expect(moonCards()).toEqual([{ card: 1, at_once: true, banked: false, stones: 1200, sparks: 15 }]);
+    // Those Moonstones are the card's: never logged as bought Moonstones.
+    expect(h.logged.filter(([name]) => name === 'stones_earn')).toEqual([]);
+    // The late one, still on its card: approved while card 2 is being filled, two rewards reached. Nothing enters the purse
+    // (it becomes claimable), and the event says so.
+    h.logged = [];
+    h.purchase = sheet.waits;
+    expect((await a.actions.buyMoonCard()).outcome).toBe('pending');
+    arrives('tx-approved', MOON_CARD);
+    expect(a.receipts()).toMatchObject([{ txId: 'tx-approved', kind: 'moonCard', stones: 0, sparks: 0, card: 2, banked: false, readyStones: 70, readySparks: 0 }]);
+    expect(moonCards()).toEqual([]);
+    expect(a.actions.markPaidSeen('tx-approved')).toBe(true);
+    expect(moonCards()).toEqual([{ card: 2, at_once: false, banked: false, stones: 0, sparks: 0, late: true }]);
+    // Every figure of every event is a number or a boolean (an analytics parameter is never null).
+    for (const params of moonCards()) for (const v of Object.values(params)) expect(['number', 'boolean']).toContain(typeof v);
+  });
+
+  it('the app closed at the Moon Card\'s sheet on a full card: after the start no Moon Card is "on its way" (nothing may have been paid); "Next card" is taken; the purchase, delivered after all, pays that card\'s whole Moon side at once', async () => {
+    const a = await start();
+    a.play({ card: card(1700, { claimedFree: 30 }) });
+    const saved = await killAtSheet(() => a.actions.buyMoonCard());
+    expect(saved.merge.paid.pending).toMatchObject([{ id: 'q1', product: MOON_CARD, state: 'open', what: { kind: 'moonCard', card: 1 } }]);
+    // With the sheet up the card's screen says a Moon Card is on its way (5.3 reads `standing`).
+    expect(a.cardView()).toMatchObject({ full: true, moon: false, standing: 1, nextLeavesMoon: true });
+    const b = await start();
+    // After the start it does not: the sheet was left, and nothing may have been paid at it. The Moon Card is for sale as before.
+    expect(b.cardView()).toMatchObject({ full: true, moon: false, standing: 0, nextLeavesMoon: true });
+    expect(b.view(MOON_CARD)).toEqual({ standing: 0, waiting: false, lapsed: false, refusal: null });
+    expect(b.game().merge.paid.pending.map((q) => [q.id, q.state, q.wait, q.told, q.what])).toEqual([['q1', 'old', null, true, { kind: 'moonCard', card: 1 }]]);
+    const g0 = b.game();
+    expect(b.actions.nextCard()).toBe(true);
+    expect(b.game().merge.card).toEqual(card(50, { n: 2 }));
+    // The purchase was paid at that sheet after all, and the store delivers it now: card 1 was left, so its whole Moon side
+    // is paid at once; card 2 keeps its own; a receipt tells it, and its event is logged when the receipt is closed.
+    arrives('tx-moon-card', MOON_CARD);
+    expect([b.game().gems - g0.gems, b.game().merge.luckySparks - g0.merge.luckySparks]).toEqual([1200, 15]);
+    expect(b.game().merge.card).toEqual(card(50, { n: 2 }));
+    expect(b.game().merge.paid.pending).toEqual([]);
+    expect(b.receipts()).toMatchObject([{ txId: 'tx-moon-card', product: MOON_CARD, kind: 'moonCard', stones: 1200, sparks: 15, card: 1, banked: false, readyStones: 0, readySparks: 0 }]);
+    h.logged = [];
+    expect(b.actions.markPaidSeen('tx-moon-card')).toBe(true);
+    expect(h.logged).toEqual([['moon_card', { card: 1, at_once: true, banked: false, stones: 1200, sparks: 15, late: true }]]);
   });
 
   it('"Next card" pressed while the store is still being asked: no quote and no sheet for another card than the one the sentence described', async () => {
@@ -1233,6 +1367,15 @@ describe('many purchases in a random order on the real store (1.4: nothing given
       for (const id of THINGS) {
         expect(g.merge.paid.pending.filter((q) => q.product === id).length, `${when}: quotes of ${id}`).toBe(count(model.made, id) - count(model.given, id));
         expect(a.view(id).standing, when).toBeLessThanOrEqual(3);
+      }
+      // Between two steps no sheet is up: every sheet has answered, or the app was killed at it and started again, and a
+      // start reads the quote of such a sheet as a sheet that was left. So no quote is ever `open` here, only the
+      // purchases that wait for the store stand, and the silent quotes (left, cancelled, refused) show nothing.
+      expect(g.merge.paid.pending.filter((q) => q.state === 'open').map((q) => q.id), `${when}: a quote with no sheet up`).toEqual([]);
+      for (const id of THINGS) {
+        const quotes = g.merge.paid.pending.filter((q) => q.product === id);
+        expect(a.view(id).standing, `${when}: ${id} stands`).toBe(quotes.filter((q) => q.state === 'waiting').length);
+        expect(a.view(id).lapsed, `${when}: ${id} shows its line`).toBe(quotes.some((q) => q.state === 'old' && q.wait !== null && !q.told));
       }
       // The Moon Pack holds what play put in since the last one was bought.
       expect(g.merge.moonPack, when).toEqual({ stones: model.moonPack, bought: ledger.filter((e) => e.what.kind === 'moonPack').length });

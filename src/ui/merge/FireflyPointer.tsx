@@ -188,7 +188,8 @@ function useFirefly(layout: MergeLayout): { hint: FireflyHint; path: HintPath } 
         setShown((prev) => (!hint || !path ? null : prev && prev.hint.id === hint.id && samePath(prev.path, path) ? prev : { hint, path }));
         return;
       }
-      const hint = fireflyHint(cfg, g, { sheetOpen: ui.sheet !== null || ui.spoke !== null, armed: ui.armed !== null || ui.chip !== null, fingerDown: ui.fingerDown, idleMs });
+      // `cardChip`: the Loyalty Card's chip is on the bar now (its key is registered), for the card's one hint (hintScript.ts `cardPointer`).
+      const hint = fireflyHint(cfg, g, { sheetOpen: ui.sheet !== null || ui.spoke !== null, armed: ui.armed !== null || ui.chip !== null, fingerDown: ui.fingerDown, idleMs, cardChip: targets.get('loyalty') !== null });
       const path = hint ? hintPath(hint, (k) => rectFor(layoutRef.current, k)) : null;
       setShown((prev) => {
         if (!hint || !path) return null;

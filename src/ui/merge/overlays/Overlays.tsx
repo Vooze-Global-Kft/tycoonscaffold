@@ -10,6 +10,7 @@ import type { MergeLayout } from '../layout';
 // ===== BARS (bars and sheets package) =====
 import { applySheetDevParams } from '../sheets/dev';
 import { GiftSheet } from '../sheets/GiftSheet';
+import { PurchasesSheet } from '../sheets/PurchasesSheet';
 import { SettingsSheet } from '../sheets/SettingsSheet';
 import { ShutterSheet } from '../sheets/ShutterSheet';
 import { StallSheet } from '../sheets/StallSheet';
@@ -36,6 +37,7 @@ export function Overlays({ layout }: { layout: MergeLayout }) {
       <TicketSheet />
       <GiftSheet />
       <SettingsSheet />
+      <PurchasesSheet />
       <WelcomeSheet />
       {/* ===== end BARS ===== */}
       {/* ===== SPOKES ===== */}
@@ -44,7 +46,7 @@ export function Overlays({ layout }: { layout: MergeLayout }) {
       {/* ===== PLATFORM ===== */}
       <PlatformLayer layout={layout} />
       {/* ===== end PLATFORM ===== */}
-      {/* Above everything here: what a purchase gave, or why it did not go through (the store's notices). */}
+      {/* Above everything here, one plate at a time: the store's notices, the screens' own sentences, the receipt of a purchase that arrived late. */}
       <Notices />
     </>
   );

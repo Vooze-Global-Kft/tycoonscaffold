@@ -8,11 +8,11 @@ import { describe, expect, it, vi } from 'vitest';
 
 // The art kit's tag box is plain arithmetic; its module only needs Skia's names, not a canvas.
 vi.mock('@shopify/react-native-skia', () => ({ Skia: {}, BlendMode: {}, PaintStyle: {}, StrokeCap: {}, StrokeJoin: {}, TileMode: {}, ClipOp: {}, FillType: {}, PathOp: {} }));
-import { freshState, mergeTestConfig } from '../../engine/fixtures/merge';
+import { freshState, mergeSellingConfig, mergeState, mergeTestConfig } from '../../engine/fixtures/merge';
 import * as R from '../../engine/merge';
 import { runMergeBot } from '../../engine/merge/bot';
 import { shutterTag } from './art/street.draw';
-import { anchorOf, currentStep, newStallPointer, purchasesMade, fireflyHint, FIREFLY_REACH, GUIDED_FALLBACK_MS, GUIDED_STEPS, hintPath, IDLE_MS, layoutRect, QUIET_MS, stepDone, type FireflyUi, type GuidedStep } from './hintScript';
+import { anchorOf, CARD_HINT_MS, cardPointer, currentStep, newStallPointer, purchasesMade, fireflyHint, FIREFLY_REACH, GUIDED_FALLBACK_MS, GUIDED_STEPS, hintPath, IDLE_MS, layoutRect, QUIET_MS, stepDone, type FireflyUi, type GuidedStep } from './hintScript';
 import { cellRect, mergeLayout } from './layout';
 
 const cfg = mergeTestConfig();
@@ -211,3 +211,87 @@ describe('after a stall opens, the firefly shows its first goods (player review:
   });
 });
 
+
+describe("the Loyalty Card's one hint (market-round2.md 5.2)", () => {
+  const sell = mergeSellingConfig();
+  const tiers = sell.merge.shop.card.tiers;
+  /** A game past its guided steps (a later season) with the card as described. */
+  const withCard = (card: Partial<R.CardState>, tickets = 100) => mergeState(sell, { clock: 600, season: 1, feats: { tickets, seasonsClosed: 1 }, card });
+  const at = (ms: number, cardChip: boolean): FireflyUi => ({ ...idle(ms), cardChip });
+
+  it('while card 1 has a reward to claim and none was ever claimed, the idle firefly points at the chip; at the Shop tile when the chip is absent', () => {
+    const g = withCard({ marks: tiers[0].at });
+    expect(currentStep(g)).toBeNull();
+    expect(R.cardView(sell, g).first).toBe(true);
+    expect(cardPointer(sell, g, true)).toEqual({ id: 'card:first', kind: 'point', to: 'loyalty', guided: false });
+    expect(fireflyHint(sell, g, at(IDLE_MS, true))).toEqual({ id: 'card:first', kind: 'point', to: 'loyalty', guided: false });
+    expect(fireflyHint(sell, g, at(IDLE_MS, false))?.to).toBe('button:shop');
+    // A caller that does not say whether the chip is on the bar is sent to the tile, which is always there.
+    expect(fireflyHint(sell, g, idle(IDLE_MS))?.to).toBe('button:shop');
+  });
+
+  it('only after the usual rest, and never while the hand is busy or a sheet is open', () => {
+    const g = withCard({ marks: tiers[0].at });
+    expect(fireflyHint(sell, g, at(IDLE_MS - 1, true))).toBeNull();
+    expect(fireflyHint(sell, g, at(QUIET_MS, true))).toBeNull();
+    expect(fireflyHint(sell, g, { ...at(IDLE_MS, true), sheetOpen: true })).toBeNull();
+    expect(fireflyHint(sell, g, { ...at(IDLE_MS, true), armed: true })).toBeNull();
+    expect(fireflyHint(sell, g, { ...at(IDLE_MS, true), fingerDown: true })).toBeNull();
+  });
+
+  it('it has the first flight of an idle spell, then the rules\' own hint returns (and it stays while they have none)', () => {
+    const g = withCard({ marks: tiers[0].at });
+    const rules = R.hintsFor(sell, g, {});
+    expect(fireflyHint(sell, g, at(IDLE_MS + CARD_HINT_MS - 1, true))?.id).toBe('card:first');
+    const later = fireflyHint(sell, g, at(IDLE_MS + CARD_HINT_MS, true));
+    if (rules[0]) expect(later?.id).toBe(rules[0].id);
+    else expect(later?.id).toBe('card:first');
+  });
+
+  it('it stops for good with the first claim: the state says so, also on a later card and after a reload', () => {
+    const waiting = withCard({ marks: tiers[2].at });
+    const claimed = R.claimCard(sell, waiting);
+    expect(claimed).not.toBe(waiting);
+    expect(cardPointer(sell, claimed, true)).toBeNull();
+    expect(fireflyHint(sell, claimed, at(IDLE_MS, true))?.id).not.toBe('card:first');
+    // More rewards reached later on card 1: something waits again, but a claim was made once.
+    const more = { ...claimed, merge: { ...claimed.merge, card: { ...claimed.merge.card, marks: tiers[5].at } } };
+    expect(R.cardView(sell, more).waiting).toBeGreaterThan(0);
+    expect(cardPointer(sell, more, true)).toBeNull();
+    // A next card starts with both counters at 0: it is not card 1, so nothing points.
+    expect(cardPointer(sell, withCard({ n: 2, marks: tiers[0].at }), true)).toBeNull();
+  });
+
+  it('nothing before a reward is reached, before the card has started, or in a game without a card', () => {
+    expect(cardPointer(sell, withCard({ marks: tiers[0].at - 1 }), true)).toBeNull();
+    expect(cardPointer(sell, withCard({}, 10), true)).toBeNull();
+    const plain = freshState(cfg);
+    expect(cardPointer(cfg, plain, true)).toBeNull();
+    expect(cardPointer(cfg, { ...plain, merge: { ...plain.merge, card: { ...plain.merge.card, marks: 500 } } }, true)).toBeNull();
+  });
+
+  it('during the guided steps the tutorial keeps the firefly: the card waits its turn', () => {
+    const fresh = freshState(sell);
+    const g = { ...fresh, merge: { ...fresh.merge, card: { ...fresh.merge.card, marks: tiers[0].at } } };
+    expect(currentStep(g)).not.toBeNull();
+    expect(R.cardView(sell, g).first).toBe(true);
+    for (const ms of [QUIET_MS, GUIDED_FALLBACK_MS, IDLE_MS, IDLE_MS + CARD_HINT_MS]) expect(fireflyHint(sell, g, at(ms, true))?.id).not.toBe('card:first');
+  });
+
+  it('it sits over the picture at the chip\'s left end, inside the chip, clear of its count', () => {
+    const full = { x: 250, y: 6, w: 75, h: 28 };
+    const p = anchorOf('loyalty', full);
+    expect(p.x).toBeGreaterThan(full.x);
+    expect(p.x).toBeLessThanOrEqual(full.x + 22);
+    expect(p.y).toBe(full.y + full.h / 2);
+    // The short chip is its picture alone: the middle.
+    const short = { x: 290, y: 6, w: 32, h: 28 };
+    expect(anchorOf('loyalty', short)).toEqual({ x: short.x + FIREFLY_REACH, y: short.y + short.h / 2 });
+    const path = hintPath({ id: 'card:first', kind: 'point', to: 'loyalty', guided: false }, (k) => (k === 'loyalty' ? full : null));
+    expect(path?.kind).toBe('point');
+    // The chip is not on the bar: no path (the script is told so, and points at the Shop tile instead).
+    expect(hintPath({ id: 'card:first', kind: 'point', to: 'loyalty', guided: false }, () => null)).toBeNull();
+    const L = mergeLayout(375, 667, { top: 20, bottom: 0 });
+    expect(hintPath({ id: 'card:first', kind: 'point', to: 'button:shop', guided: false }, (k) => layoutRect(L, k, { counters: 2, shutterCells: [] }))?.kind).toBe('point');
+  });
+});

@@ -137,7 +137,7 @@ export function QuotedPrice({ thing, size = 'md', hug, enabled = true, onResult 
     <>
       <PopButton size={size} tone="gold" label={iap.price(p)} enabled={enabled && iap.available(p) && !paid.waiting && (busy === null || asking)} onPress={press} hug={hug} accessibilityLabel={`${p.title}, ${iap.price(p)}${line ? `. ${line}` : ''}`} />
       {line ? (
-        <Body size={sz(11, k)} color={POP.paperSoft} center lines={1}>
+        <Body size={sz(11, k)} color={POP.paperSoft} center lines={2}>
           {line}
         </Body>
       ) : null}

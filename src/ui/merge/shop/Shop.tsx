@@ -1,21 +1,27 @@
 /**
- * The Shop (Decision M57; docs/design/market-monetization.md): a full screen of its own, opened from
- * the bottom row, the purse's plus or the Moonstones' plus (uiState `openShop(tab)`), with both
- * currencies in its header (what is bought lands there) and four tabs:
- * - Offers: the daily gift (a row of seven days), the Opening Night Pack while it is not owned, the
- *   Night Owl Bundle while it saves anything, and the free Moonstones video;
+ * The Shop (Decision M57; docs/design/market-monetization.md; the second round of what it sells,
+ * docs/design/market-round2.md 2 and 5): a full screen of its own, opened from the bottom row, the
+ * purse's plus or the Moonstones' plus (uiState `openShop(tab)`), with both currencies in its
+ * header (what is bought lands there) and four tabs:
+ * - Offers: the daily gift (a row of seven days), the Loyalty Card's line once the card has started
+ *   (./CardLine.tsx: its marks or the rewards that wait, a Claim in place, the way to its screen),
+ *   the Opening Night Pack while it is not owned, the Night Owl Bundle while it saves anything,
+ *   and the free Moonstones video;
  * - Boosts: what Moonstones buy (coin pouches, Lucky Sparks) and the rewarded videos, each also
- *   takeable for Moonstones without the video;
- * - Stones: the Moonstone packs;
+ *   takeable for Moonstones without the video; every price in Moonstones says what it is in money;
+ * - Stones (./Stones.tsx): the Moon Pack, the six Moonstone packs, and what a buyer should know;
  * - For good: what is bought once and kept (the bundle, the Master's Seal, Quiet Evening, Late
- *   Hours, the Blue Silk Awnings), and "Restore purchases".
+ *   Hours, the Blue Silk Awnings), and "Restore purchases" with what Restore does under it.
+ * The Offers tab wears its "!" while something free waits there (the daily gift, rewards of the
+ * card); nothing for sale ever lights it.
  * Nothing random is sold, nothing counts down, and no price is typed here: money prices are the
  * store's own strings (services/iap), Moonstone prices and every amount of coins come from the
- * rules (./views.ts over src/engine/merge.ts), so what a card shows is what is paid and given.
+ * rules (./views.ts over src/engine/merge.ts), a percentage is computed from the store's own prices
+ * (./money.ts) and absent without them, so what a card shows is what is paid and given.
  * Spending Moonstones asks first (parts.tsx `StoneButton`). All state changes go through the store's
- * actions (mergeActions, useGame.purchase).
+ * actions (mergeActions, useGame.purchase); what every purchase answers is in ./scope.tsx.
  */
-import { useMemo, useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as R from '../../../engine/merge';
@@ -30,62 +36,21 @@ import { Badge, Flag, Heading, Plate } from '../pop/PopPanel';
 import { Body, PopText } from '../pop/PopText';
 import { EDGE, POP, fade } from '../pop/tokens';
 import { NO_SELECT } from '../sheets/parts';
-import { coins, cooldownParts } from '../sheets/views';
+import { coins } from '../sheets/views';
 import { closeSpoke } from '../spokes/SpokeFrame';
 import { S } from '../strings';
 import { useMergeUi, type ShopTab } from '../uiState';
-import { useAdFree, useMerge, useMergeShallow, usePurse, useStones } from '../useMerge';
-import { CountPill, LOOKS, OfferCard, Rise, StoneButton, Tile, type CardLook } from './parts';
+import { useAdFree, useCardView, useMerge, useMergeShallow, usePurse, useStones } from '../useMerge';
+import { LoyaltyLine } from './CardLine';
+import { FreeStonesRow, NO_BOOSTS, wait } from './common';
+import { useStorePrices } from './money';
+import { CountPill, Holds, LOOKS, OfferCard, Rise, Row, StoneButton, Tile, type CardLook } from './parts';
 import { PriceButton, ShopScope, group, sz, useShop } from './scope';
-import { BUNDLE_PARTS, boostsView, bundleOffered, bundleSaving, dailyView, pouchView, productOf, stonePacks, welcomeContents, type BoostsView, type DailyView } from './views';
+import { StonesTab } from './Stones';
+import { BUNDLE_PARTS, PCT_SHOWN_FROM, boostsView, bundleOffered, bundleSaving, cardLine, dailyView, pouchView, productOf, welcomeContents, type DailyView } from './views';
 
 // The Shop's shared values, its price button and its toasts live in ./scope.tsx (the Loyalty Card's screen uses them too).
 export { ShopScope, group } from './scope';
-
-// ----------------------------------------------------------------------------- shared by the tabs
-
-function wait(seconds: number): string {
-  const p = cooldownParts(seconds);
-  return p.unit === 'min' ? S.sheets.minutes(p.n) : S.sheets.seconds(p.n);
-}
-
-/** A line of what an offer holds: a small picture and a figure. */
-function Holds({ icon, text, size }: { icon: string; text: string; size: number }) {
-  return (
-    <View style={styles.holds}>
-      <MergeIcon icon={icon} size={Math.round(size * 1.5)} />
-      <PopText size={size} align="left" stroke={1} drop={1}>
-        {text}
-      </PopText>
-    </View>
-  );
-}
-
-/** A row card: a picture, a title and a sentence, and its buttons on the right. */
-function Row({ icon, iconSize = 46, title, what, note, look = LOOKS.night, children }: { icon: string; iconSize?: number; title: string; what?: string; note?: string; look?: CardLook; children?: ReactNode }) {
-  const { k } = useShop();
-  return (
-    <Plate color={look.face} lip={look.lip} depth={4} radius={15} inner={styles.rowInner}>
-      <MergeIcon icon={icon} size={iconSize} />
-      <View style={styles.rowBody}>
-        <PopText size={sz(15, k)} align="left" stroke={1} drop={1}>
-          {title}
-        </PopText>
-        {what ? (
-          <Body size={sz(12, k)} color={look === LOOKS.night ? POP.paperSoft : fade(POP.white, 0.92)} strong={look !== LOOKS.night}>
-            {what}
-          </Body>
-        ) : null}
-        {note ? (
-          <Body size={sz(11, k)} color={look === LOOKS.night ? POP.gold : POP.white} strong>
-            {note}
-          </Body>
-        ) : null}
-      </View>
-      {children ? <View style={styles.rowButtons}>{children}</View> : null}
-    </Plate>
-  );
-}
 
 // ----------------------------------------------------------------------------- the daily gift
 
@@ -136,11 +101,12 @@ function DailyCard() {
         })}
       </View>
       {d.ready ? (
-        <View style={styles.two}>
-          <View style={styles.flex}>
+        // Side by side; at a large font scale one under the other (the video's words need the width).
+        <View style={k >= 1.2 ? styles.twoStacked : styles.two}>
+          <View style={k >= 1.2 ? null : styles.flex}>
             <PopButton tone="jade" label={S.shop.dailyClaim} price={{ icon: 'art:moonstone', text: String(d.stones) }} onPress={claim(false)} enabled={!busy} pulse />
           </View>
-          <View style={styles.flex}>
+          <View style={k >= 1.2 ? null : styles.flex}>
             <PopButton tone="sky" icon={free ? undefined : 'art:video'} label={free ? S.shop.times(2) : S.shop.watch} price={{ icon: 'art:moonstone', text: String(d.stones * 2) }} onPress={claim(true)} enabled={!busy && adReady} sub={!adReady ? S.sheets.adNotLoaded : undefined} accessibilityLabel={free ? S.shop.dailyDoubleFree : S.shop.dailyDouble} />
           </View>
         </View>
@@ -181,14 +147,17 @@ export function WelcomeCard({ note }: { note?: string }) {
 
 function BundleCard() {
   const { cfg, k } = useShop();
-  const show = useMerge((c, g) => bundleOffered(c, g), false);
+  // The store's own prices: no saving is claimed while the store has not given them all (section 2).
+  const priceOf = useStorePrices(cfg);
+  const show = useMerge((c, g) => bundleOffered(c, g, priceOf), false);
   const owned = useMerge((c, g) => BUNDLE_PARTS.map((role) => (R.owns(c, g, role) ? '1' : '0')).join(''), '0000');
   // Against the parts this player still lacks (an owned part is never counted as a saving).
-  const pct = useMerge((c, g) => bundleSaving(c, g), 0);
+  const pct = useMerge((c, g) => bundleSaving(c, g, priceOf), null);
   const p = productOf(cfg, 'bundle');
   if (!p || !show) return null;
+  const saves = pct !== null && pct >= PCT_SHOWN_FROM ? pct : null;
   return (
-    <OfferCard look={LOOKS.teal} icon="art:bundle" iconSize={sz(92, Math.min(1.1, k))} title={p.title} titleSize={sz(19, k)} flag={pct >= 5 ? S.shop.bundleSaves(pct) : undefined} flagTone="jade" footer={<PriceButton p={p} size="lg" />}>
+    <OfferCard look={LOOKS.teal} icon="art:bundle" iconSize={sz(92, Math.min(1.1, k))} title={p.title} titleSize={sz(19, k)} flag={saves !== null ? S.shop.bundleSaves(saves) : undefined} flagTone="jade" footer={<PriceButton p={p} size="lg" />}>
       <Body size={sz(11.5, k)} color={fade(POP.white, 0.85)} strong>
         {S.shop.bundleHolds}
       </Body>
@@ -203,52 +172,48 @@ function BundleCard() {
           </View>
         ) : null;
       })}
-      {pct >= 5 ? (
+      {saves !== null ? (
         <Body size={sz(11, k)} color={fade(POP.white, 0.8)}>
-          {S.shop.bundleSavesNote(pct, owned === '0000')}
+          {S.shop.bundleSavesNote(saves, owned === '0000')}
         </Body>
       ) : null}
     </OfferCard>
   );
 }
 
-function FreeStonesRow({ b }: { b: BoostsView }) {
-  const { cfg, toast } = useShop();
-  const adReady = useRewardedReady();
-  const free = useAdFree();
-  const n = cfg.merge.shop.freeStones;
-  if (n <= 0) return null;
-  const onPress = async (at: PressPoint) => {
-    if (await mergeActions.watchAd('stones')) {
-      flyTo({ icon: 'art:moonstone', from: at, to: ['shop:stones', 'stones'], count: Math.min(8, n), pulse: 'stones' });
-      toast(S.shop.stonesGot(String(n)), 'art:moonstone');
-    }
-  };
-  return (
-    <Row icon="art:moonstone" title={S.shop.freeStones} what={S.shop.freeStonesWhat(n)} note={b.stonesWait > 0 ? S.sheets.adReadyAfter(wait(b.stonesWait)) : undefined}>
-      <PopButton size="sm" tone="sky" icon={free ? undefined : 'art:video'} label={free ? S.shop.take : S.shop.watch} enabled={b.stonesOk && adReady} sub={!adReady ? S.sheets.adNotLoaded : undefined} onPress={onPress} hug />
-    </Row>
-  );
-}
-
-const NO_BOOSTS: BoostsView = { fillOk: false, fillWait: 0, fillCounter: -1, rushOk: false, rushTake: false, rushWait: 0, dragonOk: false, dragonTake: false, dragonWait: 0, dragonOut: false, dragonDue: false, stonesOk: false, stonesWait: 0, giftBonus: 0, skipHint: false };
-
 function OffersTab() {
+  const { cfg } = useShop();
   const b = useMergeShallow((c, g) => boostsView(c, g), NO_BOOSTS);
+  const priceOf = useStorePrices(cfg);
+  // A card that shows nothing gets no place in the list (an empty row would still take its gap).
+  const card = cardLine(useCardView());
+  const welcome = useMerge((c, g) => R.welcomeOffer(c, g) !== 'owned', false) && !!productOf(cfg, 'welcome') && !!welcomeContents(cfg);
+  const bundle = useMerge((c, g) => bundleOffered(c, g, priceOf), false);
   return (
     <>
       <Rise index={0}>
         <DailyCard />
       </Rise>
-      <Rise index={1}>
-        <WelcomeCard />
-      </Rise>
-      <Rise index={2}>
-        <BundleCard />
-      </Rise>
-      <Rise index={3}>
-        <FreeStonesRow b={b} />
-      </Rise>
+      {card.show ? (
+        <Rise index={1}>
+          <LoyaltyLine line={card} />
+        </Rise>
+      ) : null}
+      {welcome ? (
+        <Rise index={2}>
+          <WelcomeCard />
+        </Rise>
+      ) : null}
+      {bundle ? (
+        <Rise index={3}>
+          <BundleCard />
+        </Rise>
+      ) : null}
+      {cfg.merge.shop.freeStones > 0 ? (
+        <Rise index={4}>
+          <FreeStonesRow b={b} />
+        </Rise>
+      ) : null}
     </>
   );
 }
@@ -397,66 +362,6 @@ function BoostsTab() {
   );
 }
 
-// ----------------------------------------------------------------------------- Moonstones
-
-const PACK_LOOKS: CardLook[] = [LOOKS.indigo, LOOKS.indigo, LOOKS.teal, LOOKS.violet, LOOKS.rose];
-
-function Pack({ index, wide }: { index: number; wide?: boolean }) {
-  const { cfg, k } = useShop();
-  const packs = useMemo(() => stonePacks(cfg), [cfg]);
-  const p = packs[index];
-  if (!p) return null;
-  const last = index === packs.length - 1 && packs.length > 1;
-  return (
-    <Tile look={PACK_LOOKS[Math.min(p.heap - 1, PACK_LOOKS.length - 1)]} icon={`art:stones-${p.heap}`} iconSize={sz(wide ? 78 : 62, Math.min(1.1, k))} flag={last ? (p.bonusPct >= 5 ? S.shop.bestBonus(p.bonusPct) : S.shop.best) : p.bonusPct >= 5 ? S.shop.bonus(p.bonusPct) : undefined} flagTone={last ? 'ember' : 'jade'} style={styles.flex}>
-      <View style={styles.packAmount}>
-        <MergeIcon icon="art:moonstone" size={sz(wide ? 22 : 18, k)} />
-        <PopText size={sz(wide ? 21 : 17, k)} color={POP.moon}>
-          {group(p.stones)}
-        </PopText>
-      </View>
-      <PriceButton p={p.product} size="sm" />
-    </Tile>
-  );
-}
-
-function StonesTab() {
-  const { cfg, k } = useShop();
-  const packs = useMemo(() => stonePacks(cfg), [cfg]);
-  const b = useMergeShallow((c, g) => boostsView(c, g), NO_BOOSTS);
-  // Three to a row for the small packs, two to a row (larger) for the last two.
-  const small = Math.max(0, packs.length - 2);
-  return (
-    <>
-      <Rise index={0}>
-        <Body size={sz(12.5, k)} color={POP.paperSoft} center>
-          {S.shop.stonesWhat}
-        </Body>
-      </Rise>
-      {small > 0 ? (
-        <Rise index={1} style={styles.grid}>
-          {packs.slice(0, small).map((_p, i) => (
-            <Pack key={i} index={i} />
-          ))}
-        </Rise>
-      ) : null}
-      <Rise index={2} style={styles.grid}>
-        {packs.slice(small).map((_p, i) => (
-          <Pack key={i} index={small + i} wide />
-        ))}
-      </Rise>
-      <Rise index={3}>
-        <FreeStonesRow b={b} />
-      </Rise>
-      <Rise index={4}>
-        <Body size={sz(11.5, k)} color={POP.paperDim} center>
-          {S.shop.stonesEarn}
-        </Body>
-      </Rise>
-    </>
-  );
-}
-
 // ----------------------------------------------------------------------------- for good
 
 const FOR_GOOD: { role: 'seal' | 'quietEvening' | 'lateHours' | 'awnings'; icon: string; look: CardLook }[] = [
@@ -470,12 +375,16 @@ function ForGoodTab() {
   const { cfg, k, toast } = useShop();
   const owned = useMerge((c, g) => FOR_GOOD.map((x) => (R.owns(c, g, x.role) ? '1' : '0')).join(''), '0000');
   const restore = useGame((s) => s.restorePurchases);
+  const priceOf = useStorePrices(cfg);
+  const bundle = useMerge((c, g) => bundleOffered(c, g, priceOf), false);
   const [busy, setBusy] = useState(false);
   return (
     <>
-      <Rise index={0}>
-        <BundleCard />
-      </Rise>
+      {bundle ? (
+        <Rise index={0}>
+          <BundleCard />
+        </Rise>
+      ) : null}
       {FOR_GOOD.map((x, i) => {
         const p = productOf(cfg, x.role);
         if (!p) return null;
@@ -488,7 +397,7 @@ function ForGoodTab() {
           </Rise>
         );
       })}
-      <Rise index={6}>
+      <Rise index={6} style={styles.restore}>
         <PopButton
           tone="night"
           label={busy ? S.shop.restoring : S.shop.restore}
@@ -501,6 +410,10 @@ function ForGoodTab() {
             toast(n > 0 ? S.shop.restored(n) : S.shop.restoredNone);
           }}
         />
+        {/* What Restore does is read before the press, not after: it stands here at all times. */}
+        <Body size={sz(11, k)} color={POP.paperDim} center>
+          {S.shop.restoreNote}
+        </Body>
       </Rise>
     </>
   );
@@ -508,7 +421,12 @@ function ForGoodTab() {
 
 // ----------------------------------------------------------------------------- the screen
 
+/** A finger scrolling the list is a touch too: nothing that waits for a calm moment (a receipt) lands under it. */
+const touched = () => useMergeUi.getState().touched();
+
 const TABS: ShopTab[] = ['offers', 'boosts', 'stones', 'forGood'];
+/** Under this room the title is left out, never cut (a long purse at a large font scale on a narrow phone: the tab row still says where this is). */
+const TITLE_MIN = 52;
 export function Shop() {
   useOverlay(true);
   const insets = useSafeAreaInsets();
@@ -517,8 +435,10 @@ export function Shop() {
   const tab = useMergeUi((s) => s.shopTab);
   const cash = usePurse();
   const stones = useStones();
-  const gift = useMerge((c, g) => R.dailyGift(c, g, Date.now()).ready, false);
+  // Something free waits in Offers: the daily gift, or rewards of the Loyalty Card (never a thing for sale: 5.6).
+  const gift = useMerge((c, g) => R.dailyGift(c, g, Date.now()).ready || R.cardView(c, g).waiting > 0, false);
   const font = sz(15, Math.min(1.15, k));
+  const [titleRoom, setTitleRoom] = useState(0);
   return (
     <View style={[StyleSheet.absoluteFill, styles.screen, NO_SELECT]}>
       <PopBackdrop width={width} height={height} />
@@ -526,9 +446,14 @@ export function Shop() {
         <PopSquare label={S.shop.back} tone="ember" size={40} onPress={closeSpoke}>
           <View style={styles.chevron} />
         </PopSquare>
-        <PopText size={sz(24, Math.min(1.15, k))} align="left" style={styles.title}>
-          {S.shop.title}
-        </PopText>
+        {/* The title takes what the pills leave, and is fitted to it (a long purse at a large font scale leaves little). */}
+        <View style={styles.title} onLayout={(e) => setTitleRoom(Math.floor(e.nativeEvent.layout.width))}>
+          {titleRoom === 0 || titleRoom >= TITLE_MIN ? (
+            <PopText size={sz(24, Math.min(1.15, k))} align="left" fit={titleRoom > 0 ? titleRoom - 8 : undefined}>
+              {S.shop.title}
+            </PopText>
+          ) : null}
+        </View>
         <CountPill icon="art:coin" value={cash} color={POP.gold} target="shop:purse" pulseKey="purse" font={font} label={S.hud.purseLabel(String(Math.round(cash)))} />
         <CountPill icon="art:moonstone" value={stones} color={POP.moon} target="shop:stones" pulseKey="stones" font={font} label={S.hud.stonesLabel(String(stones))} />
       </View>
@@ -542,7 +467,7 @@ export function Shop() {
       </View>
       <ShopScope toastTop={insets.top + 110}>
         {/* A new key per tab: the list scrolls back to its top and its cards rise in again. */}
-        <ScrollView key={tab} style={styles.flex} contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + 28 }]} showsVerticalScrollIndicator={false} bounces={false}>
+        <ScrollView key={tab} style={styles.flex} contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + 28 }]} showsVerticalScrollIndicator={false} bounces={false} onScrollBeginDrag={touched} onScrollEndDrag={touched} onMomentumScrollEnd={touched}>
           {tab === 'offers' ? <OffersTab /> : tab === 'boosts' ? <BoostsTab /> : tab === 'stones' ? <StonesTab /> : <ForGoodTab />}
         </ScrollView>
       </ShopScope>
@@ -554,15 +479,11 @@ const styles = StyleSheet.create({
   screen: { backgroundColor: POP.night },
   flex: { flex: 1, minWidth: 0 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingBottom: 6 },
-  title: { flex: 1 },
+  title: { flex: 1, minWidth: 0 },
   chevron: { width: 11, height: 11, borderLeftWidth: 3, borderBottomWidth: 3, borderColor: POP.white, transform: [{ translateX: 2 }, { rotate: '45deg' }] },
   tabs: { flexDirection: 'row', gap: 6, paddingHorizontal: 10, paddingBottom: 8, borderBottomWidth: EDGE, borderBottomColor: POP.ink },
   tabBadge: { position: 'absolute', right: -2, top: -5 },
   body: { paddingHorizontal: 12, paddingTop: 12, gap: 12 },
-  holds: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  rowInner: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10 },
-  rowBody: { flex: 1, gap: 2, minWidth: 0 },
-  rowButtons: { width: 104, gap: 5 },
   daily: { padding: 12, gap: 10 },
   days: { flexDirection: 'row', gap: 4 },
   day: { flex: 1, alignItems: 'center', paddingVertical: 5, borderRadius: 10, backgroundColor: POP.well, borderWidth: 1.5, borderColor: POP.ink, gap: 1 },
@@ -572,11 +493,12 @@ const styles = StyleSheet.create({
   tickA: { position: 'absolute', width: 3.5, height: 2, left: 2.6, top: 6, backgroundColor: POP.white, transform: [{ rotate: '45deg' }] },
   tickB: { position: 'absolute', width: 6.5, height: 2, left: 4, top: 5, backgroundColor: POP.white, transform: [{ rotate: '-48deg' }] },
   two: { flexDirection: 'row', gap: 8 },
+  twoStacked: { gap: 8 },
   dailyWait: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 44 },
   part: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: POP.gold, borderWidth: 1.5, borderColor: POP.ink },
   dotOwned: { backgroundColor: POP.jade },
   grid: { flexDirection: 'row', gap: 8, alignItems: 'stretch' },
   sparkNote: { justifyContent: 'center', paddingHorizontal: 4 },
-  packAmount: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3 },
+  restore: { gap: 7 },
 });

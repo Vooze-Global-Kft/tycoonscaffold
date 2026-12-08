@@ -4,24 +4,28 @@
  * - `Rise`: a card's entrance (it rises and settles, each a little after the one before);
  * - `OfferCard`: a large slanted card for one offer (its picture, title, what it holds, its button);
  * - `Tile`: a small upright card for a grid (a pouch, a pack of Moonstones);
+ * - `Row`: a row card (a picture, a title and a sentence, its buttons on the right); `Holds`: a
+ *   line of what an offer holds;
  * - `StoneButton`: a price in Moonstones that asks before it spends (the first press arms it, the
- *   second spends; it disarms by itself);
+ *   second spends; it disarms by itself), with what that price is in money on a line under it
+ *   (docs/design/market-round2.md 5.8);
  * - `Toast`: what just arrived, rising over the screen for a moment.
  * Text is sized by hand from the font scale (never scaled by the system).
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import { RollingNumber } from '../../components/RollingNumber';
 import { rollNumber } from '../../components/rollFormat';
 import { useTarget } from '../../hints/targets';
 import { MergeIcon } from '../art/MergeIcon';
 import { usePulse, type PulseKey } from '../pop/feel';
-import { PopButton, type PressPoint } from '../pop/PopButton';
+import { PopButton, usePopScale, type PressPoint } from '../pop/PopButton';
 import { Flag, Plate } from '../pop/PopPanel';
-import { DISPLAY, PopText, displayWidth } from '../pop/PopText';
+import { Body, DISPLAY, PopText, displayWidth } from '../pop/PopText';
 import { EDGE, POP, fade, type Tone } from '../pop/tokens';
 import { S } from '../strings';
+import { useStonesMoney } from './money';
 
 // ----------------------------------------------------------------------------- header pills
 
@@ -67,12 +71,14 @@ export interface CardLook {
   light: string;
 }
 
-export const LOOKS: Record<'violet' | 'indigo' | 'teal' | 'gold' | 'rose' | 'night', CardLook> = {
+export const LOOKS: Record<'violet' | 'indigo' | 'azure' | 'teal' | 'gold' | 'rose' | 'plum' | 'night', CardLook> = {
   violet: { face: '#6A3FD8', lip: '#3B1F8C', light: '#9B78F5' },
   indigo: { face: '#3B48C4', lip: '#1F2878', light: '#6878EE' },
+  azure: { face: '#2470CF', lip: '#123F82', light: '#5FA3F2' },
   teal: { face: '#1F8F9A', lip: '#0F525C', light: '#49C3CB' },
   gold: { face: '#E89A1C', lip: '#8E5606', light: '#FFCB5C' },
   rose: { face: '#C8447E', lip: '#7A2049', light: '#EE7FAF' },
+  plum: { face: '#8C3DB4', lip: '#501F73', light: '#BC78DE' },
   night: { face: POP.card, lip: POP.cardDeep, light: POP.cardLift },
 };
 
@@ -87,12 +93,14 @@ function Sheen({ color }: { color: string }) {
 }
 
 /**
- * One offer, large: its picture on the left standing over the card's edge, its title and what it
- * holds, a ribbon, and its button. The picture breathes a little (a still card looks dead).
+ * One offer, large: its picture on the left, its title and what it holds, a ribbon over the
+ * picture's corner, and its button: across the card's foot (`footer`), or among `children` in the
+ * words column (a card that must stay low). `dense`: less air above and below (a short screen);
+ * `titleFit`: the title on one line, shrunk to this width. Nothing on it moves by itself.
  */
-export function OfferCard({ look, icon, iconSize = 92, title, titleSize, flag, flagTone = 'ember', children, footer }: { look: CardLook; icon: string; iconSize?: number; title: string; titleSize: number; flag?: string; flagTone?: Tone; children?: ReactNode; footer?: ReactNode }) {
+export function OfferCard({ look, icon, iconSize = 92, title, titleSize, titleFit, flag, flagTone = 'ember', children, footer, dense }: { look: CardLook; icon: string; iconSize?: number; title: string; titleSize: number; titleFit?: number; flag?: string; flagTone?: Tone; children?: ReactNode; footer?: ReactNode; dense?: boolean }) {
   return (
-    <Plate color={look.face} lip={look.lip} depth={5} radius={18} inner={styles.offerInner}>
+    <Plate color={look.face} lip={look.lip} depth={5} radius={18} inner={[styles.offerInner, dense ? styles.offerDense : null]}>
       <Sheen color={look.light} />
       <View style={styles.offerRow}>
         <View style={[styles.offerArt, { width: iconSize + 8 }]}>
@@ -100,7 +108,7 @@ export function OfferCard({ look, icon, iconSize = 92, title, titleSize, flag, f
           <MergeIcon icon={icon} size={iconSize} />
         </View>
         <View style={styles.offerBody}>
-          <PopText size={titleSize} align="left" lines={2}>
+          <PopText size={titleSize} align="left" lines={titleFit !== undefined ? 1 : 2} fit={titleFit}>
             {title}
           </PopText>
           {children}
@@ -112,16 +120,55 @@ export function OfferCard({ look, icon, iconSize = 92, title, titleSize, flag, f
   );
 }
 
-/** A small upright card for a grid: a ribbon, a picture, a figure, a button. */
-export function Tile({ look, icon, iconSize = 60, flag, flagTone = 'jade', children, style }: { look: CardLook; icon: string; iconSize?: number; flag?: string; flagTone?: Tone; children?: ReactNode; style?: StyleProp<ViewStyle> }) {
+/** A small upright card for a grid: a ribbon, a picture, a figure, a button. `dense`: less air round them (a short screen). */
+export function Tile({ look, icon, iconSize = 60, flag, flagTone = 'jade', children, style, dense }: { look: CardLook; icon: string; iconSize?: number; flag?: string; flagTone?: Tone; children?: ReactNode; style?: StyleProp<ViewStyle>; dense?: boolean }) {
   return (
-    <Plate color={look.face} lip={look.lip} depth={4} radius={15} style={style} inner={styles.tileInner}>
+    <Plate color={look.face} lip={look.lip} depth={4} radius={15} style={style} inner={[styles.tileInner, dense ? styles.tileDense : null]}>
       <Sheen color={look.light} />
-      <View style={[styles.tileArt, { height: iconSize + 4 }]}>
+      <View style={[styles.tileArt, { height: iconSize + (dense ? 0 : 4) }]}>
         <MergeIcon icon={icon} size={iconSize} />
       </View>
       {children}
       {flag ? <Flag label={flag} tone={flagTone} size={10} style={styles.tileFlag} /> : null}
+    </Plate>
+  );
+}
+
+/** A line of what an offer holds: a small picture and a figure. */
+export function Holds({ icon, text, size }: { icon: string; text: string; size: number }) {
+  return (
+    <View style={styles.holds}>
+      <MergeIcon icon={icon} size={Math.round(size * 1.5)} />
+      <PopText size={size} align="left" stroke={1} drop={1}>
+        {text}
+      </PopText>
+    </View>
+  );
+}
+
+/** A row card: a picture, a title and a sentence, and its buttons on the right. */
+export function Row({ icon, iconSize = 46, title, what, note, look = LOOKS.night, children }: { icon: string; iconSize?: number; title: string; what?: string; note?: string; look?: CardLook; children?: ReactNode }) {
+  const k = usePopScale();
+  const size = (n: number) => Math.round(n * k * 2) / 2;
+  return (
+    <Plate color={look.face} lip={look.lip} depth={4} radius={15} inner={styles.rowInner}>
+      <MergeIcon icon={icon} size={iconSize} />
+      <View style={styles.rowBody}>
+        <PopText size={size(15)} align="left" stroke={1} drop={1} lines={2}>
+          {title}
+        </PopText>
+        {what ? (
+          <Body size={size(12)} color={look === LOOKS.night ? POP.paperSoft : fade(POP.white, 0.92)} strong={look !== LOOKS.night}>
+            {what}
+          </Body>
+        ) : null}
+        {note ? (
+          <Body size={size(11)} color={look === LOOKS.night ? POP.gold : POP.white} strong>
+            {note}
+          </Body>
+        ) : null}
+      </View>
+      {children ? <View style={styles.rowButtons}>{children}</View> : null}
     </Plate>
   );
 }
@@ -132,10 +179,17 @@ export function Tile({ look, icon, iconSize = 60, flag, flagTone = 'jade', child
  * A price in Moonstones. It asks before it spends: the first press arms it ("Tap again", breathing),
  * the second within three seconds spends. Too few Moonstones: slate, and a press goes to `onShort`
  * (the Shop turns to the Moonstone packs).
+ *
+ * Moonstones can be bought, so under the button, on a line of its own, stands what the price is in
+ * money ("about $0.37": the smallest pack's rate at the store's own price, ./money.ts), also while
+ * the button is slate, and it ends the button's accessibility label. Nothing while the store has
+ * not given that price. Used by the Shop's tiles and rows and by the stall's and the ticket's sheets.
  */
 export function StoneButton({ stones, can, enabled = true, onSpend, onShort, size = 'sm', label }: { stones: number; can: boolean; enabled?: boolean; onSpend: (at: PressPoint) => void; onShort: () => void; size?: 'sm' | 'md'; label?: string }) {
   const [armed, setArmed] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const k = usePopScale();
+  const money = useStonesMoney(stones);
   useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
   const press = (at: PressPoint) => {
     if (!armed) {
@@ -148,12 +202,29 @@ export function StoneButton({ stones, can, enabled = true, onSpend, onShort, siz
     setArmed(false);
     onSpend(at);
   };
-  if (!enabled) return <PopButton size={size} tone="slate" enabled={false} label={label ?? ''} price={{ icon: 'art:moonstone', text: String(stones) }} onPress={() => {}} accessibilityLabel={S.shop.stonesPrice(stones)} />;
-  if (!can) return <PopButton size={size} tone="slate" label={label ?? ''} price={{ icon: 'art:moonstone', text: String(stones) }} onPress={onShort} accessibilityLabel={`${S.shop.stonesPrice(stones)}. ${S.shop.needStones}`} />;
-  return armed ? (
-    <PopButton size={size} tone="jade" label={S.shop.confirm} onPress={press} pulse />
-  ) : (
-    <PopButton size={size} tone="plum" label={label ?? ''} price={{ icon: 'art:moonstone', text: String(stones) }} onPress={press} accessibilityLabel={S.shop.stonesPrice(stones)} />
+  const price = { icon: 'art:moonstone', text: String(stones) };
+  const says = money ? S.shop.stonesPriceAbout(stones, money) : S.shop.stonesPrice(stones);
+  return (
+    <View style={styles.stone}>
+      {!enabled ? (
+        <PopButton size={size} tone="slate" enabled={false} label={label ?? ''} price={price} onPress={() => {}} accessibilityLabel={says} />
+      ) : !can ? (
+        <PopButton size={size} tone="slate" label={label ?? ''} price={price} onPress={onShort} accessibilityLabel={`${S.shop.needStones}. ${says}`} />
+      ) : armed ? (
+        <PopButton size={size} tone="jade" label={S.shop.confirm} onPress={press} pulse accessibilityLabel={`${S.shop.confirm}. ${says}`} />
+      ) : (
+        <PopButton size={size} tone="plum" label={label ?? ''} price={price} onPress={press} accessibilityLabel={says} />
+      )}
+      {money ? (
+        // Said by the button's own label: hidden from a screen reader here, so it is not read twice.
+        <View style={styles.money} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          {/* Held to a slightly larger size at large font scales: on one line under a small tile's button (a longer currency wraps to two). */}
+          <Body size={Math.round(10.5 * Math.min(1.1, k) * 2) / 2} color={POP.paper} strong center lines={2}>
+            {S.shop.about(money)}
+          </Body>
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -168,6 +239,10 @@ export interface ToastItem {
 /** One line of "what just arrived", rising and fading over the screen (the UI thread; it removes itself). */
 export function Toast({ item, top, onDone, size }: { item: ToastItem; top: number; onDone: (key: number) => void; size: number }) {
   const t = useSharedValue(0);
+  const { width } = useWindowDimensions();
+  const icon = Math.round(size * 1.4);
+  // One line, fitted to the screen: a long amount ("+1,200 Moonstones and 15 Lucky Sparks") shrinks, it is never cut.
+  const room = width - 2 * 12 - 2 * 16 - 2 * EDGE - (item.icon ? icon + 6 : 0) - 6;
   useEffect(() => {
     t.value = withSequence(withSpring(1, { damping: 9, stiffness: 260, mass: 0.6 }), withDelay(900, withTiming(2, { duration: 320, easing: Easing.in(Easing.quad) })));
     const id = setTimeout(() => onDone(item.key), 1750);
@@ -182,8 +257,8 @@ export function Toast({ item, top, onDone, size }: { item: ToastItem; top: numbe
   return (
     <Animated.View pointerEvents="none" style={[styles.toast, { top }, a]}>
       <View style={styles.toastPlate}>
-        {item.icon ? <MergeIcon icon={item.icon} size={Math.round(size * 1.4)} /> : null}
-        <PopText size={size} color={POP.gold}>
+        {item.icon ? <MergeIcon icon={item.icon} size={icon} /> : null}
+        <PopText size={size} color={POP.gold} fit={room}>
           {item.text}
         </PopText>
       </View>
@@ -198,15 +273,25 @@ const styles = StyleSheet.create({
   pillIcon: { position: 'absolute', left: 0, top: 0 },
   sheen: { position: 'absolute', top: -20, bottom: -20, transform: [{ skewX: '-22deg' }] },
   offerInner: { paddingVertical: 12, paddingRight: 12, paddingLeft: 6 },
+  offerDense: { paddingVertical: 7 },
+  holds: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  rowInner: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10 },
+  rowBody: { flex: 1, gap: 2, minWidth: 0 },
+  rowButtons: { width: 104, gap: 5 },
   offerRow: { flexDirection: 'row', alignItems: 'center' },
   offerArt: { alignItems: 'center', justifyContent: 'center' },
   offerDisc: { position: 'absolute' },
   offerBody: { flex: 1, gap: 4, minWidth: 0 },
   offerFoot: { marginTop: 10, marginLeft: 6 },
   offerFlag: { position: 'absolute', left: 8, top: 6 },
-  tileInner: { paddingHorizontal: 8, paddingTop: 10, paddingBottom: 9, alignItems: 'stretch', gap: 5 },
+  // The face fills its plate: a tile whose neighbour is taller (a line under its button) stays one piece over its lip.
+  tileInner: { flexGrow: 1, paddingHorizontal: 8, paddingTop: 10, paddingBottom: 9, alignItems: 'stretch', gap: 5 },
+  tileDense: { paddingTop: 7, paddingBottom: 7, gap: 3 },
   tileArt: { alignItems: 'center', justifyContent: 'center' },
   tileFlag: { position: 'absolute', left: 5, top: 5 },
+  stone: { alignSelf: 'stretch', gap: 3 },
+  // A darker strip, so the line reads on any card's face.
+  money: { alignSelf: 'center', maxWidth: '100%', paddingHorizontal: 4, paddingVertical: 1, borderRadius: 8, backgroundColor: fade(POP.ink, 0.3) },
   toast: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 50 },
   toastPlate: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingVertical: 6, borderRadius: 22, backgroundColor: fade(POP.nightDeep, 0.94), borderWidth: EDGE, borderColor: POP.ink },
 });

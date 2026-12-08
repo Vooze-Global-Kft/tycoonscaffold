@@ -4,11 +4,15 @@
  * compact, 46 / 26 / 58 roomy), every box adds up inside its bar, nothing overlaps, the purse fits
  * its longest form, the season chip shortens to its count and then hides before anything else gives
  * way (M35), the goal line's parts fit its width, and each bottom-row label fits its tile.
+ * The Loyalty Card's chip (docs/design/market-round2.md 5.1; an argument that is off by default): it
+ * never overlaps the pills, the season chip or the buttons, has two widths that come from the font
+ * scale and never from its count, shortens to its picture and then hides, and the pills' figures
+ * give at most a point and a half to keep it.
  */
 import { describe, expect, it } from 'vitest';
 import { BOTTOM_ROW, BOTTOM_ROW_ROOMY, GOAL_LINE, GOAL_LINE_ROOMY, TOP_BAR, TOP_BAR_ROOMY } from '../layout';
 import { S } from '../strings';
-import { BAR_GUTTER, DISPLAY_BOX, TOP_GAP, buttonMetrics, goalMetrics, guessDisplay, lineOf, textWidth, topBarMetrics, type PillMetrics } from './barMetrics';
+import { BAR_GUTTER, CARD_BADGE_OUT, CARD_CHIP_END, CARD_CHIP_GIVE, CARD_CHIP_SHAPE, CARD_CHIP_SHORT, DISPLAY_BOX, TOP_GAP, badgeWidth, buttonMetrics, cardBadgeRoom, goalMetrics, guessDisplay, lineOf, textWidth, topBarMetrics, type PillMetrics } from './barMetrics';
 
 const WIDTHS = [320, 360, 375, 390, 430];
 const SCALES = [0.85, 1, 1.3, 2];
@@ -63,8 +67,115 @@ describe('top bar', () => {
               expect(m.button).toBeLessThanOrEqual(h);
               // Buttons are at least 32 pt (their hit slop makes 44).
               expect(m.button).toBeGreaterThanOrEqual(32);
+              // The card's chip is off unless asked for: nothing of it is on the bar.
+              expect(m.loyalty.form).toBe('none');
+              expect(m.loyalty.w).toBe(0);
+
+              // The same bar once the Loyalty Card has started: its chip stands left of the gift bag and the menu.
+              const c = topBarMetrics(w, h, fs, purse, stones, full, count, bag, undefined, '', true);
+              checkPill(c.purse, h, c.pillTop, c.pillH, purse);
+              checkPill(c.stones, h, c.pillTop, c.pillH, stones);
+              expect(c.menuX).toBe(m.menuX);
+              expect(c.bagX).toBe(m.bagX);
+              expect(c.purse.x + c.purse.w + TOP_GAP).toBeLessThanOrEqual(c.stones.x);
+              if (w >= 360 || purse.length <= 6) expect(c.stones.x + c.stones.w).toBeLessThanOrEqual(right);
+              const fullW = c.loyalty.icon + 2 + guessDisplay(CARD_CHIP_SHAPE, c.loyalty.font) + 10;
+              if (c.loyalty.form !== 'none') {
+                // Never over the pills or the buttons; one of its two widths.
+                expect(c.stones.x + c.stones.w + TOP_GAP).toBeLessThanOrEqual(c.loyalty.x);
+                expect(c.loyalty.x + c.loyalty.w).toBe(right);
+                expect(c.loyalty.w).toBe(c.loyalty.form === 'full' ? fullW : CARD_CHIP_SHORT);
+                // Its picture fits the well's height, and its count's box holds the display face's line.
+                expect(c.loyalty.icon).toBeLessThanOrEqual(c.pillH - 4.5);
+                expect(Math.ceil(c.loyalty.font * DISPLAY_BOX)).toBeLessThanOrEqual(c.pillH - 4.5);
+              } else expect(c.loyalty.w).toBe(0);
+              // It is full when the room holds its full width, else short when it holds 32 pt, else absent.
+              const between = right - (c.stones.x + c.stones.w + TOP_GAP);
+              expect(c.loyalty.form).toBe(between >= fullW ? 'full' : between >= CARD_CHIP_SHORT ? 'short' : 'none');
+              // The figures give at most a point and a half for it, and nothing when even that does not keep it.
+              expect(m.purse.font - c.purse.font).toBeLessThanOrEqual(CARD_CHIP_GIVE);
+              expect(c.stones.font).toBe(c.purse.font);
+              if (c.loyalty.form !== 'short') expect(c.purse).toEqual(m.purse);
+              if (c.purse.font < m.purse.font) expect(right - (m.stones.x + m.stones.w + TOP_GAP)).toBeLessThan(CARD_CHIP_SHORT);
+              // The season chip takes what is left: left of the card's chip, never under it, and only beside the full form.
+              if (c.chip.form !== 'none') {
+                expect(c.loyalty.form).toBe('full');
+                expect(c.stones.x + c.stones.w + TOP_GAP).toBeLessThanOrEqual(c.chip.x);
+                expect(c.chip.x + c.chip.w + TOP_GAP).toBeLessThanOrEqual(c.loyalty.x);
+                expect(guessDisplay(c.chip.text, c.chip.font) + c.chip.icon).toBeLessThanOrEqual(c.chip.w);
+              }
             }
           });
+
+  it("the card's chip has two widths, set from the font scale and never from its count: 74 pt at font scale 1, or 32", () => {
+    for (const h of TOPS) {
+      const m = topBarMetrics(600, h, 1, '00.00K', '00', 'Festival 0/5', '0/5', false, undefined, '', true);
+      expect(m.loyalty.form).toBe('full');
+      expect(m.loyalty.w).toBe(74);
+      expect(m.loyalty.w).toBe(m.loyalty.icon + 2 + m.loyalty.textW + 10);
+      // Every count the card can show fits the box the chip is sized for, at the chip's font: the chip never moves with the marks.
+      for (const size of [10, 20, 30, 40, 50, 60])
+        for (let done = 0; done <= size; done++) expect(guessDisplay(S.card.chip(done, size), m.loyalty.font), `${done}/${size}`).toBeLessThanOrEqual(m.loyalty.textW);
+      expect(guessDisplay(S.card.chipNext, m.loyalty.font)).toBeLessThanOrEqual(m.loyalty.textW);
+      // A larger font scale gives a wider full form, the same short one.
+      const big = topBarMetrics(600, h, 1.3, '00.00K', '00', 'Festival 0/5', '0/5', false, undefined, '', true);
+      expect(big.loyalty.w).toBeGreaterThan(74);
+      expect(big.loyalty.w).toBe(big.loyalty.icon + 2 + big.loyalty.textW + 10);
+      expect(topBarMetrics(390, h, 1.3, '0.00K', '10', 'Festival 0/5', '0/5', true, undefined, '', true).loyalty.w).toBe(CARD_CHIP_SHORT);
+    }
+  });
+
+  it("the card's chip shortens before it hides, and the pills' figures give up to a point and a half to keep it beside the gift bag", () => {
+    const at = (w: number, h: number, fs: number, purse: string, stones: string, bag: boolean) => topBarMetrics(w, h, fs, purse, stones, 'Festival 0/5', '0/5', bag, undefined, '', true);
+    // A phone with a short purse: the full form; with the gift bag beside it, the picture alone.
+    expect(at(375, TOP_BAR, 1, '0.00K', '10', false).loyalty.form).toBe('full');
+    expect(at(360, TOP_BAR, 1, '0.00K', '10', true).loyalty.form).toBe('short');
+    // A seven-character purse and four-digit Moonstones on a narrow bar: short, the figures a little smaller for it.
+    const tight = at(375, TOP_BAR_ROOMY, 1, '000.00M', '0.00K', false);
+    const bare = topBarMetrics(375, TOP_BAR_ROOMY, 1, '000.00M', '0.00K', 'Festival 0/5', '0/5', false);
+    expect(tight.loyalty.form).toBe('short');
+    expect(bare.purse.font - tight.purse.font).toBeGreaterThan(0);
+    expect(bare.purse.font - tight.purse.font).toBeLessThanOrEqual(CARD_CHIP_GIVE);
+    // Beside the bag too there is no room for it: absent, and the figures keep the size they had without it.
+    const none = at(375, TOP_BAR_ROOMY, 1, '000.00M', '0.00K', true);
+    expect(none.loyalty.form).toBe('none');
+    expect(none.purse).toEqual(topBarMetrics(375, TOP_BAR_ROOMY, 1, '000.00M', '0.00K', 'Festival 0/5', '0/5', true).purse);
+  });
+
+  it("the chip's badge never lies on its count: the count is fitted to the room the badge leaves, for one figure and for ten rewards and more", () => {
+    for (const h of TOPS)
+      for (const fs of SCALES) {
+        const m = topBarMetrics(600, h, fs, '00.00K', '00', 'Festival 0/5', '0/5', false, undefined, '', true);
+        const size = Math.max(16, m.badgeFont + 6);
+        // A badge is never narrower than it is tall (round about one narrow figure); "9+" is wider and takes more of the count's box.
+        expect(badgeWidth('3', size, () => 4)).toBe(size);
+        expect(badgeWidth('3', size)).toBeGreaterThanOrEqual(size);
+        expect(badgeWidth('9+', size)).toBeGreaterThan(badgeWidth('3', size));
+        for (const wears of ['1', '9', '9+']) {
+          const room = cardBadgeRoom(badgeWidth(wears, size));
+          expect(room).toBeGreaterThan(0);
+          // The count keeps some room even under the widest badge (it shrinks to fit it, never to nothing).
+          expect(m.loyalty.textW - room).toBeGreaterThanOrEqual(m.loyalty.textW / 2);
+          // The badge's left edge, measured from the chip's right end, is not left of where the fitted count may end (less the corner's point and a half).
+          const badgeLeft = badgeWidth(wears, size) - CARD_BADGE_OUT;
+          expect(badgeLeft - 1.5).toBeLessThanOrEqual(CARD_CHIP_END + room);
+        }
+        expect(cardBadgeRoom(badgeWidth('9+', size))).toBeGreaterThan(cardBadgeRoom(badgeWidth('3', size)));
+      }
+    expect(cardBadgeRoom(0)).toBe(0);
+  });
+
+  it("once the card's chip is on the bar the season chip shows only where both fit: on a wide bar without the gift bag", () => {
+    const full = S.hud.festivalCount(0, 5);
+    const count = S.hud.festivalShort(0, 5);
+    for (const h of TOPS)
+      for (const w of [360, 375, 390])
+        for (const bag of [false, true]) expect(topBarMetrics(w, h, 1, '00.00K', '00', full, count, bag, undefined, 'Autumn Moon', true).chip.form, `${w} wide`).toBe('none');
+    const wide = topBarMetrics(600, TOP_BAR_ROOMY, 1, '00.00K', '00', full, count, false, undefined, 'Autumn Moon', true);
+    expect(wide.chip.form).not.toBe('none');
+    expect(wide.loyalty.form).toBe('full');
+    expect(wide.chip.x + wide.chip.w + TOP_GAP).toBe(wide.loyalty.x);
+  });
 
   it('the chip shortens before it hides: full on a wide bar, the count alone on a phone, hidden only when even that has no room', () => {
     const full = S.hud.festivalCount(0, 5);

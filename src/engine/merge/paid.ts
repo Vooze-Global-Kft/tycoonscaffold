@@ -27,11 +27,16 @@
  * several quotes could have taken a transaction, the one of them asked LAST takes over the `askedMs`
  * of the quote that took it, so two purchases that arrive newest first both still find a quote, and
  * how many purchases are given never depends on the order they arrive in.
- * One reading, reported too: section 1.4 says in "After a listing" that a quote turned old by the
- * 72 hours has `told` false, and in amendment 1 that only one that was WAITING has (its line shows
- * once), a sheet that was left being old without a line. These rules follow amendment 1: a sheet
- * the player left (the app closed at it) says nothing three days later; its purchase, should one
- * arrive, is given and told by its receipt all the same.
+ * A sheet that was left says nothing, ever (amendment 1; 1.4 "After a listing" and "At a load").
+ * Only a quote that was WAITING when it turned old shows its one line. A quote still `open` when
+ * the 72 hours pass turns old without one (`told` true), and a quote a save holds `open` is read
+ * back old and told by the next start (./repairKept.ts: at a load no sheet can be up, so the app
+ * was closed or died at that sheet). `open` is so a state of the RUNNING app only: a quote stands
+ * as `open` from its Buy until its sheet answers, and across a start only a `waiting` quote still
+ * stands. No screen then says "an earlier purchase has no answer yet" or "a Moon Card is on its
+ * way" for a sheet at which nothing may have been paid, and three such sheets refuse no Buy. The
+ * purchase of a sheet that was left, should one arrive, is given and told by its receipt all the
+ * same: an old quote is matched exactly like a standing one.
  *
  * NO CLOCK OF THE DEVICE DECIDES A GRANT OR MAKES A QUOTE OLD (15.1, 15.12 a): the device's time
  * (`now`, a quote's `atMs`) is read only for the 24 hours a waiting quote refuses a new Buy, and to
@@ -59,13 +64,13 @@ import { cardStarted, giveMoonCard } from './card';
 import { giveMoonPack, moonPackStarted } from './moonPack';
 import { isMerge } from './params';
 import { giveStones, onSale } from './perks';
-import { packStones, quotedKind, quotesOf, standingQuotes } from './quotes';
+import { capOld, packStones, quotedKind, quotesOf, standingQuotes } from './quotes';
 import type { MergeConfig, MergeGame, PaidEntry, PaidGave, PaidState, PaidWhat, PendingQuote } from './types';
 
 // ----------------------------------------------------------------------------- the numbers of these rules (constants, not content)
 
 const HOUR_MS = 3_600_000;
-/** At most this many quotes of a product stand (`open` or `waiting`) at once; one more Buy opens no sheet (15.12 b). The same for all three things. */
+/** At most this many quotes of a product stand (`open` or `waiting`) at once; one more Buy opens no sheet (15.12 b). The same for all three things. (Across a start only the waiting ones: the save's reader reads an `open` quote as a sheet that was left.) */
 export const PAID_MAX_STANDING = 3;
 /** A waiting quote refuses a new Buy of its product for this long on the device's clock (15.6, 15.12 c). It decides no grant. */
 export const PAID_WAIT_MS = 24 * HOUR_MS;
@@ -73,8 +78,8 @@ export const PAID_WAIT_MS = 24 * HOUR_MS;
 export const PAID_OLD_MS = 72 * HOUR_MS;
 /** The date rule (amendment 2): a transaction the store dates more than this before a quote's `askedMs` is not that quote's. */
 export const PAID_DATE_MS = HOUR_MS;
-/** Old quotes kept for a product in each of the two groups (amendment 1); one more removes that group's oldest. */
-export const PAID_MAX_OLD = 3;
+/** Old quotes kept for a product in each of the two groups (amendment 1): ./quotes.ts `PAID_MAX_OLD`, with the cap itself (`capOld`). */
+export { PAID_MAX_OLD } from './quotes';
 /** "Purchases on this phone" lists at most this many granted purchases, the newest (`paidList`). */
 export const PAID_LIST_MAX = 100;
 
@@ -178,25 +183,6 @@ function datedFor(q: PendingQuote, purchasedMs: number | null): boolean {
   return typeof purchasedMs !== 'number' || !Number.isFinite(purchasedMs) || q.askedMs - purchasedMs <= PAID_DATE_MS;
 }
 
-/**
- * Keeps at most PAID_MAX_OLD old quotes of each product in each of the two groups (amendment 1):
- * those that waited (`wait` not null) and the others. Of a group that holds more, the oldest (the
- * list's order) go. The same list when none does.
- */
-function capOld(pending: PendingQuote[]): PendingQuote[] {
-  const over = new Map<string, number>();
-  const group = (q: PendingQuote) => (q.wait === null ? 'left ' : 'waited ') + q.product;
-  for (const q of pending) if (q.state === 'old') over.set(group(q), (over.get(group(q)) ?? -PAID_MAX_OLD) + 1);
-  if (![...over.values()].some((n) => n > 0)) return pending;
-  return pending.filter((q) => {
-    if (q.state !== 'old') return true;
-    const n = over.get(group(q)) ?? 0;
-    if (n <= 0) return true;
-    over.set(group(q), n - 1);
-    return false;
-  });
-}
-
 // ----------------------------------------------------------------------------- the quote (Buy)
 
 /**
@@ -253,7 +239,7 @@ export function quotePaid(cfg: MergeConfig, g: MergeGame, product: string, now: 
 
 // ----------------------------------------------------------------------------- the sheet's outcome
 
-/** The OPEN quote the shared store names by product and `atMs` (the newest such: the one whose sheet has just answered), or -1. */
+/** The OPEN quote the shared store names by product and `atMs` (the newest such: the one whose sheet has just answered), or -1. Only a quote of this run of the app is open (a start reads a saved one as a sheet that was left). */
 function openQuote(pending: readonly PendingQuote[], product: string, atMs: number): number {
   const at = time(atMs);
   for (let i = pending.length - 1; i >= 0; i--) if (pending[i].product === product && pending[i].atMs === at && pending[i].state === 'open') return i;
@@ -271,7 +257,8 @@ function openQuote(pending: readonly PendingQuote[], product: string, atMs: numb
  *   transaction afterwards; with the quote gone that purchase would be charged and never given. The
  *   quote becomes `old` with `told` at once: it never stands, never shows, and is matched like any
  *   old quote, inside its group of three.
- * The SAME object when the named quote is not open any more (granted meanwhile, or told before).
+ * The SAME object when the named quote is not open any more (granted meanwhile, told before, or
+ * read by a start as a sheet that was left: no outcome is left to tell then).
  */
 export function settlePaid(cfg: MergeConfig, g: MergeGame, outcome: QuoteOutcome, q: { product: string; atMs: number }): MergeGame {
   void cfg;
@@ -293,13 +280,22 @@ const takes = (q: PendingQuote, a: ProductArrival) => q.product === a.productId 
 
 /**
  * Which quote an arriving transaction belongs to (15.5 with the amendments), or -1. The sheet's
- * own result (`own`): THAT quote (its product and `atMs`; the open one when two share them), unless
- * its `known` holds the id or the date rule excludes it. A later arrival: the OLDEST quote of its
- * product, standing or old (the list's order, never `atMs`, 15.12 d), that can take it. None: the
- * transaction is another save's.
+ * own result (`own`): THAT quote (its product and `atMs`; the open one when two share them, else
+ * the newest of them: a quote the 72 hours made old under its own sheet is still its sheet's), unless
+ * its `known` holds the id or the date rule excludes it. A later arrival: of the quotes of its
+ * product that can take it, the OLDEST that waits or waited for the store (`waiting`, or old with
+ * its `wait` kept), and only with none of those the oldest whose sheet was left or cancelled (the
+ * list's order, never `atMs`, 15.12 d). A delivery that comes late is the answer to a purchase
+ * that waited far more often than to a sheet that was left: taken the other way round, a cancelled
+ * sheet's silent quote would capture the delivery of a later purchase, whose own quote would go on
+ * saying "Waiting", refuse a Buy for a day and end as "has not arrived"; and a Moon Pack bought at
+ * 600 could be given an older sheet's 320. None at all: the transaction is another save's.
  */
 function quoteFor(pending: readonly PendingQuote[], a: ProductArrival): number {
-  if (!a.own) return pending.findIndex((q) => takes(q, a));
+  if (!a.own) {
+    const waited = pending.findIndex((q) => takes(q, a) && (q.state === 'waiting' || q.wait !== null));
+    return waited >= 0 ? waited : pending.findIndex((q) => takes(q, a));
+  }
   const at = time(a.own.atMs);
   let i = openQuote(pending, a.productId, at);
   for (let k = pending.length - 1; i < 0 && k >= 0; k--) if (pending[k].product === a.productId && pending[k].atMs === at) i = k;
@@ -376,6 +372,8 @@ export function grantPaid(cfg: MergeConfig, g: MergeGame, a: ProductArrival): Me
  * withdrawn, and a transaction matches it as before). One that was waiting keeps why (`wait`) and
  * its line is still to be shown (`told` false); one whose sheet was left with no answer was never
  * waiting for the store and is old without a line (`told` true). Each group keeps its three.
+ * (A quote that is still `open` here is one of this run of the app, its sheet up for three days or
+ * its answer lost: a start has already read every earlier one as old, ./repairKept.ts.)
  * The device's `now` is never read (15.12 a); a listing that is not fresh, or has no request time,
  * changes nothing. The SAME object when no quote turns old.
  */

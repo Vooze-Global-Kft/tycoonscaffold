@@ -14,6 +14,11 @@
  *   while it is not (too few coins, no pair yet), the rules' best hint shows only after
  *   `GUIDED_FALLBACK_MS` without a touch, so a player busy merging is left alone.
  * - After the guided steps: a firefly only after `IDLE_MS` (20 s) without a touch (3.1 "3:00").
+ * - The Loyalty Card's one hint (docs/design/market-round2.md 5.2): while card 1 has a reward to
+ *   claim and none was ever claimed (the rules' `cardView.first`), the idle firefly's first flight
+ *   points at the card's chip in the top bar, or at the Shop tile when the chip is absent; then the
+ *   rules' hint has its turn again. It reads the state, so it stops for good with the first claim,
+ *   and a save from before the card gets it the same way.
  * - Never while a sheet or spoke is open, a good is armed, a chip shows or a finger is down.
  * Which hints apply is the rules' `hintsFor` (src/engine/merge/hints.ts); prices come from
  * `advice` only (no number of our own).
@@ -33,6 +38,8 @@ export const QUIET_MS = 600;
 export const GUIDED_FALLBACK_MS = 8000;
 /** After the guided steps, a firefly only after this long without a touch (3.1, "3:00"). */
 export const IDLE_MS = 20000;
+/** The Loyalty Card's hint has the idle firefly for this long (one flight and its rest, FireflyPointer.tsx), then the rules' hint returns. */
+export const CARD_HINT_MS = 15000;
 
 /** The advice kinds that are purchases (the goal line opens the sheet that buys them). */
 const PURCHASES: ReadonlySet<R.AdviceKind> = new Set(['gear', 'stall', 'minderHire', 'minderLevel', 'openStall', 'shutter']);
@@ -103,6 +110,8 @@ export interface FireflyUi {
   armed: boolean;
   fingerDown: boolean;
   idleMs: number;
+  /** The Loyalty Card's chip is on the top bar now (a narrow bar has none): the card's hint points at it, else at the Shop tile. */
+  cardChip?: boolean;
 }
 
 /** The rules' hints, never throwing (a rules body may be mid-integration). */
@@ -166,9 +175,22 @@ export function newStallPointer(g: R.MergeGame, hints: R.MergeHint[]): FireflyHi
 }
 
 /**
+ * The Loyalty Card's one hint (market-round2.md 5.2), or null: while card 1 has a reward to claim
+ * and none was ever claimed, a point at the card's chip (`loyalty`), or at the Shop tile when the
+ * chip is not on the bar (the tile wears its badge for the card, and the Shop opens at the card's
+ * line). Nothing points at the Moon Card or the Moon Pack, ever (5.0).
+ */
+export function cardPointer(cfg: R.MergeConfig, g: R.MergeGame, chip: boolean): FireflyHint | null {
+  const first = safe(() => R.cardView(cfg, g).first, false);
+  return first ? { id: 'card:first', kind: 'point', to: chip ? 'loyalty' : 'button:shop', guided: false } : null;
+}
+
+/**
  * What the firefly shows now (3.1), or null. Never while the hand is busy or a dialog is open;
  * a guided step's own pointer after `QUIET_MS`; otherwise the rules' first hint after
- * `GUIDED_FALLBACK_MS` (guided season) or `IDLE_MS` (after it).
+ * `GUIDED_FALLBACK_MS` (guided season) or `IDLE_MS` (after it). After the guided steps the Loyalty
+ * Card's hint takes the idle firefly's first flight (`CARD_HINT_MS`), and all of it while the rules
+ * have nothing to show.
  */
 export function fireflyHint(cfg: R.MergeConfig, g: R.MergeGame, ui: FireflyUi): FireflyHint | null {
   if (ui.sheetOpen || ui.armed || ui.fingerDown) return null;
@@ -184,7 +206,10 @@ export function fireflyHint(cfg: R.MergeConfig, g: R.MergeGame, ui: FireflyUi): 
     if (own) return ui.idleMs >= QUIET_MS ? own : null;
     return ui.idleMs >= GUIDED_FALLBACK_MS && hints[0] ? asHint(hints[0], false) : null;
   }
-  return ui.idleMs >= IDLE_MS && hints[0] ? asHint(hints[0], false) : null;
+  if (ui.idleMs < IDLE_MS) return null;
+  const card = cardPointer(cfg, g, ui.cardChip === true);
+  if (card && (ui.idleMs < IDLE_MS + CARD_HINT_MS || !hints[0])) return card;
+  return hints[0] ? asHint(hints[0], false) : null;
 }
 
 // ----------------------------------------------------------------------------- where it sits
@@ -248,7 +273,8 @@ export const FIREFLY_REACH = 14;
  *   trail may end at a ticket's edge"), never on its lines or price;
  * - the goal line: its left end, before the words (the price follows them);
  * - a sheet's buy button: its right end (the label and price sit in the middle);
- * - a stall front, a bottom-row button, the Basket, the gift bag: the middle.
+ * - a stall front, a bottom-row button, the Basket, the gift bag: the middle;
+ * - the Loyalty Card's chip: over its picture at its left end, clear of its count.
  */
 export function anchorOf(key: string, r: Rect): Point {
   const kind = key.split(':')[0];
@@ -260,6 +286,8 @@ export function anchorOf(key: string, r: Rect): Point {
   if (kind === 'goal') return { x: r.x + r.w + FIREFLY_REACH * 0.5, y: r.y + r.h / 2 };
   // A sheet's buy button (label and price centred): its right end, clear of the words and the price.
   if (kind === 'sheet' || kind === 'confirm' || kind === 'ticket') return { x: r.x + r.w - FIREFLY_REACH * 1.6, y: r.y + r.h / 2 };
+  // The Loyalty Card's chip: its picture (the left end of the full form, the middle of the short one), so its count stays readable.
+  if (kind === 'loyalty') return { x: r.x + Math.min(r.w / 2, FIREFLY_REACH), y: r.y + r.h / 2 };
   return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
 }
 

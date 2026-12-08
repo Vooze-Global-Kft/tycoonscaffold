@@ -15,6 +15,9 @@
  * is paid a glad twin of it hops and steps away; merges burst into stars of the chain's colour; a
  * run of quick merges is counted and called out (./floats.tsx: words over the canvas); coins leap
  * from a paid ticket to the purse, which bumps as they land (../pop/feel.ts).
+ * A filled ticket marks the Loyalty Card (docs/design/market-round2.md 5.2): its mark leaves the
+ * FILLED stamp once the stamp has landed and flies to the card's chip in the top bar (the kit's
+ * flying icons: nothing new runs in the canvas). Nothing flies to the Moon Pack, ever.
  * Sets the hint targets of its drawn parts (cell:<i>, counter:<j>, banner, front:<c>, shutter:<g>).
  */
 import { Atlas, Canvas, Fill, Group, Picture } from '@shopify/react-native-skia';
@@ -30,6 +33,7 @@ import { goodSprite } from '../art/atlas';
 import { GOOD_BOX } from '../art/goods.draw';
 import { NIGHT } from '../art/palette';
 import { filledStampPicture } from '../art/street.draw';
+import { holdCard, releaseCard } from '../card/held';
 import { cellRect, fromPlay, rectFromPlay, toPlay, type MergeLayout, type Rect } from '../layout';
 import { holdPurse, pulse } from '../pop/feel';
 import { flyTo } from '../pop/FlyLayer';
@@ -54,6 +58,15 @@ const NO_ARR: number[] = [];
 const NO_XF: { translateY: number }[] = [];
 /** A merge within this long of the last one carries the streak on (M58). */
 const STREAK_MS = 2800;
+/**
+ * A filled ticket's mark (5.2): it leaves the FILLED stamp once the stamp has landed, this long after
+ * the drop, and its flight (the kit's: 0.52 to 0.69 s) has ended at the latest this long after it
+ * left: on the chip as the coins leave the ticket, well before they reach the purse.
+ */
+const MARK_LEAVES_MS = 300;
+const MARK_LANDED_MS = 760;
+/** The one line that introduces the card rises after the ticket's pay figure has gone, ms after the drop. */
+const CARD_BEGINS_MS = 1500;
 
 /** The merge config and game right now, or null. */
 function now(): { cfg: R.MergeConfig; g: R.MergeGame } | null {
@@ -244,7 +257,49 @@ export function PlayCanvas({ layout }: { layout: MergeLayout }) {
         } else if (e.type === 'stones' && (e.from === 'lantern' || e.from === 'season' || e.from === 'start') && e.amount > 0) {
           // Moonstones earned on the street fly to their pill.
           flyTo({ icon: 'art:moonstone', from: screen({ x: lay.street.x + lay.street.w / 2, y: lay.lane.y + 30 }), to: ['stones'], count: Math.min(8, e.amount), pulse: 'stones' });
+        } else if (e.type === 'cardMark') {
+          // The ticket marked the Loyalty Card (5.2): its mark leaves the FILLED stamp (the middle of the
+          // paid ticket) once the stamp has landed, one mark for each it made (three for the dragon's).
+          const p = b.paid[b.paid.length - 1];
+          const col = p ? lay.counters[counterCount(m.counters.length)][p.counter] : undefined;
+          const from = screen(p && col ? centreOf(counterParts(col, lay.customer, p.ticket.lines.length).ticket) : { x: lay.street.x + lay.street.w / 2, y: lay.lane.y + 30 });
+          const { marks, reward } = e;
+          // Until it lands the chip and the Shop tile's badge show the card as it was (../card/held.ts).
+          holdCard(MARK_LEAVES_MS * fxSlow + MARK_LANDED_MS);
+          later(MARK_LEAVES_MS, () => {
+            // Where it lands is decided as it leaves: the card's chip; with the chip absent, the Shop
+            // tile, and then only for a mark that reached a reward (the tile bumps once, then wears its
+            // badge). Nothing flies while a sheet or a full screen is open.
+            const ui = useMergeUi.getState();
+            const to = ui.sheet !== null || ui.spoke !== null ? null : targets.get('loyalty') ? 'loyalty' : reward > 0 ? 'button:shop' : null;
+            if (to === null) {
+              releaseCard();
+              return;
+            }
+            const key = to === 'loyalty' ? 'loyalty' : 'shop';
+            flyTo({ icon: 'art:mark', from, to: [to], count: to === 'loyalty' ? marks : 1, pulse: key });
+            // As the first mark lands (the fly layer bumps the control then): the bars show the card as it
+            // is now, and a mark that reached a reward chimes, with no haptic (it is not the finger's).
+            let landed = false;
+            const land = () => {
+              if (landed) return;
+              landed = true;
+              off();
+              releaseCard();
+              if (reward > 0) fx.play('combo', { haptic: false });
+            };
+            const off = pulse.subscribe(key, land);
+            // A landing nobody announced (the piece was taken for another flight): by the clock.
+            later(MARK_LANDED_MS / fxSlow, land);
+          });
+        } else if (e.type === 'cardBegan') {
+          // The ticket that starts the card (once in a game): one line leaves it after its pay figure.
+          const p = b.paid[b.paid.length - 1];
+          const at = p ? screen(p.at) : screen({ x: lay.street.x + lay.street.w / 2, y: lay.lane.y + 30 });
+          floatText({ text: S.card.begins, x: Math.max(134, Math.min(lay.width - 134, at.x)), y: at.y - 4, size: 16, color: POP.white, rise: 44, hold: 2400, delay: CARD_BEGINS_MS });
         }
+        // `moonPackAdd`: nothing flies to the Moon Pack and nothing sounds for it, on purpose (5.2: a flying
+        // Moonstone means "you just received Moonstones"; what is in the Moon Pack is not the player's).
       }
       hide(b.hide);
       queue.push(b.tweens);

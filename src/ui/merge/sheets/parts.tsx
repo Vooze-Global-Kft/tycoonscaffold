@@ -94,6 +94,9 @@ const KIND_TONE: Record<BtnKind, Tone> = { buy: 'gold', ad: 'sky', plain: 'night
  * printed beside it by the caller, or in `sub`); with `short` (coins are what is missing: the
  * amount still to earn, printed as "4.65K to go") that press opens the Shop at the coin pouches. `kind`: 'buy' gold (coins), 'ad' sky with the video mark, 'go'
  * green (free, collect, confirm), 'stones' plum (Moonstones), 'plain' night.
+ * A PRICE in Moonstones is not this button's: it is `StoneButton` (../shop/parts.tsx), which asks
+ * before it spends and says under itself what the price is in money (docs/design/market-round2.md
+ * 5.8: "about $0.07", the store's own currency); the stall's and the ticket's sheets use it.
  * `target`: the hint key it registers (src/ui/hints/targets.ts).
  */
 export function Btn({ label, price, onPress, enabled = true, kind = 'buy', target, style, sub, short, priceIcon, size = 'md', pulse, noVideo }: { label: string; price?: string; onPress: (at: PressPoint) => void; enabled?: boolean; kind?: BtnKind; target?: string; style?: StyleProp<ViewStyle>; sub?: string; short?: string | false; priceIcon?: string; size?: 'sm' | 'md' | 'lg'; pulse?: boolean; noVideo?: boolean }) {

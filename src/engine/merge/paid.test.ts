@@ -3,7 +3,9 @@
  * 15 of docs/design/yard-decisions.md with this game's three amendments; src/engine/merge/paid.ts):
  * the quote and each of its refusals in their order, the sheet's outcome, the grant's choice (own,
  * oldest, `known`, the store's date), what a matched transaction gives, old at 72 store hours and
- * never by the device's clock, the two groups of old quotes, the 24 hours, what the screens ask.
+ * never by the device's clock, the two groups of old quotes, the 24 hours, what the screens ask,
+ * and what a start makes of a quote whose sheet was up when the app was closed (at a load no sheet
+ * can be up: it is a sheet that was left, old and silent, and still matched).
  *
  * The shared store's own tests hold a stand-in for a mode (src/state/store.grant.test.ts). Here the
  * same stories run on the merge mode itself, each one as the shared store makes its calls and in
@@ -19,7 +21,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { GameConfig } from '../../config/schema';
 import * as E from '../economy';
-import { FIXTURE_NOW, MERGE_TEST_ROUND2, type MergeDesc, baseGameState, fixtureProblems, mergeFixtures, mergeSellingConfig, mergeState, mergeTestConfig, testPrng } from '../fixtures/merge';
+import { FIXTURE_NOW, MERGE_TEST_ROUND2, type MergeDesc, baseGameState, fixtureProblems, mergeFixtures, mergeSellingConfig, mergeState, mergeTestConfig, paidAsLoaded, testPrng } from '../fixtures/merge';
 import * as R from '../merge';
 import { mergeEngineMode } from '../mergeMode';
 import * as M from '../meta';
@@ -65,7 +67,10 @@ function listing(g: R.MergeGame, txs: Tx[], fresh: boolean, requestMs: number | 
   for (const t of txs) out = arrive(out, t, null, c);
   return M.afterListing(c, out, { txs, fresh, requestMs }, now) as R.MergeGame;
 }
-/** The save written and read back as the app loads it (a kill keeps what was on disk). */
+/**
+ * The save written and read back as the app loads it (a kill keeps what was on disk): the next START. No sheet can be up
+ * at a start, so a quote the save holds `open` comes back as a sheet that was left: old, told, still matched (1.4, "At a load").
+ */
 const reload = (g: R.MergeGame, c: R.MergeConfig = cfg) => E.reconcileState(c, JSON.parse(JSON.stringify(g)), T0) as R.MergeGame;
 
 /**
@@ -208,7 +213,9 @@ describe('the quote (1.4 "Quote"; RULING 15.3, 15.12)', () => {
     it('threeStand: three quotes of the product already stand, open or waiting, the same for all three things; an old one does not count; another product still sells', () => {
       for (const product of [PACK2300, P.moonPack, P.moonCard]) {
         let g = game({ moonPack: { stones: 500 }, card: { marks: 100 } });
-        // Three Buys whose sheets were left with no answer (the app killed at each): three open quotes.
+        // Three Buys of one run of the app whose sheets have not answered (a quote stands from Buy on): three open quotes.
+        // (An app closed at a sheet is another matter: the next start reads that quote as a sheet that was left, and it
+        // stands no more. "At a load no sheet can be up", below.)
         for (const at of [T0, T0 + 1, T0 + 2]) g = quote(g, product, at);
         expect(R.standingQuotes(g, product), product).toBe(3);
         refused(g, product, T0 + 10, 'threeStand');
@@ -386,7 +393,8 @@ describe('the sheet\'s outcome (1.4 "Settle"; RULING 15.4)', () => {
   });
 
   it('two quotes of one product made in the same millisecond: the sheet that has just answered is the newest open one', () => {
-    // A Buy that was left at the sheet (the app killed), and one more in the very same millisecond of the device's clock.
+    // Two Buys whose sheets have both not answered (the rules do not ask how two sheets came to be up), made in the very
+    // same millisecond of the device's clock.
     const g = quote(quote(game(), PACK480, T0), PACK480, T0);
     expect(g.merge.paid.pending.map((q) => [q.id, q.state, q.atMs])).toEqual([['q1', 'open', T0], ['q2', 'open', T0]]);
     expect(pending(settle(g, 'unsaved', PACK480, T0))).toEqual([['q1', 'open', null, false]]);
@@ -396,6 +404,14 @@ describe('the sheet\'s outcome (1.4 "Settle"; RULING 15.4)', () => {
     const told = settle(g, 'pending', PACK480, T0);
     expect(pending(settle(told, 'cancelled', PACK480, T0))).toEqual([['q1', 'old', null, true], ['q2', 'waiting', 'pending', false]]);
     expect(granted(arrive(told, tx(PACK480, 'tx-1'), T0))).toEqual([['tx-1', 'q1']]);
+    // As a phone brings it about: the first Buy's app was killed at the sheet and started again (that quote is a sheet that
+    // was left), the device's clock was set back, and the second Buy fell on the same millisecond. The sheet that answers is
+    // the second one's: its outcome and its own result are that quote's, and the first is as the start read it.
+    const again = quote(reload(quote(game(), PACK480, T0)), PACK480, T0);
+    expect(again.merge.paid.pending.map((q) => [q.id, q.state, q.atMs])).toEqual([['q1', 'old', T0], ['q2', 'open', T0]]);
+    expect(pending(settle(again, 'unsaved', PACK480, T0))).toEqual([['q1', 'old', null, true]]);
+    expect(pending(settle(again, 'pending', PACK480, T0))).toEqual([['q1', 'old', null, true], ['q2', 'waiting', 'pending', false]]);
+    expect(granted(arrive(again, tx(PACK480, 'tx-1'), T0))).toEqual([['tx-1', 'q2']]);
   });
 
   it('the fourth old quote of each group removes that group\'s oldest, and a cancelled sheet never pushes out a purchase that waits for its answer', () => {
@@ -457,18 +473,19 @@ describe('the grant (1.4 "Grant"; RULING 15.5 with the amendments): who gets an 
     expect({ ...out, gems: g.gems, merge: { ...out.merge, paid: g.merge.paid, mstats: g.merge.mstats } }).toEqual(g);
   });
 
-  it('a later arrival goes to the OLDEST quote of its product whose known lacks it (the list\'s order, never atMs), standing or old alike; with none it is another save\'s', () => {
+  it('a later arrival goes to the OLDEST quote of its product whose known lacks it that waits or waited (the list\'s order, never atMs), and only with none to the oldest whose sheet was left; with none at all it is another save\'s', () => {
     // Two waiting quotes whose atMs are out of order (the device's clock was set back two days before the second Buy).
     let g = settle(quote(game(), PACK480, T0), 'pending', PACK480, T0);
     g = settle(quote(g, PACK480, T0 - 2 * DAY, [], T0 + DAY), 'pending', PACK480, T0 - 2 * DAY);
     expect(g.merge.paid.pending.map((q) => q.atMs)).toEqual([T0, T0 - 2 * DAY]);
     expect(granted(arrive(g, tx(PACK480, 'tx-a')))).toEqual([['tx-a', 'q1']]);
-    // Old, cancelled, waiting, open: the list's order alone decides.
+    // A cancelled sheet, a waiting purchase, an open sheet: the one that waits for the store comes first, then the
+    // sheets that were left, in the list's order.
     let mix = settle(quote(game(), PACK80, T0), 'cancelled', PACK80, T0); // q1 old, silent
     mix = settle(quote(mix, PACK80, T0 + 1), 'pending', PACK80, T0 + 1); // q2 waiting
     mix = quote(mix, PACK80, T0 + DAY + 1); // q3 open
     const three = listing(mix, [tx(PACK80, 'a'), tx(PACK80, 'b'), tx(PACK80, 'c'), tx(PACK80, 'd')], false, null);
-    expect(granted(three)).toEqual([['a', 'q1'], ['b', 'q2'], ['c', 'q3']]);
+    expect(granted(three)).toEqual([['a', 'q2'], ['b', 'q1'], ['c', 'q3']]);
     expect(three.gems).toBe(mix.gems + 240);
     sound(three);
     // The oldest whose known LACKS the id.
@@ -546,13 +563,21 @@ describe('the grant (1.4 "Grant"; RULING 15.5 with the amendments): who gets an 
   });
 
   it('two late purchases that arrive newest first both find a quote: the quote that stays takes over the askedMs of the one that was used up', () => {
-    // Monday: a Buy that ends "not confirmed" (charged; the transaction shows only later). Tuesday: a second Buy, killed at the sheet after paying.
+    // Monday: a Buy that ends "not confirmed" (charged; the transaction shows only later). Tuesday: a second Buy, paid, its
+    // sheet still without an answer.
     const mon = T0;
     const tue = T0 + 25 * HOUR;
     let g = settle(quote(game(), PACK480, mon, [], mon), 'unconfirmed', PACK480, mon);
     g = quote(g, PACK480, tue, [], tue);
     const first = tx(PACK480, 'tx-monday', mon + 60_000);
     const second = tx(PACK480, 'tx-tuesday', tue + 60_000);
+    // The app killed at Tuesday's sheet and started again: that quote is a sheet that was left, and every order of
+    // arrival gives both purchases all the same, each quote once.
+    const killed = reload(g);
+    expect(pending(killed)).toEqual([['q1', 'waiting', 'unconfirmed', false], ['q2', 'old', null, true]]);
+    expect(granted(sound(listing(killed, [first, second], true, tue + HOUR)))).toEqual([['tx-monday', 'q1'], ['tx-tuesday', 'q2']]);
+    expect(granted(sound(listing(killed, [second, first], true, tue + HOUR)))).toEqual([['tx-tuesday', 'q1'], ['tx-monday', 'q2']]);
+    expect(listing(listing(killed, [second], false, tue + HOUR), [second, first], false, tue + 2 * HOUR).gems).toBe(g.gems + 960);
     // Oldest first (the order a store lists them in): each quote once.
     expect(granted(sound(listing(g, [first, second], true, tue + HOUR)))).toEqual([['tx-monday', 'q1'], ['tx-tuesday', 'q2']]);
     // Newest first, in one listing or in two: Tuesday's takes the oldest quote, and Monday's, dated a day before the
@@ -749,7 +774,7 @@ describe('after a listing: old at 72 store hours, never by the device\'s clock (
 
   it('one that waited keeps why and its line is still to be shown; one whose sheet was left with no answer is old without a line; both stay matchable', () => {
     let g = settle(quote(game(), PACK80, T0), 'unconfirmed', PACK80, T0); // q1: waiting
-    g = quote(g, PACK260, T0 + 1); // q2: the app killed at the sheet
+    g = quote(g, PACK260, T0 + 1); // q2: its sheet got no answer in this run of the app (a start would have read it as left already)
     g = quote(g, PACK480, T0 + 80 * HOUR, [], T0 + 80 * HOUR); // q3: asked later, still standing
     const old = sound(listing(g, [], true, T0 + 73 * HOUR));
     expect(pending(old)).toEqual([['q1', 'old', 'unconfirmed', false], ['q2', 'old', null, true], ['q3', 'open', null, false]]);
@@ -764,6 +789,179 @@ describe('after a listing: old at 72 store hours, never by the device\'s clock (
     const out = listing(g, [tx(PACK480, 'tx-1', asked + 60_000)], true, asked + 30 * DAY);
     expect(out.merge.paid.pending).toEqual([]);
     expect(out.gems).toBe(g.gems + 480);
+  });
+});
+
+describe('at a load no sheet can be up: a quote saved `open` is a sheet that was left (1.4 "At a load")', () => {
+  /** Buy; the save is written; the sheet is up; the app is closed or killed at it; the next start. */
+  const abandon = (g: R.MergeGame, product: string, at: number, known: string[] = []) => reload(quote(g, product, at, known, at));
+  const OUTCOMES = ['pending', 'unconfirmed', 'cancelled', 'declined', 'unavailable', 'unsaved'] as const;
+
+  it('the start reads it old and told, of the group that was left; every other field of it, every other quote and every entry exactly as saved; a second start changes nothing more', () => {
+    const g0 = game({ moonPack: { stones: 412 }, card: { n: 3, marks: 510, claimedFree: 11 } });
+    let g = settle(quote(g0, PACK480, T0, ['h-1'], T0 - 5000), 'pending', PACK480, T0); // q1 waits for an approval
+    g = settle(quote(g, PACK80, T0 + 1), 'cancelled', PACK80, T0 + 1); // q2: a sheet that was cancelled
+    g = arrive(quote(g, PACK260, T0 + 2), tx(PACK260, 'tx-1', T0 + 3000), T0 + 2); // q3: bought
+    // A quote of each of the three things with its sheet up (the rules do not ask how many sheets a phone can show).
+    g = quote(g, PACK260, T0 + 3, ['store-1'], T0 - 4000); // q4
+    g = quote(g, P.moonPack, T0 + 4, [], T0 - 3000); // q5
+    g = sound(quote(g, P.moonCard, T0 + 5, ['store-9'], T0 - 2000)); // q6
+    expect(pending(g)).toEqual([['q1', 'waiting', 'pending', false], ['q2', 'old', null, true], ['q4', 'open', null, false], ['q5', 'open', null, false], ['q6', 'open', null, false]]);
+    const back = sound(reload(g));
+    expect(pending(back)).toEqual([['q1', 'waiting', 'pending', false], ['q2', 'old', null, true], ['q4', 'old', null, true], ['q5', 'old', null, true], ['q6', 'old', null, true]]);
+    expect(back.merge.paid.pending.slice(0, 2)).toEqual(g.merge.paid.pending.slice(0, 2));
+    expect(back.merge.paid.pending.slice(2)).toEqual([
+      { id: 'q4', product: PACK260, atMs: T0 + 3, askedMs: T0 - 4000, known: ['store-1', 'tx-1'], state: 'old', wait: null, told: true, what: { kind: 'pack', stones: 260 } },
+      { id: 'q5', product: P.moonPack, atMs: T0 + 4, askedMs: T0 - 3000, known: [], state: 'old', wait: null, told: true, what: { kind: 'moonPack', shown: 412 } },
+      { id: 'q6', product: P.moonCard, atMs: T0 + 5, askedMs: T0 - 2000, known: ['store-9'], state: 'old', wait: null, told: true, what: { kind: 'moonCard', card: 3 } },
+    ]);
+    expect([back.merge.paid.ledger, back.merge.paid.n]).toEqual([g.merge.paid.ledger, 6]);
+    expect(back.merge.paid).toEqual(paidAsLoaded(g.merge.paid));
+    expect([back.merge.card, back.merge.moonPack, back.gems, back.merge.mstats.stones]).toEqual([g.merge.card, g.merge.moonPack, g.gems, g.merge.mstats.stones]);
+    const again = reload(back);
+    expect(again.merge.paid).toEqual(back.merge.paid);
+    expect(reload(again).merge.paid).toEqual(back.merge.paid);
+  });
+
+  it('nothing stands for it after the start: no "Waiting", no "an earlier purchase has no answer yet", no line, no row, no Moon Card "on its way"; while its sheet was up it stood', () => {
+    for (const product of [PACK2300, P.moonPack, P.moonCard]) {
+      const g0 = game({ moonPack: { stones: 500 }, card: { marks: LAST } });
+      const atSheet = quote(g0, product, T0);
+      // In the running app, with the sheet up, the purchase stands (5.5; on a full card 5.3 says a Moon Card is on its way).
+      expect(R.paidView(cfg, atSheet, product, T0 + 1), product).toEqual({ standing: 1, waiting: false, lapsed: false, refusal: null });
+      expect([R.cardView(cfg, atSheet).standing, R.moonPackView(cfg, atSheet).standing], product).toEqual([product === P.moonCard ? 1 : 0, product === P.moonPack]);
+      const back = reload(atSheet);
+      expect(pending(back), product).toEqual([['q1', 'old', null, true]]);
+      expect([R.standingQuotes(back, product), R.quoteStands(back, product), R.quoteKept(back, product)], product).toEqual([0, false, true]);
+      // Whatever the device's clock reads.
+      for (const now of [T0 - DAY, T0 + 1, T0 + HOUR, T0 + DAY, T0 + 30 * DAY]) expect(R.paidView(cfg, back, product, now), product).toEqual({ standing: 0, waiting: false, lapsed: false, refusal: null });
+      expect(R.paidList(cfg, back), product).toEqual({ waiting: [], done: [] });
+      expect(R.markLapsedTold(cfg, back, product), product).toBe(back);
+      expect([R.cardView(cfg, back).standing, R.moonPackView(cfg, back).standing], product).toEqual([0, false]);
+      // The card and the Moon Pack show exactly what they showed before that Buy, and the next Buy opens a sheet.
+      expect([R.cardView(cfg, back), R.moonPackView(cfg, back)], product).toEqual([R.cardView(cfg, g0), R.moonPackView(cfg, g0)]);
+      expect(pending(quote(back, product, T0 + 60_000)), product).toEqual([['q1', 'old', null, true], ['q2', 'open', null, false]]);
+      // The store's clock has nothing left to make old.
+      expect(listing(back, [], true, T0 + 400 * DAY), product).toBe(back);
+    }
+  });
+
+  it('it is still matched: the Moon Pack and the Moon Card paid at a sheet that was left are given when the store lists them, with their receipts', () => {
+    // The Moon Pack at 412: paid, the app killed at the sheet. The start; 20 more filled tickets; then the store lists the purchase.
+    let g = abandon(game({ moonPack: { stones: 412 } }), P.moonPack, T0);
+    expect(R.moonPackView(cfg, g)).toMatchObject({ started: true, stones: 412, forSale: true, standing: false });
+    g = play(g, 20);
+    const pack = sound(listing(g, [tx(P.moonPack, 'tx-pack', T0 + 30_000)], true, T0 + 10 * 60_000));
+    expect(pack.gems).toBe(g.gems + 432);
+    expect(pack.merge.moonPack).toEqual({ stones: 0, bought: 1 });
+    expect(pack.merge.paid.ledger[0]).toMatchObject({ quote: 'q1', what: { kind: 'moonPack', shown: 412 }, seen: false });
+    expect(R.paidUnseen(cfg, pack)).toEqual([{ txId: 'tx-pack', product: P.moonPack, kind: 'moonPack', ...NOTHING, stones: 432 }]);
+    expect(listing(reload(pack), [tx(P.moonPack, 'tx-pack', T0 + 30_000)], true, T0 + DAY).gems).toBe(pack.gems);
+    // The Moon Card of card 3, bought on the full card: paid, the app killed at the sheet.
+    const full = game({ card: { n: 3, marks: LAST, claimedFree: 30 } });
+    const atSheet = quote(full, P.moonCard, T0);
+    expect(R.cardView(cfg, atSheet)).toMatchObject({ full: true, moon: false, standing: 1, nextLeavesMoon: true });
+    // Had the player stayed on card 3, the card gets it at the start's listing (case 1) ...
+    const stayed = sound(listing(reload(atSheet), [tx(P.moonCard, 'tx-card', T0 + 30_000)], true, T0 + 10 * 60_000));
+    expect(stayed.merge.card).toEqual({ ...full.merge.card, moon: true });
+    expect(R.paidUnseen(cfg, stayed)).toEqual([{ txId: 'tx-card', product: P.moonCard, kind: 'moonCard', ...NOTHING, card: 3, readyStones: 1200, readySparks: 15 }]);
+    // ... and when the store is slow: after the start no line says a Moon Card is on its way (5.3 reads `standing`), the
+    // player takes "Next card", and the purchase, listed at a later start, pays card 3's whole Moon side at once (case 3).
+    let c = reload(atSheet);
+    expect(R.cardView(cfg, c)).toMatchObject({ full: true, moon: false, standing: 0, nextLeavesMoon: true });
+    c = R.nextCard(cfg, c);
+    expect(c.merge.card).toMatchObject({ n: 4, moon: false });
+    const left = sound(listing(reload(c), [tx(P.moonCard, 'tx-card', T0 + 30_000)], true, T0 + DAY));
+    expect([left.gems - c.gems, left.merge.luckySparks - c.merge.luckySparks]).toEqual([1200, 15]);
+    expect(left.merge.card).toEqual(c.merge.card);
+    expect(R.paidUnseen(cfg, left)).toEqual([{ txId: 'tx-card', product: P.moonCard, kind: 'moonCard', ...NOTHING, stones: 1200, sparks: 15, card: 3 }]);
+    expect(left.merge.paid.pending).toEqual([]);
+  });
+
+  it('three sheets that were left no longer refuse the product; a fourth leaves three old quotes: the oldest goes, as when a fourth sheet is cancelled in play', () => {
+    const three = [['q1', 'old', null, true], ['q2', 'old', null, true], ['q3', 'old', null, true]];
+    for (const product of [PACK480, P.moonPack, P.moonCard]) {
+      const g0 = game({ moonPack: { stones: 500 }, card: { marks: 100 } });
+      // In ONE run of the app three quotes whose sheets have not answered stand, and refuse a fourth Buy ...
+      let run = g0;
+      for (const at of [T0, T0 + 1, T0 + 2]) run = quote(run, product, at);
+      expect(R.paidRefusal(cfg, run, product, T0 + 10), product).toBe('threeStand');
+      // ... and the start after it reads all three as sheets that were left: nothing stands, the product is for sale.
+      const started = sound(reload(run));
+      expect(pending(started), product).toEqual(three);
+      expect(R.paidView(cfg, started, product, T0 + 10), product).toEqual({ standing: 0, waiting: false, lapsed: false, refusal: null });
+      // The app closed at the sheet three times, a start after each: the Buy is never refused.
+      let g = g0;
+      for (const at of [T0, T0 + DAY, T0 + 2 * DAY]) {
+        expect(R.paidRefusal(cfg, g, product, at), product).toBeNull();
+        g = sound(abandon(g, product, at));
+      }
+      expect(pending(g), product).toEqual(three);
+      expect(R.paidRefusal(cfg, g, product, T0 + 2 * DAY + 1), product).toBeNull();
+      // A fourth time: the group of the sheets that were left keeps its newest three.
+      const four = sound(abandon(g, product, T0 + 3 * DAY));
+      expect(pending(four), product).toEqual([['q2', 'old', null, true], ['q3', 'old', null, true], ['q4', 'old', null, true]]);
+      expect(four.merge.paid.n).toBe(4);
+      // The same three as when that fourth sheet is cancelled in the running app.
+      expect(settle(quote(g, product, T0 + 3 * DAY), 'cancelled', product, T0 + 3 * DAY).merge.paid, product).toEqual(four.merge.paid);
+      // Purchases paid at the three sheets that are kept are each given, with a receipt; one more finds no quote (section 8's limit).
+      const paid = sound(listing(four, ['a', 'b', 'c', 'd'].map((id) => tx(product, `tx-${id}`, T0 + 3 * DAY + 60_000)), true, T0 + 4 * DAY));
+      expect(granted(paid), product).toEqual([['tx-a', 'q2'], ['tx-b', 'q3'], ['tx-c', 'q4']]);
+      expect(paid.merge.paid.pending, product).toEqual([]);
+      expect(R.paidUnseen(cfg, paid).map((r) => r.txId), product).toEqual(['tx-a', 'tx-b', 'tx-c']);
+    }
+  });
+
+  it('the quotes a start makes old are of the group that was left: they never push out a purchase that waited for its answer, and one that waited never pushes them out', () => {
+    // Three purchases wait for their answers and turn old (the group that waited: their line shows).
+    let g = game();
+    for (const at of [T0, T0 + DAY, T0 + 2 * DAY]) g = settle(quote(g, PACK480, at), 'pending', PACK480, at);
+    g = sound(listing(g, [], true, T0 + 5 * DAY));
+    // Then the app is closed at the Jar's sheet five times, a start after each.
+    for (let i = 0; i < 5; i++) g = sound(abandon(g, PACK480, T0 + 6 * DAY + i));
+    expect(pending(g)).toEqual([
+      ['q1', 'old', 'pending', false],
+      ['q2', 'old', 'pending', false],
+      ['q3', 'old', 'pending', false],
+      ['q6', 'old', null, true],
+      ['q7', 'old', null, true],
+      ['q8', 'old', null, true],
+    ]);
+    // The Jar's one line is the line of the three that waited; each of their approvals, however late, still finds its quote.
+    expect(R.paidView(cfg, g, PACK480, T0 + 7 * DAY)).toEqual({ standing: 0, waiting: false, lapsed: true, refusal: null });
+    expect(R.paidList(cfg, g).waiting.map((r) => r.state)).toEqual(['lapsed', 'lapsed', 'lapsed']);
+    const late = sound(listing(g, [tx(PACK480, 'a', T0 + 9 * DAY), tx(PACK480, 'b', T0 + 9 * DAY), tx(PACK480, 'c', T0 + 9 * DAY)], false, T0 + 10 * DAY));
+    expect(granted(late)).toEqual([['a', 'q1'], ['b', 'q2'], ['c', 'q3']]);
+    // One save with all of it: the three that waited, the three sheets left before, a purchase that still waits and a sheet that is up.
+    let all = settle(quote(g, PACK480, T0 + 20 * DAY), 'unconfirmed', PACK480, T0 + 20 * DAY); // q9 waits
+    all = sound(quote(all, PACK480, T0 + 22 * DAY)); // q10: its sheet is up
+    expect(R.paidView(cfg, all, PACK480, T0 + 22 * DAY)).toMatchObject({ standing: 2, waiting: false });
+    const back = sound(reload(all));
+    expect(pending(back)).toEqual([
+      ['q1', 'old', 'pending', false],
+      ['q2', 'old', 'pending', false],
+      ['q3', 'old', 'pending', false],
+      ['q7', 'old', null, true],
+      ['q8', 'old', null, true],
+      ['q9', 'waiting', 'unconfirmed', false],
+      ['q10', 'old', null, true],
+    ]);
+    expect(back.merge.paid).toEqual(paidAsLoaded(all.merge.paid));
+    // The purchase that waits still stands and still refuses a new Buy inside its 24 hours; the sheet that was up does neither.
+    expect(R.paidView(cfg, back, PACK480, T0 + 20 * DAY + HOUR)).toEqual({ standing: 1, waiting: true, lapsed: true, refusal: 'waiting' });
+    expect(R.paidView(cfg, back, PACK480, T0 + 22 * DAY)).toEqual({ standing: 1, waiting: false, lapsed: true, refusal: null });
+  });
+
+  it('should the sheet of a quote a start has read as left still answer, its own result goes to THAT quote, and an outcome has nothing left to tell', () => {
+    // Two sheets of one pack, each left at a kill; the second is the one that answers.
+    const g = abandon(abandon(game(), PACK480, T0), PACK480, T0 + DAY);
+    expect(pending(g)).toEqual([['q1', 'old', null, true], ['q2', 'old', null, true]]);
+    for (const outcome of OUTCOMES) for (const at of [T0, T0 + DAY]) expect(settle(g, outcome, PACK480, at), outcome).toBe(g);
+    const own = sound(arrive(g, tx(PACK480, 'tx-mine', T0 + DAY + 1000), T0 + DAY));
+    expect(own.merge.paid.ledger).toMatchObject([{ txId: 'tx-mine', quote: 'q2', seen: true }]);
+    expect(pending(own)).toEqual([['q1', 'old', null, true]]);
+    // As a later arrival the same transaction takes the oldest quote that can.
+    expect(granted(arrive(g, tx(PACK480, 'tx-mine', T0 + DAY + 1000)))).toEqual([['tx-mine', 'q1']]);
   });
 });
 
@@ -847,8 +1045,9 @@ describe('what the screens ask (1.4 "What the screens ask", "Receipts")', () => 
     g = settle(quote(g, PACK260, T0 + 4, [], T0 + 4), 'cancelled', PACK260, T0 + 4); // a cancelled sheet is no purchase
     g = listing(g, [], true, T0 + 4 * DAY);
     g = settle(quote(g, PACK6500, T0 + 5 * DAY, [], T0 + 5 * DAY), 'unconfirmed', PACK6500, T0 + 5 * DAY); // still waiting
-    g = quote(g, PACK1050, T0 + 6 * DAY, [], T0 + 6 * DAY); // a sheet left with no answer is no purchase either
+    g = quote(g, PACK1050, T0 + 6 * DAY, [], T0 + 6 * DAY); // a sheet that is up is no purchase either, nor is it one after a start (a sheet that was left)
     const list = R.paidList(cfg, sound(g));
+    expect(R.paidList(cfg, reload(g))).toEqual(list);
     expect(list.waiting).toEqual([
       { product: PACK6500, title: 'Wagonload of Moonstones', state: 'waiting', askedMs: T0 + 5 * DAY },
       { product: PACK480, title: 'Jar of Moonstones', state: 'lapsed', askedMs: T0 + 3 },
@@ -938,12 +1137,19 @@ describe('the stories, each as the shared store makes its calls (section 7)', ()
     expect(R.paidUnseen(cfg, next)).toEqual([]);
   });
 
-  it('2. killed at the sheet (the quote open on disk), paid: the next start\'s listing grants it once, and a receipt tells it', () => {
+  it('2. killed at the sheet (the quote open on disk), paid: the next start reads the quote as a sheet that was left, its listing grants the purchase once, and a receipt tells it', () => {
     const before = game();
     // Buy; the save is written; the sheet opens; the player pays; the app is killed before the store answers.
-    const onDisk = reload(quote(before, PACK260, T0, [], T0));
-    expect(pending(onDisk)).toEqual([['q1', 'open', null, false]]);
-    // The next start: the fresh listing shows the purchase, as a later arrival.
+    const atSheet = quote(before, PACK260, T0, [], T0);
+    expect(pending(atSheet)).toEqual([['q1', 'open', null, false]]);
+    // The next start. No sheet can be up at a load: the quote is a sheet that was left, old and told, and nothing else of it moved.
+    const onDisk = sound(reload(atSheet));
+    expect(pending(onDisk)).toEqual([['q1', 'old', null, true]]);
+    expect(onDisk.merge.paid).toEqual({ pending: [{ ...atSheet.merge.paid.pending[0], state: 'old', told: true }], ledger: [], n: 1 });
+    // Nothing stands for it: no "Waiting", no "an earlier purchase has no answer yet", no line, no row in the list.
+    expect(R.paidView(cfg, onDisk, PACK260, T0 + 60_000)).toEqual({ standing: 0, waiting: false, lapsed: false, refusal: null });
+    expect(R.paidList(cfg, onDisk)).toEqual({ waiting: [], done: [] });
+    // That start's fresh listing shows the purchase, as a later arrival: the quote takes it all the same.
     const started = sound(listing(onDisk, [tx(PACK260, 'tx-9', T0 + 30_000)], true, T0 + 10 * 60_000));
     expect(started.gems).toBe(before.gems + 260);
     expect(started.merge.paid.pending).toEqual([]);
@@ -952,13 +1158,22 @@ describe('the stories, each as the shared store makes its calls (section 7)', ()
     // The listener after it, and every later start: nothing more.
     expect(listing(started, [tx(PACK260, 'tx-9', T0 + 30_000)], false, T0 + 11 * 60_000)).toBe(started);
     expect(listing(reload(started), [tx(PACK260, 'tx-9', T0 + 30_000)], true, T0 + DAY).gems).toBe(started.gems);
-    // Killed at the sheet with NOTHING paid: the quote stays, and an older purchase it knew is not given to it (A2).
+    // Killed at the sheet with NOTHING paid: the quote is kept, old and silent, and an older purchase it knew is not given to it (A2).
     const knew = reload(quote(before, PACK260, T0, ['rc-earlier'], T0));
     const idle = listing(knew, [tx(PACK260, 'rc-earlier', T0 - 9 * DAY)], true, T0 + HOUR);
+    expect(idle).toBe(knew);
     expect(idle.gems).toBe(before.gems);
-    expect(pending(idle)).toEqual([['q1', 'open', null, false]]);
-    // It stands, silently, until the store's clock makes it old, and then never shows.
-    expect(pending(listing(idle, [], true, T0 + 80 * HOUR))).toEqual([['q1', 'old', null, true]]);
+    expect(pending(idle)).toEqual([['q1', 'old', null, true]]);
+    // It is old from that start on: the store's clock has nothing left to do with it, it never shows, and the Buy button
+    // is as it was before that sheet.
+    expect(listing(idle, [], true, T0 + 80 * HOUR)).toBe(idle);
+    for (const now of [T0 + 1, T0 + HOUR, T0 + 2 * DAY, T0 + 80 * HOUR]) expect(R.paidView(cfg, idle, PACK260, now)).toEqual({ standing: 0, waiting: false, lapsed: false, refusal: null });
+    expect(pending(quote(idle, PACK260, T0 + 2 * HOUR))).toEqual([['q1', 'old', null, true], ['q2', 'open', null, false]]);
+    // Should the store deliver a purchase of that sheet after all (it was finished in the phone's settings), it is given, weeks later too.
+    const late = sound(listing(idle, [tx(PACK260, 'rc-earlier', T0 - 9 * DAY), tx(PACK260, 'tx-after-all', T0 + 20 * 60_000)], true, T0 + 30 * DAY));
+    expect(late.gems).toBe(before.gems + 260);
+    expect(granted(late)).toEqual([['tx-after-all', 'q1']]);
+    expect(R.paidUnseen(cfg, late).map((r) => r.txId)).toEqual(['tx-after-all']);
   });
 
   it('3. pending (a parent has to approve), approved two days later through the listener: granted at what was quoted, with a receipt', () => {
@@ -1062,6 +1277,47 @@ describe('the stories, each as the shared store makes its calls (section 7)', ()
     expect(first.merge.mstats.stones.moonPack).toBe(670);
   });
 
+  it('a cancelled sheet never takes a later purchase\'s delivery: the purchase that waited is given to its own quote', () => {
+    const before = game();
+    // A sheet that was cancelled leaves a silent quote (1.4, Settle) ...
+    let g = settle(quote(before, PACK480, T0, [], T0), 'cancelled', PACK480, T0);
+    // ... and a day later the pack is bought, its confirmation a moment late.
+    g = settle(quote(g, PACK480, T0 + DAY, [], T0 + DAY), 'unconfirmed', PACK480, T0 + DAY);
+    expect(pending(g)).toEqual([['q1', 'old', null, true], ['q2', 'waiting', 'unconfirmed', false]]);
+    expect(R.paidView(cfg, g, PACK480, T0 + DAY + 1000)).toMatchObject({ standing: 1, waiting: true });
+    const out = sound(arrive(g, tx(PACK480, 'tx-late', T0 + DAY + 5000)));
+    expect(granted(out)).toEqual([['tx-late', 'q2']]);
+    expect(out.gems).toBe(before.gems + 480);
+    // Its own quote is gone: the button no longer says "Waiting", a Buy is not refused, and nothing will ever say "has not arrived".
+    expect(pending(out)).toEqual([['q1', 'old', null, true]]);
+    expect(R.paidView(cfg, out, PACK480, T0 + DAY + 6000)).toEqual({ standing: 0, waiting: false, lapsed: false, refusal: null });
+    expect(R.paidView(cfg, listing(out, [], true, T0 + 5 * DAY), PACK480, T0 + 5 * DAY).lapsed).toBe(false);
+    // The cancelled sheet's quote is still there for a purchase the store called cancelled and delivers later.
+    const both = sound(arrive(out, tx(PACK480, 'tx-interrupted', T0 + 2000)));
+    expect(granted(both)).toEqual([['tx-late', 'q2'], ['tx-interrupted', 'q1']]);
+    expect(both.gems).toBe(before.gems + 960);
+  });
+
+  it('the Moon Pack: a sheet that was left never lowers what a later purchase is given (never less than its own button showed)', () => {
+    const before = game({ moonPack: { stones: 320 } });
+    // A sheet left at 320, then a purchase at 320 that waits, 280 more filled tickets, and two days later a purchase at 600 that waits.
+    let g = settle(quote(before, P.moonPack, T0, [], T0), 'cancelled', P.moonPack, T0);
+    g = settle(quote(g, P.moonPack, T0 + HOUR, [], T0 + HOUR), 'pending', P.moonPack, T0 + HOUR);
+    g = play(g, 280);
+    g = settle(quote(g, P.moonPack, T0 + 2 * DAY, [], T0 + 2 * DAY), 'pending', P.moonPack, T0 + 2 * DAY);
+    expect(g.merge.paid.pending.map((q) => [q.id, q.state, q.what])).toEqual([
+      ['q1', 'old', { kind: 'moonPack', shown: 320 }],
+      ['q2', 'waiting', { kind: 'moonPack', shown: 320 }],
+      ['q3', 'waiting', { kind: 'moonPack', shown: 600 }],
+    ]);
+    // Both are approved. Each goes to a quote that waited, oldest first: the first takes what the Moon Pack holds, the second
+    // what its own button showed. (Given to the left sheet's quote first, the second would have been paid an older 320.)
+    const out = sound(listing(g, [tx(P.moonPack, 'tx-a', T0 + HOUR + 5000), tx(P.moonPack, 'tx-b', T0 + 2 * DAY + 5000)], false, T0 + 3 * DAY));
+    expect(out.merge.paid.ledger.map((e) => [e.quote, e.gave.stones])).toEqual([['q2', 600], ['q3', 600]]);
+    expect(out.gems).toBe(before.gems + 1200);
+    expect(out.merge.paid.pending.map((q) => q.id)).toEqual(['q1']);
+  });
+
   it('7. the Moon Card on card 3, pending, card 3 filled and left, approved: the whole Moon side of card 3 at once; bought twice for one card: the second kept and used by the next card', () => {
     const before = game({ card: { n: 3, marks: 510, claimedFree: 11 } });
     let g = settle(quote(before, P.moonCard, T0, [], T0), 'pending', P.moonCard, T0);
@@ -1105,6 +1361,8 @@ describe('the stories, each as the shared store makes its calls (section 7)', ()
     let g = quote(fresh, PACK480, T0 + HOUR, [], T0 + HOUR);
     g = quote(g, P.moonPack, T0 + HOUR + 1, [], T0 + HOUR);
     g = reload(quote(g, P.moonCard, T0 + HOUR + 2, [], T0 + HOUR));
+    // (The start after the kill: the three quotes are sheets that were left. They are matched as before.)
+    expect(pending(g)).toEqual([['q1', 'old', null, true], ['q2', 'old', null, true], ['q3', 'old', null, true]]);
     // Restore: the history arrives through the listener and through a fresh listing. Nothing of it is this game's.
     expect(listing(g, history, false, T0 + 2 * HOUR)).toBe(g);
     expect(listing(g, history, true, T0 + 2 * HOUR)).toBe(g);
@@ -1122,16 +1380,28 @@ describe('the stories, each as the shared store makes its calls (section 7)', ()
   });
 
   it('9. a second quote of the product learns a granted id (amendment 3)', () => {
-    let g = quote(game(), PACK260, T0, [], T0); // killed at the sheet
-    g = quote(g, PACK260, T0 + HOUR, [], T0 + HOUR); // bought again: this sheet answers
-    g = arrive(g, tx(PACK260, 'tx-1', T0 + HOUR + 5000), T0 + HOUR);
-    expect(g.merge.paid.pending.map((q) => [q.id, q.known])).toEqual([['q1', ['tx-1']]]);
-    // The purchase's own listing is replayed; a reload; the listener: the open quote never takes that purchase.
-    const again = listing(reload(g), [tx(PACK260, 'tx-1', T0 + HOUR + 5000)], false, T0 + 2 * HOUR);
-    expect(again.gems).toBe(g.gems);
-    expect(pending(again)).toEqual([['q1', 'open', null, false]]);
-    // A third quote made now knows it from the ledger.
-    expect(quote(g, PACK260, T0 + 2 * HOUR).merge.paid.pending[1].known).toEqual(['tx-1']);
+    // The first Buy's sheet got no answer: the app was killed at it and started again (the quote is a sheet that was left:
+    // old, silent), or, in one run of the app, the purchase service failed outright and the quote is still open.
+    const killed = reload(quote(game(), PACK260, T0, [], T0));
+    const stuck = quote(game(), PACK260, T0, [], T0);
+    expect([pending(killed), pending(stuck)]).toEqual([[['q1', 'old', null, true]], [['q1', 'open', null, false]]]);
+    for (const first of [killed, stuck]) {
+      let g = quote(first, PACK260, T0 + HOUR, [], T0 + HOUR); // bought again: this sheet answers
+      g = arrive(g, tx(PACK260, 'tx-1', T0 + HOUR + 5000), T0 + HOUR);
+      expect(granted(g)).toEqual([['tx-1', 'q2']]);
+      expect(g.merge.paid.pending.map((q) => [q.id, q.known])).toEqual([['q1', ['tx-1']]]);
+      // The purchase's own listing is replayed; a reload; the listener: the first quote never takes that purchase.
+      expect(listing(g, [tx(PACK260, 'tx-1', T0 + HOUR + 5000)], false, T0 + 2 * HOUR)).toBe(g);
+      const again = listing(reload(g), [tx(PACK260, 'tx-1', T0 + HOUR + 5000)], false, T0 + 2 * HOUR);
+      expect(again.gems).toBe(g.gems);
+      // After that reload it is a sheet that was left in either case, and it still knows the id.
+      expect(again.merge.paid.pending.map((q) => [q.id, q.state, q.wait, q.told, q.known])).toEqual([['q1', 'old', null, true, ['tx-1']]]);
+      // With the ledger lost as well it is nobody's: the quote's own `known` keeps it out.
+      const lost = { ...again, merge: { ...again.merge, paid: { ...again.merge.paid, ledger: [] } } };
+      expect(arrive(lost, tx(PACK260, 'tx-1', T0 + HOUR + 5000))).toBe(lost);
+      // A third quote made now knows it from the ledger.
+      expect(quote(g, PACK260, T0 + 2 * HOUR).merge.paid.pending[1].known).toEqual(['tx-1']);
+    }
   });
 
   it('10. Restore gives nothing for a consumable: its listing is every transaction the account has, and each is in the ledger, known, or another save\'s', () => {
@@ -1244,7 +1514,7 @@ describe('the stories, each as the shared store makes its calls (section 7)', ()
       let now = device;
       let g = settle(quote(before, PACK480, now, ['h-1'], T0), 'pending', PACK480, now); // q1 waits
       now += jump;
-      g = quote(g, P.moonPack, now, [], T0 + HOUR); // q2: killed at the sheet
+      g = quote(g, P.moonPack, now, [], T0 + HOUR); // q2: paid, and its sheet gave no answer
       now += jump;
       g = settle(quote(g, P.moonCard, now, [], T0 + 2 * HOUR), 'unconfirmed', P.moonCard, now); // q3 waits
       now += jump;
@@ -1302,15 +1572,25 @@ describe('saves, seasons and time (section 7)', () => {
     return sound(settle(quote(g, PACK480, T0 + 7 * DAY, [], T0 + 7 * DAY), 'pending', PACK480, T0 + 7 * DAY));
   }
 
-  it('a reload keeps every quote and every entry exactly, twice over', () => {
+  it('a reload keeps every quote and every entry exactly, twice over, but for the quote saved `open`: at a load no sheet can be up, so it is a sheet that was left', () => {
     const g = busy();
-    expect(g.merge.paid.pending.map((q) => q.state).sort()).toEqual(['old', 'open', 'waiting', 'waiting']);
+    expect(pending(g)).toEqual([['q5', 'old', null, true], ['q6', 'waiting', 'unconfirmed', false], ['q7', 'open', null, false], ['q8', 'waiting', 'pending', false]]);
     expect(g.merge.paid.ledger).toHaveLength(4);
     const back = reload(g);
-    expect(back.merge.paid).toEqual(g.merge.paid);
+    // q7 (the Lantern's sheet was up) is old and told; every other field of it, the three other quotes, the four entries and the count are exactly as saved.
+    expect(pending(back)).toEqual([['q5', 'old', null, true], ['q6', 'waiting', 'unconfirmed', false], ['q7', 'old', null, true], ['q8', 'waiting', 'pending', false]]);
+    expect(back.merge.paid).toEqual({ ...g.merge.paid, pending: g.merge.paid.pending.map((q) => (q.id === 'q7' ? { ...q, state: 'old', told: true } : q)) });
+    expect(back.merge.paid).toEqual(paidAsLoaded(g.merge.paid));
     expect([back.merge.card, back.merge.moonPack, back.gems, back.merge.mstats.stones]).toEqual([g.merge.card, g.merge.moonPack, g.gems, g.merge.mstats.stones]);
-    expect(reload(back).merge.paid).toEqual(g.merge.paid);
+    // A second reload changes nothing more.
+    expect(reload(back).merge.paid).toEqual(back.merge.paid);
     sound(back);
+    // The same game with that sheet answered (no quote open) reads back exactly, whatever the answer was.
+    for (const outcome of ['pending', 'unconfirmed', 'cancelled', 'declined', 'unavailable', 'unsaved'] as const) {
+      const answered = settle(g, outcome, PACK1050, T0 + 6 * DAY);
+      expect(answered.merge.paid.pending.some((q) => q.state === 'open'), outcome).toBe(false);
+      expect(reload(answered).merge.paid, outcome).toEqual(answered.merge.paid);
+    }
   });
 
   it('a season close keeps all of it; ticks and time away never move it', () => {

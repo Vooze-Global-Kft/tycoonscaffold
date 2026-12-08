@@ -59,8 +59,9 @@ Moonstones are kept in the shared `gems` (whole numbers, saved with every action
 never reset by a season close; the Season scroll's "Stays" list names them, item id `moonstones`).
 Coins stay what they were: earned by play, reset each season.
 
-**Sold in packs** (products of the shared kind `gems`; a larger pack is never fewer Moonstones a
-dollar):
+**Sold in packs** (a larger pack is never fewer Moonstones a dollar). Since the second round
+(section 2.5) there are six, they are of the shared kind `quoted` and are given once by the
+store's transaction id; the game tells a pack by `merge.products.packs`, never by its kind:
 
 | Product id | Title | Moonstones | Price | Moonstones a dollar |
 |---|---|---|---|---|
@@ -69,6 +70,7 @@ dollar):
 | `night_stones_480` | Jar of Moonstones | 480 | $4.99 | 96.2 |
 | `night_stones_1050` | Lantern of Moonstones | 1,050 | $9.99 | 105.1 |
 | `night_stones_2300` | Cartful of Moonstones | 2,300 | $19.99 | 115.1 |
+| `night_stones_6500` | Wagonload of Moonstones (second round) | 6,500 | $49.99 | 130.0 |
 
 **What they buy**, each named and exact (rules: `shop.ts`):
 
@@ -141,10 +143,13 @@ Moonstones alone, on three seeds:
 
 On top of that, for a player who takes them: the daily gift gives 56 in seven days (8 a day; 112 with
 every day doubled by its ad), and the "free Moonstones" ad gives up to 8 a day at 40 minutes of play.
-So a free player who does everything holds about 250 to 310 Moonstones after the first week (36 to 44
-a day), and about 23 to 31 a day afterwards, when the lanterns are mostly lit: the first week is
-worth about one Bowl ($2.99), and buys two or three medium pouches or eight small ones. The packs
-sold are sized well above that (480 to 2,300).
+So a free player who does everything held about 250 to 310 Moonstones after the first week (36 to 44
+a day), and about 23 to 31 a day afterwards, when the lanterns are mostly lit. The second round adds
+the free side of the Loyalty Card (section 2.5: 100 Moonstones and 6 Lucky Sparks a card; at 40
+minutes a day reward 17 by day 7, about 50 Moonstones and 3 Sparks a week): **300 to 360 Moonstones
+after the first week and 30 to 38 a day afterwards**, Lucky Sparks from 2 to 5 a week. The first
+week is worth about one Bowl ($2.99), and buys two or three medium pouches or eight small ones. The
+packs sold are sized well above that (480 to 6,500).
 
 ### 2.2 Products that last
 
@@ -192,7 +197,10 @@ Unchanged: the three older ads, their waits, and the away report's +50 %.
 
 ### 2.4 Where each thing is offered (the screens)
 
-- A plus on the purse opens the coin pouches; a plus on the Moonstone pill opens the packs.
+- A plus on the purse opens the coin pouches; a plus on the Moonstone pill opens the packs (while
+  the Moon Pack of section 2.5 is for sale, that square shows its picture on gold instead).
+- The Loyalty Card (section 2.5) has a chip in the top bar, a line in the Shop's Offers and a
+  screen of its own; the Moon Pack is the first card of the Shop's Stones tab.
 - A "Level up" button that costs more than the purse holds says how much is missing ("4.65K to
   go"); a press on it opens the coin pouches.
 - Beside every ad button with a wait (the ticket's "Fill one line", the stall's "Gear rush", and the
@@ -215,6 +223,63 @@ Unchanged: the three older ads, their waits, and the away report's +50 %.
   (`src/ui/merge/overlays/Notices.tsx`, the shared store's own messages).
 - The gold FILLED stamp (the Master's Seal) is the screens': `owns(cfg, g, 'seal')`.
 
+### 2.5 The second round: the Wagonload, the Loyalty Card with its Moon Card, the Moon Pack
+
+Ordered by the owner on 2 December 2026. **The specification is `docs/design/market-round2.md`**
+(it wins where this note differs); the decisions are M59 to M62 in `market-design.md` section 11.
+What a later reader needs first:
+
+- **Every consumable is sold by the store's transaction id** (M59). The eight consumables (six
+  packs, the Moon Pack, the Moon Card) are of the shared kind `quoted`: the game saves a quote
+  before the store's sheet opens and gives each transaction once, by id, also when it is approved
+  days later (Ask to Buy), paid a moment before the app was closed, or finished in the phone's
+  settings after the sheet was left. The rules are `src/engine/merge/paid.ts`, the store actions
+  `src/modes/merge/actions.ts` (`buyPack`, `buyMoonPack`, `buyMoonCard`), the receipts and the list
+  "Purchases on this phone" their screens. The six purchases that last stay on the plain route.
+- **The Wagonload** (M60): 6,500 Moonstones for $49.99, 130.0 a dollar, "+60 %". A percentage on a
+  card is now computed from the store's own prices and is absent while the store has not given
+  them; under the packs one line says what "+ %" is measured against.
+- **The Loyalty Card** (M61): free, for everyone. A filled ticket marks it (the dragon's gold ticket
+  three times), from a game's 31st ticket on. Thirty rewards a card, at 10, 30, 60, 100 and 150
+  marks and then every 60 up to 1,650. The free side of a whole card is 100 Moonstones and 6 Lucky
+  Sparks. **The Moon Card** ($4.99, a consumable for ONE card) adds a second reward to each of that
+  card's thirty: 1,200 Moonstones and 15 Lucky Sparks a card, those already reached at once. No
+  clock: a full card waits; "Next card" starts the next one and closes the old card's Moon side if
+  none was bought for it, which the screen says before the press.
+- **The Moon Pack** (M62): a pack of Moonstones that grows by 1 with each filled ticket (3 for the
+  dragon's), holds up to 600 and is for sale from 300, at $2.99 for everything in it. The first of
+  a game starts with 200. What is in it is not the player's until it is bought, and the words and
+  pictures say so: nothing flies to it, it is never called a tip, a box or a thing to open or claim.
+- **A price in Moonstones says what it is in money** ("about $0.37": the smallest pack's rate, in
+  the store's currency), beside every Moonstone button.
+
+Measured with the balance bot on the shipped game (20 seeds, 2.0 s an action; everything scales with
+the seconds a real player takes for an action, which only a phone test can calibrate):
+
+| | Steady play | Five sessions of 8 minutes a day |
+|---|---|---|
+| Filled tickets | about 185 an hour (150 to 220), in any hour of 24 | about 120 a day (100 to 145) |
+| Share that are the dragon's | 2.7 % | 2.7 % |
+| A card of 1,650 marks | 8.1 hours (7.3 to 8.9) | day 14 (13 to 14) |
+| A Moon Pack from empty: for sale (300) | 1.5 hours | day 3 |
+| A Moon Pack from empty: full (600) | 2.9 hours | day 5 |
+| The first Moon Pack (starts at 200): for sale | about 40 minutes of a new game (125 tickets) | day 1 or 2 |
+
+Filled tickets at the end of each hour of steady play (median of 20 seeds, lowest to highest):
+1 h 188 (151 to 265); 2 h 407 (339 to 504); 4 h 786 (712 to 930); 8 h 1,541 (1,429 to 1,750);
+12 h 2,272 (2,066 to 2,461); 24 h 4,438 (4,228 to 4,803).
+
+The ladder of what a dollar buys (Moonstones a dollar at the listed prices): Handful 80.8, Bowl
+87.0, Jar 96.2, Moon Pack at 300 100.3, Lantern 105.1, Cartful 115.1, Opening Night Pack 125.6,
+Wagonload 130.0, Moon Pack full 200.7, the Moon Card over a whole card 240.5. The two products that
+play fills are meant to be the best rates; per card of play they can sell at most 2,850 Moonstones
+for $13.21, and a player who wants more than play has filled buys packs. The lints hold that order.
+
+Two habits fill more tickets without moving the game on (sending customers away whenever "Not
+tonight" is ready; never closing a season): `merge-bot.ts --tickets` measures them, and
+`build-night.py` reports their median over five seeds as an aim (at most 1.20; measured 1.11 and
+1.14).
+
 ## 3. What was deliberately not done
 
 - **Paid gift boxes.** A box's contents are random. Selling it for money or for Moonstones is a paid
@@ -229,15 +294,8 @@ Unchanged: the three older ads, their waits, and the away report's +50 %.
   never fills it, for an ad or for Moonstones. Nothing merges for the player.
 - **A streak that can be bought back**, and Moonstones that expire: neither exists.
 
-Named as the owner's next decisions, not built:
-- **A pack of $49.99 or more.** The five packs stop at $19.99. A larger one earns from very few
-  players and changes how the shop reads; it is a product id and a row of the table when wanted.
-- **A season pass.** Seasons are the natural frame (a free and a paid track of Moonstones, Sparks and
-  street looks over one season). It needs its own screen, its own rules and a decision about what a
-  player who buys late receives. It is the largest lever left.
-- **A coin jar that fills as the player plays and is bought when full** needs the shared store to
-  tell a mode when a consumable was bought (today only the kind `hoursOfIncome` does that). A shared
-  change for all games, not this one's.
+The three things once named here as the owner's next decisions (a pack of $49.99, a pass, a jar
+that fills as the player plays) were ordered on 2 December 2026 and are built: section 2.5.
 
 ## 4. Known limits
 
@@ -256,20 +314,59 @@ Named as the owner's next decisions, not built:
   counted against the missing parts only.
 - **Store prices are the stores' tiers.** The "Moonstones a dollar" column is in US prices; other
   currencies round each tier their own way.
+- **The second round's limits** are section 8 of `market-round2.md`. The ones an owner must act on:
+  the quote route has never met a real store (the run of its section 7.1 is a gate of
+  `npm run validate:release`); the game has no support address yet (`store.supportUrl`); it reads
+  no age; a reinstall loses the Moon Pack's contents, an unfinished card and a purchase still
+  waiting for its answer, because saves are on the device only (on an iPhone they are not even in
+  the phone's own backup unless the shared app config says so); a refund takes nothing back.
 
 ## 5. Before a release, in the consoles
 
-The eight new product ids must exist in App Store Connect, Play Console and RevenueCat with the
-right type, or a purchase cannot complete:
-- consumable (can be bought again): `night_stones_80`, `night_stones_260`, `night_stones_480`,
-  `night_stones_1050`, `night_stones_2300`;
-- non-consumable (bought once, restorable): `night_welcome`, `night_masters_seal`, `night_owl_bundle`.
+The fourteen product ids must exist in App Store Connect, Play Console and RevenueCat with the
+right type, or a purchase cannot complete (`npm run sync` writes the whole table, with each
+product's console name, description and review note from `games/night-market/store/console.json`,
+into `RATING-NOTES.md`):
+- consumable (can be bought again; given once by the store's transaction id): `night_stones_80`,
+  `night_stones_260`, `night_stones_480`, `night_stones_1050`, `night_stones_2300`,
+  `night_stones_6500`, `night_moon_pack`, `night_moon_card`. In RevenueCat, multi-quantity checkout
+  off;
+- non-consumable (bought once, restorable): `night_awnings`, `night_late_hours`,
+  `night_quiet_evening`, `night_welcome`, `night_masters_seal`, `night_owl_bundle` (in RevenueCat,
+  marked non-consumable for Google Play).
+An id can never be changed or reused once a console holds it, and a consumable is taken off sale
+in the consoles, never removed from the game's list.
 
-The rating questionnaires change in two answers, both written by `npm run sync` into
-`games/night-market/store/RATING-NOTES.md`: a premium currency is sold, and there is a daily reward.
-The loot-box answers stay "No". `REVIEW-NOTES.md` tells the reviewer what is sold and what Moonstones
-buy; its checklist names the fields to compare with the build. The store screenshots predate all of
-this and must be retaken with the new screens.
+**The store-build run** (`market-round2.md` 7.1). The quote route has never met a real store, so
+before any submission, on a store build of that version, on each store, with a sandbox account:
+1. each of the eight consumables bought once: given at once, the figure the button showed;
+2. the same pack bought twice in a row: two ids, given twice;
+3. Ask to Buy (Apple) / a slow payment (Google): approved while the game is open; while it is
+   closed; while it is closed and the game opened four days later: given each time, with the
+   receipt "Your purchase arrived";
+4. Ask to Buy pending more than 72 real hours, then declined: nothing given, nothing stuck;
+5. the app killed at the store's sheet after paying: given at the next start;
+6. an interrupted purchase (the sheet ends, the player finishes it in the phone's settings): given
+   exactly once, at the latest at the next start, with the receipt;
+7. a pack bought, the game deleted and installed again, Buy pressed and the app killed at the
+   sheet, then Restore: nothing is given; Restore brings back the six that last and no consumable;
+8. Buy and a start with no network, and on a network that never answers, both timed: the start is
+   not held beyond 2.5 s, Buy says "Store not reachable" within 8 s;
+9. what the shared quote route's own documents still owe (`yard-stage2.md` 9.1,
+   `yard-decisions.md` 15.11 g): one id for a purchase in its own listing, the later listing and
+   the listener; no answer from a cache offline; the listing's request time is the store server's,
+   with the phone's clock three days ahead; offline, the listing fails or carries the old time.
+The day it is done, a line goes into `games/night-market/store/releases.json` `storeRuns` for each
+store; `npm run validate:release` refuses the game without them, and without a support address.
+
+The rating questionnaires' answers are written by `npm run sync` into
+`games/night-market/store/RATING-NOTES.md`: a premium currency is sold, there is a daily reward,
+and (second round) a free track of fixed rewards with a consumable second side, and a consumable
+pack that grows by play; nothing has a clock or a stock, and the loot-box answers stay "No".
+`REVIEW-NOTES.md` tells the reviewer what is sold and what Moonstones buy (its pasted part is held
+to App Store Connect's 4,000 bytes; what explains one product is that product's review note in
+`console.json`); its checklist names the fields to compare with the build. Each product needs one
+App Review screenshot (`games/night-market/store/iap/<productId>.png`).
 
 ## 6. What to measure after launch, and the knobs
 
@@ -277,7 +374,9 @@ Measure. The events exist: the shared services log `ad_reward_offer_accepted` an
 with the placement (`merge_<kind>`, `merge_daily`) and `iap_begin`, `iap_success`, `iap_cancel`,
 `iap_fail` with the product id; the merge store actions log `stones_spend` { what: pouch, sparks or
 ad_reward; item; stones }, `stones_earn` { from: daily or ad; stones; doubled } and
-`welcome_offer_shown` { tickets }.
+`welcome_offer_shown` { tickets }. The second round adds `stones_earn` { from: pack or moonPack;
+stones; late }, `moon_card` { card; at_once; banked; late }, `card_claim` { card; free; moon; stones;
+sparks }, `card_next` { card; moon } and `paid_refused` { product; reason }.
 
 | Question | Read | If it is low |
 |---|---|---|
@@ -288,6 +387,10 @@ ad_reward; item; stones }, `stones_earn` { from: daily or ad; stones; doubled } 
 | Is the free income too much or too little? | Moonstones held by non-payers at day 7 | `shop.daily`, `shop.lanternStones`, `shop.seasonStones` |
 | Does the Seal sell? | buyers of the Seal and of the bundle / payers | the price; never the 1.5 after launch (it is a promise to those who bought) |
 | Does the ad skip sell where ads are? | buyers of Quiet Evening after the hint / players who saw it | `shop.adSkipHintAfter` |
+| Do cards get finished? | `card_next` a player a week; `card_claim` by reward | the first rewards come sooner or the later ones closer (`shop.card.tiers[].at`: a promise once shipped, it may only be made easier) |
+| Does the Moon Card sell, and when? | `moon_card` per `card_next`, and `at_once` against not | raise a Moon side (`shop.card.tiers[].moon`: never lower it); the price |
+| Is the Moon Pack bought at 300 or full? | `stones_earn` from `moonPack` by `stones` | `shop.moonPack` (`cap` may rise, `min` may fall; never the other way) |
+| Do Buys end without a sheet? | `paid_refused` by `reason`; the store's "not reachable" notices | the 24 hours and the three quotes of `src/engine/merge/paid.ts` are rules, not knobs: read section 1.4 first |
 
 Every number above is a field of the `shop` block (or `ads.stonesCooldown`): change it in
 `src/config/merge.content.ts`, run `python3 scripts/content/build-night.py` and `npm run sync`. The

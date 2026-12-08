@@ -8,8 +8,10 @@
  * Widths are measured before anything is drawn: figures and labels in the display face with the
  * font's own advances (`Measure`, passed in: PopText.tsx `displayWidth`), running text with the
  * generous per-glyph estimate `textWidth`, so a computed width never clips. What gives way when the
- * bar is narrow, in this order: the season chip shortens to its count ("2/5"), then hides; the
- * purse never does.
+ * bar is narrow, in this order: the season chip shortens to its count ("2/5"), then hides; then the
+ * Loyalty Card's chip shortens to its picture, then hides; the purse never does
+ * (docs/design/market-round2.md 5.1: room goes to the pills, the menu, the gift bag, the card's
+ * chip, and the season chip takes what is left).
  *
  * Pure: no React, no react-native. Owned by the bars package (BARS, 7a). Tested in barMetrics.test.ts.
  */
@@ -97,6 +99,43 @@ export interface TopBarMetrics {
   menuX: number;
   bagX: number | null;
   badgeFont: number;
+  /**
+   * The Loyalty Card's chip, left of the gift bag and the menu (market-round2.md 5.1): 'full' is its
+   * picture and its count ("34/60", in a box `textW` wide), 'short' its picture alone, 'none'
+   * absent (and always while the card has not started). Its two widths come from the font scale,
+   * never from the count.
+   */
+  loyalty: { x: number; w: number; form: 'full' | 'short' | 'none'; font: number; icon: number; textW: number };
+}
+
+/** The Loyalty Card's chip in its short form: its picture alone (its hit area is 44 pt by slop). */
+export const CARD_CHIP_SHORT = 32;
+/** The widest count the card's chip shows: its full form is sized for this, whatever it shows. */
+export const CARD_CHIP_SHAPE = '00/00';
+/** How far the two figures of the pills may shrink under the size the font scale asks for, to keep the card's short chip on the bar. */
+export const CARD_CHIP_GIVE = 1.5;
+/** The card chip's badge (rewards that wait): how far it hangs out past the chip's right end and over its top, in points. */
+export const CARD_BADGE_OUT = 5;
+/** Between the count's box and the chip's right end: the chip's padding and edge there. */
+export const CARD_CHIP_END = 4.5;
+
+/**
+ * The width of the kit's Badge (pop/PopPanel.tsx) wearing `text` at `size`: round for one glyph,
+ * wider for two ("9+", "12"): its text at 0.62 of the size with a 1 pt outline, 3 pt of padding
+ * and a 1.5 pt edge each side.
+ */
+export function badgeWidth(text: string, size: number, measure: Measure = guessDisplay): number {
+  return Math.max(size, measure(text, Math.round(size * 0.62)) + 2 + 6 + 3);
+}
+
+/**
+ * How much of the right end of the count's box the card chip's badge stands over: the count is
+ * fitted to the box less this and keeps to its left, so a badge never lies on a figure (a wide
+ * badge, ten rewards and more, gives the count less room). The badge's rounded lower corner clears
+ * the last figure's top by about a point and a half.
+ */
+export function cardBadgeRoom(badgeW: number): number {
+  return Math.max(0, Math.ceil(badgeW - CARD_BADGE_OUT - CARD_CHIP_END - 1.5));
 }
 
 function pill(x: number, h: number, pillH: number, text: string, minGlyphs: number, font: number, measure: Measure): PillMetrics {
@@ -118,8 +157,13 @@ function pill(x: number, h: number, pillH: number, text: string, minGlyphs: numb
  * `chipName` ("Autumn Moon") the season's name for its two-row form. The chip takes the richest
  * form that fits beside the pills: the name over the count, else one row, else the count alone,
  * else nothing (M35: it gives way before anything else does).
+ *
+ * `card`: the Loyalty Card has started, so its chip stands left of the gift bag and the menu (off by
+ * default). It is full when the room between the pills and the buttons holds its full width, else
+ * short when it holds 32 pt, else absent; to keep the short chip the pills' two figures may give up
+ * to 1.5 pt. The season chip then takes what is left of the room.
  */
-export function topBarMetrics(w: number, h: number, fontScale: number, purseText: string, stonesText: string, chipFull: string, chipCount: string, bag: boolean, measure: Measure = guessDisplay, chipName = ''): TopBarMetrics {
+export function topBarMetrics(w: number, h: number, fontScale: number, purseText: string, stonesText: string, chipFull: string, chipCount: string, bag: boolean, measure: Measure = guessDisplay, chipName = '', card = false): TopBarMetrics {
   const scale = barScale(fontScale);
   const pillH = h >= 44 ? h - 14 : h - 12;
   const pillTop = Math.floor((h - pillH) / 2);
@@ -138,7 +182,29 @@ export function topBarMetrics(w: number, h: number, fontScale: number, purseText
   }
   const chipIcon = Math.min(20, pillH - 6);
   const chipFont = Math.min(Math.round(12.5 * scale * 2) / 2, Math.floor(((pillH - 6) / DISPLAY_BOX) * 2) / 2);
-  const room = right - (stones.x + stones.w + TOP_GAP);
+  // The Loyalty Card's chip: its picture, 2 pt, its widest count, 10 pt (74 pt at font scale 1); or its picture alone.
+  const cardFont = Math.min(Math.round(12 * scale * 2) / 2, Math.floor(((pillH - 6) / DISPLAY_BOX) * 2) / 2);
+  const cardTextW = measure(CARD_CHIP_SHAPE, cardFont);
+  const cardFull = chipIcon + 2 + cardTextW + 10;
+  const between = () => right - (stones.x + stones.w + TOP_GAP);
+  if (card && between() < CARD_CHIP_SHORT) {
+    // The short chip has no room: the two figures give up to 1.5 pt for it (and nothing when even that does not make the room).
+    for (let f = purse.font - 0.5; f >= font - CARD_CHIP_GIVE && f >= 9; f -= 0.5) {
+      const p = pill(BAR_GUTTER, h, pillH, purseText, 4, f, measure);
+      const st = pill(p.x + p.w + TOP_GAP, h, pillH, stonesText, 2, f, measure);
+      if (right - (st.x + st.w + TOP_GAP) >= CARD_CHIP_SHORT) {
+        purse = p;
+        stones = st;
+        break;
+      }
+    }
+  }
+  const cardForm: 'full' | 'short' | 'none' = !card ? 'none' : between() >= cardFull ? 'full' : between() >= CARD_CHIP_SHORT ? 'short' : 'none';
+  const cardW = cardForm === 'full' ? cardFull : cardForm === 'short' ? CARD_CHIP_SHORT : 0;
+  const loyalty = { x: right - cardW, w: cardW, form: cardForm, font: cardFont, icon: chipIcon, textW: cardTextW };
+  // The season chip takes what is left: the room up to the card's chip, or up to the buttons without one.
+  const seasonRight = cardForm === 'none' ? right : loyalty.x - TOP_GAP;
+  const room = seasonRight - (stones.x + stones.w + TOP_GAP);
   const need = (text: string) => chipIcon + 2 + measure(text, chipFont) + 10;
   // Two rows: the name (plain bold text, one line) over the count, their heights adding up inside the well.
   const nameFont = Math.min(11, Math.round(9.5 * scale * 2) / 2);
@@ -149,10 +215,10 @@ export function topBarMetrics(w: number, h: number, fontScale: number, purseText
   const form: 'named' | 'full' | 'count' | 'none' = named ? 'named' : need(chipFull) <= room ? 'full' : need(chipCount) <= room ? 'count' : 'none';
   const text = form === 'full' ? chipFull : form === 'none' ? '' : chipCount;
   const chipW = form === 'none' ? 0 : form === 'named' ? needNamed : need(text);
-  // The chip sits against the buttons on the right, the room between it and the pills left empty.
-  const chip = { x: right - chipW, w: chipW, form, text, font: form === 'named' ? countFont : chipFont, icon: chipIcon, name: form === 'named' ? chipName : '', nameFont, nameH };
+  // The chip sits against the buttons on the right (or the card's chip), the room between it and the pills left empty.
+  const chip = { x: seasonRight - chipW, w: chipW, form, text, font: form === 'named' ? countFont : chipFont, icon: chipIcon, name: form === 'named' ? chipName : '', nameFont, nameH };
   const badgeFont = Math.min(12, Math.round(10 * scale));
-  return { scale, h, pillH, pillTop, purse, stones, chip, button, menuX, bagX, badgeFont };
+  return { scale, h, pillH, pillTop, purse, stones, chip, button, menuX, bagX, badgeFont, loyalty };
 }
 
 // ----------------------------------------------------------------------------- the goal line

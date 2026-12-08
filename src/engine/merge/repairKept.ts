@@ -16,19 +16,26 @@
  * - The Moon Pack (4.2): a save from before it gets a first one (`start` in it); an unreadable
  *   `stones` is `start` only while none was bought, else 0 (never a refill of one that was bought);
  *   always a whole number from 0 to the cap.
- * - `merge.paid`: no cap by count (the rules bound the lists). A quote is dropped only when its
- *   product or its `known` cannot be read; of a kept quote an unreadable `state` is `old`, `wait`
- *   null, `told` true (no line is shown for what cannot be read), the times 0, the id a new one; a
- *   Moon Pack quote always froze at least `shop.moonPack.min` and a card quote a card from 1 to the
- *   current one (a matched purchase always gives something, to a card there is). Ids are never cut
- *   or shortened, in `known` or in the ledger; a ledger entry is kept whenever its `txId` is a
- *   non-empty string (of two entries with one id the first), and reads as seen unless it says
+ * - `merge.paid`: no cap by count of its own (the rules bound the lists). A quote is dropped only
+ *   when its product or its `known` cannot be read; of a kept quote an unreadable `state` is `old`,
+ *   `wait` null, `told` true (no line is shown for what cannot be read), the times 0, the id a new
+ *   one; a Moon Pack quote always froze at least `shop.moonPack.min` and a card quote a card from 1
+ *   to the current one (a matched purchase always gives something, to a card there is). Ids are
+ *   never cut or shortened, in `known` or in the ledger; a ledger entry is kept whenever its `txId`
+ *   is a non-empty string (of two entries with one id the first), and reads as seen unless it says
  *   exactly that it was not. The last step is amendment 3 again: every quote's `known` gets the
  *   ledger's ids of its product, so a transaction in the ledger can never be a quote's.
+ * - At a load no sheet can be up (1.4, "At a load"), so no quote is ever read back `open`: one saved
+ *   so is a sheet that was left (the app was closed or died at the store's sheet) and is read as
+ *   `old`, `wait` null, `told` true. It stays matchable (a purchase paid at that sheet is given at
+ *   the start's listing, with its receipt) and stands for nothing: no "Waiting", no "an earlier
+ *   purchase has no answer yet", no "a Moon Card is on its way", and three such sheets refuse no
+ *   Buy. The old quotes a load makes obey the rules' own bound, as one that turns old in play does
+ *   (./quotes.ts `capOld`): of each product, each of the two groups keeps its newest three.
  * Never throws for any input. Pure.
  */
 import { NEW_CARD } from './card';
-import { packStones, quotedKind } from './quotes';
+import { capOld, packStones, quotedKind } from './quotes';
 import { BANKED_MAX, COUNT_MAX, type CardState, type MergeConfig, type MergeState, type MoonPackState, type PaidEntry, type PaidGave, type PaidState, type PaidWhat, type PendingQuote } from './types';
 
 type Raw = Record<string, unknown>;
@@ -185,12 +192,17 @@ function quoteWhat(cfg: MergeConfig, product: string, raw: unknown, card: CardSt
   return null;
 }
 
-/** A saved quote without its id (the ids are settled together, below), or null when it is dropped. */
+/** A saved quote without its id (the ids are settled together, below), or null when it is dropped. Never `open`: a load reads a sheet that was up as one that was left. */
 function readQuote(cfg: MergeConfig, raw: unknown, card: CardState): (Omit<PendingQuote, 'id'> & { id: unknown }) | null {
   const q = obj(raw);
   if (!q || !text(q.product) || !Array.isArray(q.known)) return null;
   const what = quoteWhat(cfg, q.product, q.what, card);
   if (!what) return null;
+  // At a load no sheet can be up, so a quote saved as `open` is a sheet that was LEFT (the app was closed or died at the
+  // store's sheet; 1.4 "At a load"). It loads as `old`, in the group of the sheets that were left (`wait` null whatever
+  // the save says of it: it never waited for the store) and told (no line is ever shown for it). It is matched as
+  // before, so a purchase paid at that sheet is given at the start's listing; it stands for nothing on a screen.
+  const left = q.state === 'open';
   return {
     id: q.id,
     product: q.product,
@@ -198,11 +210,11 @@ function readQuote(cfg: MergeConfig, raw: unknown, card: CardState): (Omit<Pendi
     atMs: date(q.atMs) ?? 0,
     askedMs: date(q.askedMs) ?? 0,
     known: (q.known as unknown[]).filter(text),
-    // An unreadable state is `old`: the quote stands for nothing on a screen and is still matched.
-    state: q.state === 'open' || q.state === 'waiting' || q.state === 'old' ? q.state : 'old',
-    wait: q.wait === 'pending' || q.wait === 'unconfirmed' ? q.wait : null,
+    // Only `waiting` is read as standing. An unreadable state is `old` too: the quote stands for nothing and is still matched.
+    state: q.state === 'waiting' ? 'waiting' : 'old',
+    wait: !left && (q.wait === 'pending' || q.wait === 'unconfirmed') ? q.wait : null,
     // An unreadable mark reads as told: the one line of an old quote is never shown for what cannot be read (it is matched all the same).
-    told: q.told !== false,
+    told: left || q.told !== false,
     what,
   };
 }
@@ -229,8 +241,10 @@ function readEntry(cfg: MergeConfig, raw: unknown): PaidEntry | null {
 }
 
 /**
- * The saved `merge.paid` (1.4, "Repair"); `card` is the card as it was just read (a card quote
- * names a card from 1 to that one). A save without the block has no quote and no transaction.
+ * The saved `merge.paid` (1.4, "Repair" and "At a load"); `card` is the card as it was just read (a
+ * card quote names a card from 1 to that one). A save without the block has no quote and no
+ * transaction. No quote comes back `open` (`readQuote`), and each group of old quotes keeps its
+ * newest three (the oldest of a fuller group go, as in play).
  */
 export function readPaid(cfg: MergeConfig, raw: unknown, card: CardState): PaidState {
   const p = obj(raw);
@@ -258,7 +272,8 @@ export function readPaid(cfg: MergeConfig, raw: unknown, card: CardState): PaidS
     const told = ledger.filter((e) => (e.product === q.product || e.product === '') && !known.has(e.txId)).map((e) => e.txId);
     return { ...q, id, known: told.length ? [...q.known, ...told] : q.known };
   });
-  return { pending, ledger, n };
+  // A load can turn quotes old (the sheets that were left): each group of old quotes keeps its three, as when one turns old in play.
+  return { pending: capOld(pending), ledger, n };
 }
 
 /**

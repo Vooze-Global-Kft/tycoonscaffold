@@ -25,7 +25,10 @@
  * those paths), `festivalNear` a Loyalty Card part filled and a second Moon Pack; and
  * `mergeSellingConfig()` is the test config that sells that round's fourteen products at their listed
  * prices with the card's thirty rewards (`MERGE_TEST_PRODUCTS`, `MERGE_TEST_ROUND2`: frozen too). The
- * plain `mergeTestConfig()` sells none of them and has no card (the schema's defaults).
+ * plain `mergeTestConfig()` sells none of them and has no card (the schema's defaults). No fixture
+ * holds an `open` quote (a state as a start reads it: at a load no sheet can be up), so each loads
+ * exactly as it is; `paidAsLoaded` says what a start makes of any other `merge.paid`, for the tests
+ * of the save's reader.
  *
  * Written by the skeleton; owned afterwards by the rules package MECHANICS (the numbers package may
  * add bot-played states beside these).
@@ -830,6 +833,22 @@ function keptProblems(cfg: R.MergeConfig, m: R.MergeState): string[] {
     else if (w.kind === 'moonCard' && card && w.card > card.n) out.push(`${name} names card ${w.card}, above the current card ${card.n}`);
   }
   return out;
+}
+
+/**
+ * `merge.paid` as the next start reads it (docs/design/market-round2.md 1.4, "At a load"), said here
+ * WITHOUT the save's reader, so that a test can hold the reader to it. At a load no sheet can be up,
+ * so a quote saved `open` is a sheet that was left: `old`, of the group that was left (`wait` null)
+ * and told (it shows no line; it is matched as before). Then the rules' own bound of the old
+ * quotes (amendment 1): of each product, each of the two groups (those that waited for the store,
+ * `wait` not null, and the others) keeps its newest three, the list's order. Everything else exactly
+ * as saved: every other field of every quote, the ledger, the count. A check for tests, not a rule.
+ */
+export function paidAsLoaded(paid: R.PaidState): R.PaidState {
+  const read = paid.pending.map((q): R.PendingQuote => (q.state === 'open' ? { ...q, state: 'old', wait: null, told: true } : q));
+  const sameGroup = (a: R.PendingQuote, b: R.PendingQuote) => a.product === b.product && (a.wait === null) === (b.wait === null);
+  const pending = read.filter((q, i) => q.state !== 'old' || read.filter((o, k) => k > i && o.state === 'old' && sameGroup(o, q)).length < 3);
+  return { ...paid, pending };
 }
 
 // ------------------------------------------------------------------------- the drop table of 2.5

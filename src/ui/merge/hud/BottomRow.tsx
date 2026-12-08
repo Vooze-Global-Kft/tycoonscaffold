@@ -5,8 +5,12 @@
  * armed sells it, tap-tap 2.5; it turns gold while a good is armed, so "this sells" is seen), the
  * 4 s undo chip floating above it, and the Book, Lanterns, Season and Shop tiles (the three spokes
  * and the Shop open through uiState). The Shop's tile is gold and wears a badge while something free
- * waits there (the daily gift). An icon over its label, sized by hand (barMetrics.ts
- * `buttonMetrics`); every tile registers its hint key. Owned by the bars package (BARS, 7a).
+ * waits there: it counts the things, not their size (the daily gift, the Loyalty Card's rewards;
+ * never a thing that costs money: docs/design/market-round2.md 5.6), and a press on the tile while
+ * it wears the badge opens the Shop at Offers, where both stand. A mark that reached a reward while
+ * the card's chip is absent lands on this tile (flight key `button:shop`): the tile bumps once, then
+ * wears the badge. An icon over its label, sized by hand (barMetrics.ts `buttonMetrics`); every tile
+ * registers its hint key. Owned by the bars package (BARS, 7a).
  */
 import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
@@ -14,6 +18,7 @@ import * as R from '../../../engine/merge';
 import { useTarget } from '../../hints/targets';
 import { MergeIcon } from '../art/MergeIcon';
 import { NIGHT } from '../art/palette';
+import { useAsHeld } from '../card/held';
 import type { MergeLayout, Rect } from '../layout';
 import { pressIn, usePulse, type PulseKey } from '../pop/feel';
 import { Badge } from '../pop/PopPanel';
@@ -87,12 +92,14 @@ function Tile({ rect, narrow, icon, label, target, onPress, tone = 'night', badg
 
 export function BottomRow({ layout }: { layout: MergeLayout }) {
   const armed = useMergeUi((s) => s.armed);
-  const shopBadge = useShopBadge();
+  // What waits in the Shop for free. While a mark is on its way to this tile the badge shows what it showed (it comes with the mark: ../card/held.ts).
+  const shopBadge = useAsHeld(useShopBadge());
   const row = layout.bottomRow;
   const narrow = Math.min(layout.basket.w, ...layout.buttons.map((b) => b.w));
   const open = (key: Slot['key']) => () => {
     const ui = useMergeUi.getState();
-    if (key === 'shop') ui.openShop();
+    // While the tile wears its badge the Shop opens at Offers (the daily gift and the card's line); else where it was.
+    if (key === 'shop') ui.openShop(shopBadge > 0 ? 'offers' : undefined);
     else ui.openSpoke(key as MergeSpoke);
   };
   const basket = () => {

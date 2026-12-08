@@ -6,7 +6,9 @@
  * fixtures' invariants. The rules packages extend this file; the `todo` entries are theirs.
  * Since docs/design/market-round2.md: the two hooks of the shared quote route (grantProduct,
  * afterListing: the purchase rules themselves are tested in src/engine/merge/paid.test.ts), the
- * compile-time tie of the rules' purchase types to the shared store's, and reconcile's last resort.
+ * compile-time tie of the rules' purchase types to the shared store's, and reconcile's last resort;
+ * and of every corrupted save that is repaired, what a load must hold of the purchases (1.4, "At a
+ * load": no quote comes back `open`, each group of old quotes within its three, a second load the same).
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import pizza from '../../games/pizza-empire/game.json';
@@ -15,7 +17,7 @@ import { MERGE_STARTING_CONTENT } from '../config/merge.content';
 import { MergeSchema, RANGES, lintMerge, valueAt } from '../config/schema.merge';
 import * as E from './economy';
 import type { QuoteFn, QuoteOutcome as StoreQuoteOutcome, SettleFn } from '../state/store';
-import { FIXTURE_NOW, MERGE_TEST_CONTENT, baseGameState, fixtureProblems, freshState, mergeFixtures, mergeSellingConfig, mergeState, mergeTestConfig } from './fixtures/merge';
+import { FIXTURE_NOW, MERGE_TEST_CONTENT, baseGameState, fixtureProblems, freshState, mergeFixtures, mergeSellingConfig, mergeState, mergeTestConfig, paidAsLoaded } from './fixtures/merge';
 import * as R from './merge';
 import { mergeEngineMode, withMergeContent } from './mergeMode';
 import { engineFor, installEngineMode } from './mode';
@@ -149,6 +151,16 @@ describe('reconcile', () => {
         // rewards reached, the Moon side never ahead of the free side and claimed only with the Moon Card, no quote naming
         // a card above the current one, every quote knowing the ledger's ids of its product, `n` at least every quote number.
         expect(fixtureProblems(c, g, { afterPlay: true }), `${name}, save ${i}`).toEqual([]);
+        // At a load no sheet can be up (1.4, "At a load"): whatever the save says, no quote comes back `open` (one saved so
+        // is a sheet that was left), and each group of old quotes holds the rules' three at most.
+        const quotes = g.merge.paid.pending;
+        expect(quotes.filter((q) => q.state === 'open').map((q) => q.id), `${name}, save ${i}: a sheet is up after a load`).toEqual([]);
+        for (const q of quotes) {
+          if (q.state === 'old') expect(quotes.filter((o) => o.state === 'old' && o.product === q.product && (o.wait === null) === (q.wait === null)).length, `${name}, save ${i}: the old quotes beside ${q.id}`).toBeLessThanOrEqual(R.PAID_MAX_OLD);
+        }
+        // What a load has read is read back exactly: a second load changes nothing more of the three blocks.
+        const again = mergeEngineMode.reconcile(c, { ...base, stats: { ...base.stats, playSeconds: src.stats.playSeconds } }, JSON.parse(JSON.stringify(g))) as R.MergeGame;
+        expect([again.merge.card, again.merge.moonPack, again.merge.paid], `${name}, save ${i}: a second load`).toEqual([g.merge.card, g.merge.moonPack, g.merge.paid]);
         const later = mergeEngineMode.tick(c, g, 30, FIXTURE_NOW) as R.MergeGame;
         expect(fixtureProblems(c, later, { afterPlay: true }), `${name}, save ${i} after 30 s`).toEqual([]);
       }
@@ -175,6 +187,48 @@ describe('reconcile', () => {
     attack('selling', selling, [f.minute10, f.festivalNear, f.minute3, late]);
     // And the three blocks alone, where every broken field is one of theirs.
     attack('selling, the three blocks', selling, [late, f.festivalNear, f.minute10], ['card', 'moonPack', 'paid']);
+    // And saves written while store sheets were up (the app closed at them), beside groups of old quotes that are full:
+    // five quotes `open` (three of one pack, one of the Moon Card, one of the Moon Pack) and three sheets of that pack left before.
+    const packs = selling.merge.products.packs;
+    const quote = (id: string, product: string, what: R.PaidWhat, state: R.PendingQuote['state'], known: string[] = []): R.PendingQuote => ({ id, product, atMs: FIXTURE_NOW, askedMs: FIXTURE_NOW, known, state, wait: null, told: state === 'old', what });
+    const cart = (id: string, state: R.PendingQuote['state']) => quote(id, packs[4], { kind: 'pack', stones: 2300 }, state);
+    const sheets: R.MergeGame = {
+      ...late,
+      merge: {
+        ...late.merge,
+        paid: {
+          ...late.merge.paid,
+          pending: [
+            ...late.merge.paid.pending,
+            cart('q10', 'old'),
+            cart('q11', 'old'),
+            cart('q12', 'old'),
+            cart('q13', 'open'),
+            cart('q14', 'open'),
+            cart('q15', 'open'),
+            quote('q16', moonCard, { kind: 'moonCard', card: 3 }, 'open', ['tx-card-1', 'tx-card-2', 'tx-card-3']),
+            quote('q17', selling.merge.products.moonPack, { kind: 'moonPack', shown: 320 }, 'open', ['tx-festival-1']),
+          ],
+          n: 17,
+        },
+      },
+    };
+    expect(fixtureProblems(selling, sheets, { afterPlay: true })).toEqual([]);
+    // The sound save first: its five sheets are sheets that were left, and of the pack's six the newest three are kept.
+    const sound = mergeEngineMode.reconcile(selling, { ...base, stats: { ...base.stats, playSeconds: sheets.stats.playSeconds } }, JSON.parse(JSON.stringify(sheets))) as R.MergeGame;
+    expect(sound.merge.paid).toEqual(paidAsLoaded(sheets.merge.paid));
+    expect(sound.merge.paid.pending.map((q) => [q.id, q.state, q.wait, q.told])).toEqual([
+      ['q1', 'old', 'pending', true],
+      ['q5', 'waiting', 'pending', false],
+      ['q9', 'waiting', 'pending', false],
+      ['q13', 'old', null, true],
+      ['q14', 'old', null, true],
+      ['q15', 'old', null, true],
+      ['q16', 'old', null, true],
+      ['q17', 'old', null, true],
+    ]);
+    attack('selling, sheets that were up', selling, [sheets], ['paid']);
+    attack('selling, sheets that were up, any field', selling, [sheets, late]);
   }, 120_000);
 
   it('regression (M32): a reload never raises best_c for a gear level and never stamps a tier that was not made', () => {
@@ -313,6 +367,11 @@ describe('purchases by transaction id: the mode\'s side of the shared quote rout
     let g = mergeState(selling, { clock: 500, feats: { tickets: 100 }, card: { n: 2, marks: 333, moon: true, banked: 1, claimedFree: 8, claimedMoon: 5 }, moonPack: { stones: 345, bought: 2 } });
     g = R.grantPaid(selling, R.quotePaid(selling, g, pack, T0, [], T0), { productId: pack, txId: 'tx-1', purchasedMs: T0, own: { atMs: T0 } });
     g = R.settlePaid(selling, R.quotePaid(selling, g, pack, T0 + 1, [], T0 + 1), 'pending', { product: pack, atMs: T0 + 1 });
+    // And the sheet of another pack is up when the save is written (the app is closed at it).
+    g = R.quotePaid(selling, g, selling.merge.products.packs[0], T0 + 2, ['store-1'], T0 + 2);
+    expect(g.merge.paid.pending.map((q) => [q.id, q.state])).toEqual([['q2', 'waiting'], ['q3', 'open']]);
+    // The three blocks as ANY load of this save reads them: the same three readers, so the sheet that was up is a sheet that was left here too.
+    const kept = [g.merge.card, g.merge.moonPack, paidAsLoaded(g.merge.paid)];
     const raw = JSON.parse(JSON.stringify(g));
     const base = { ...baseGameState(FIXTURE_NOW), gems: g.gems, entitlements: { ...g.entitlements, products: [selling.merge.products.seal] }, stats: { ...baseGameState(FIXTURE_NOW).stats, playSeconds: 500 } };
     const repair = vi.spyOn(R, 'reconcileMerge').mockImplementation(() => {
@@ -321,8 +380,10 @@ describe('purchases by transaction id: the mode\'s side of the shared quote rout
     try {
       const back = mergeEngineMode.reconcile(selling, base, raw) as R.MergeGame;
       expect(repair).toHaveBeenCalledTimes(1);
-      // What a purchase paid for, the quote still waiting and the granted id are all there ...
-      expect([back.merge.card, back.merge.moonPack, back.merge.paid]).toEqual([g.merge.card, g.merge.moonPack, g.merge.paid]);
+      // What a purchase paid for, the quote still waiting, the quote of the sheet that was left and the granted id are all there ...
+      expect([back.merge.card, back.merge.moonPack, back.merge.paid]).toEqual(kept);
+      expect(back.merge.paid.pending).toEqual([g.merge.paid.pending[0], { ...g.merge.paid.pending[1], state: 'old', told: true }]);
+      expect(back.merge.paid.ledger).toEqual(g.merge.paid.ledger);
       // ... on a new game's board at the save's clock, with the perks of the owned products ...
       expect(back.merge.script).toBe('fox');
       expect(back.merge.seasonStartedAt).toBe(500);
@@ -345,7 +406,7 @@ describe('purchases by transaction id: the mode\'s side of the shared quote rout
     }
     // Restored: the rules' own repair runs again and reads the same three.
     const usual = mergeEngineMode.reconcile(selling, base, raw) as R.MergeGame;
-    expect([usual.merge.card, usual.merge.moonPack, usual.merge.paid]).toEqual([g.merge.card, g.merge.moonPack, g.merge.paid]);
+    expect([usual.merge.card, usual.merge.moonPack, usual.merge.paid]).toEqual(kept);
     expect(usual.merge.script).toBe('done');
   });
 });

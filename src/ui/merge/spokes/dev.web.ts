@@ -1,7 +1,8 @@
 /**
  * The spokes' switches in the web preview (web only: Metro takes ./dev.ts, which does nothing, for
  * iOS and Android), applied once the preset is in the store (`devParamsApplied`):
- *   &spoke=book|lanterns|season   open that spoke
+ *   &spoke=book|lanterns|season|card   open that spoke (card: the Loyalty Card's screen; its states are set
+ *                                 with the sheets' switches &marks=, &card=, &claimed=, &moon=1, &banked=, &paid=)
  *   &odds=1                       with spoke=book: the Ladder Book's odds page
  *   &fs=1.3                       size the spokes' text as at that system font scale (the web has none)
  *   &festival=filled              mark every Festival line filled (so "Close the season" is enabled)
@@ -52,7 +53,7 @@ function applyNow(): void {
     }
   }
   const spoke = q.get('spoke');
-  if (spoke === 'book' || spoke === 'lanterns' || spoke === 'season') useMergeUi.getState().openSpoke(spoke as MergeSpoke);
+  if (spoke === 'book' || spoke === 'lanterns' || spoke === 'season' || spoke === 'card') useMergeUi.getState().openSpoke(spoke as MergeSpoke);
   if (q.get('odds') === '1') useSpokeLocal.getState().setOdds(true);
   if (q.get('confirm') === '1') useMergeUi.getState().openSheet({ type: 'seasonClose' });
   if (q.get('ceremony') === '1') closeSeasonNow();

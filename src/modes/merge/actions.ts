@@ -203,18 +203,22 @@ const whyNot = (cfg: R.MergeConfig, g: R.MergeGame, productId: string): R.PaidRe
 /**
  * The analytics event of one granted purchase, read from its ledger entry's frozen figures (1.5):
  * `stones_earn` { from: 'pack' | 'moonPack', stones } for Moonstones that were bought, and
- * `moon_card` { card, at_once, banked } for a Moon Card (`card`: the card it went to, or the card
- * it was bought on when it is kept for a next one; `at_once`: the card had been left, so its whole
- * Moon side was paid at the grant). The Loyalty Card's Moonstones are read from `card_claim` and
- * `moon_card`, never from `stones_earn`. `late`: the purchase arrived after its Buy had ended (an
- * approval, a start after the app was closed at the sheet); logged when its receipt is closed.
+ * `moon_card` { card, at_once, banked, stones, sparks } for a Moon Card (`card`: the card it went
+ * to, or the card it was bought on when it is kept for a next one; `at_once`: the card had been
+ * left, so its whole Moon side was paid at the grant; `stones`, `sparks`: what entered the purse at
+ * once with that purchase, the entry's `gave.stones` and `gave.sparks`: that Moon side when
+ * `at_once`, else 0, so the sum never has to be known from the content of the day). The Loyalty
+ * Card's Moonstones are read from `card_claim` and `moon_card`, never from `stones_earn`. `late`:
+ * the purchase arrived after its Buy had ended (an approval, a start after the app was closed at
+ * the sheet); logged when its receipt is closed.
  */
 function logPaid(entry: R.PaidEntry, late: boolean): void {
   const when = late ? { late: true } : {};
-  if (entry.what.kind === 'moonCard') {
-    analytics.log('moon_card', { card: entry.gave.card ?? entry.what.card, at_once: entry.gave.stones > 0 || entry.gave.sparks > 0, banked: entry.gave.banked, ...when });
+  const { gave, what } = entry;
+  if (what.kind === 'moonCard') {
+    analytics.log('moon_card', { card: gave.card ?? what.card, at_once: gave.stones > 0 || gave.sparks > 0, banked: gave.banked, stones: gave.stones, sparks: gave.sparks, ...when });
   } else {
-    analytics.log('stones_earn', { from: entry.what.kind, stones: entry.gave.stones, ...when });
+    analytics.log('stones_earn', { from: what.kind, stones: gave.stones, ...when });
   }
 }
 
@@ -285,7 +289,8 @@ async function buyByQuote(what: 'pack' | 'moonPack' | 'moonCard', packId?: strin
     if (entry) logPaid(entry, false);
     return { outcome, gave: entry ? entry.gave : null, refusal: null };
   } catch (e) {
-    // The store's own call failed (a bug: the purchase service answers every sheet). The quote, if one was made, stays and is matched when its transaction arrives.
+    // The store's own call failed (a bug: the purchase service answers every sheet). The quote, if one was made, stays and is
+    // matched when its transaction arrives (open for the rest of this run; the next start reads it as a sheet that was left).
     crash.record(e, 'merge.buyQuoted');
     return { outcome: 'unconfirmed', gave: null, refusal: null };
   } finally {

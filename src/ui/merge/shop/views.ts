@@ -2,17 +2,26 @@
  * What the Shop shows, read from the rules and the game's products (market-monetization.md; "no
  * number of our own"): which product plays which part, the Moonstone packs smallest first with what
  * each adds over the smallest one's rate, what the Opening Night Pack holds, what the bundle saves,
- * the daily gift's row, the pouches' coins. Every amount of coins comes from the rules
- * (`pouchCoins`, the one function that also pays) and is printed with the screens' `coins`; every
- * price is the store's own string (services/iap). A percentage here (a pack's bonus, the bundle's
- * saving) is computed from the listed reference prices, never typed, and is shown only when it is
- * a whole per cent or more in the player's favour.
+ * the daily gift's row, the pouches' coins, the Moon Pack's card, the Loyalty Card's line, what a
+ * purchase that arrived gave, the list of purchases, and what a price in Moonstones is in money.
+ * Every amount of coins comes from the rules (`pouchCoins`, the one function that also pays) and is
+ * printed with the screens' `coins`; every price is the store's own string (services/iap).
+ *
+ * A percentage here (a pack's bonus, the bundle's saving) is computed from THE STORE'S OWN PRICES
+ * (docs/design/market-round2.md 2): each builder takes `priceOf`, a function from a product id to
+ * its price as a number or null, and gives no percentage while a price of the comparison is
+ * missing. The Shop passes the store's prices (`iap.priceNumber`: on the simulated store of a
+ * development build they are the listed ones), the tests the listed prices (`listedPrices`). Never
+ * typed, rounded down, and shown only when it is a whole per cent or more in the player's favour.
+ * The money beside a price in Moonstones (5.8) is the rules' `stonesInMoney`, printed by
+ * `moneyText` in the platform's own format of the store's currency, or not at all.
  *
  * Pure: no React. Tested in views.test.ts; src/ui/merge/shop/Shop.tsx wraps them as selectors.
  */
 import type { IapProduct } from '../../../config/schema';
 import * as R from '../../../engine/merge';
 import { coins } from '../sheets/views';
+import { S } from '../strings';
 
 export type ProductRole = 'welcome' | 'bundle' | 'seal' | 'lateHours' | 'quietEvening' | 'awnings' | 'stones' | 'moonPack' | 'moonCard' | 'other';
 
@@ -36,7 +45,7 @@ export function productOf(cfg: R.MergeConfig, role: Exclude<ProductRole, 'stones
   return cfg.monetization.iap.products.find((p) => productRole(cfg, p) === role) ?? null;
 }
 
-/** A product's reference price as a number ("$4.99" gives 4.99), or null when it has none to read. */
+/** A product's listed price as a number ("$4.99" gives 4.99), or null when it has none to read. */
 export function refPrice(p: IapProduct): number | null {
   const m = /(\d+(?:[.,]\d{1,2})?)/.exec(p.fallbackPrice ?? '');
   if (!m) return null;
@@ -44,11 +53,28 @@ export function refPrice(p: IapProduct): number | null {
   return Number.isFinite(v) && v > 0 ? v : null;
 }
 
+/** A product's price by its id, as a number in the store's currency; null while it is not known. */
+export type PriceOf = (productId: string) => number | null;
+
+/**
+ * The listed prices of the game's products (game.json `fallbackPrice`) as a `PriceOf`: what the
+ * tests and the tools compare with. The app never claims from them: it passes the store's own
+ * prices (`iap.priceNumber`), which a development build's simulated store reads from the same list.
+ */
+export function listedPrices(cfg: R.MergeConfig): PriceOf {
+  const byId = new Map(cfg.monetization.iap.products.map((p) => [p.id, refPrice(p)] as const));
+  return (id) => byId.get(id) ?? null;
+}
+
 export interface StonePack {
   product: IapProduct;
   stones: number;
-  /** Whole per cent more Moonstones per unit of price than the smallest pack gives (0: none to speak of). */
-  bonusPct: number;
+  /**
+   * Whole per cent more Moonstones for the money than the smallest pack gives, rounded down (0: none
+   * to speak of, and the smallest pack itself); null while the store has not given this pack's price
+   * or the smallest one's: no percentage is shown then.
+   */
+  bonusPct: number | null;
   /** 1 to 6: which heap the card draws (art:stones-<n>), by the pack's rank; the largest pack always wears the last. */
   heap: number;
 }
@@ -56,18 +82,48 @@ export interface StonePack {
 /** The pictures of the packs (art:stones-1 to -6). */
 export const PACK_HEAPS = 6;
 
-/** The Moonstone packs the game sells, in the order the merge block names them (smallest first). */
-export function stonePacks(cfg: R.MergeConfig): StonePack[] {
+/** A ribbon shows a percentage from this many per cent on (under it there is nothing worth a ribbon). */
+export const PCT_SHOWN_FROM = 5;
+
+/** The Moonstone packs the game sells, in the order the merge block names them (smallest first), at the prices `priceOf` gives. */
+export function stonePacks(cfg: R.MergeConfig, priceOf: PriceOf): StonePack[] {
   const listed = new Map(cfg.monetization.iap.products.map((p) => [p.id, p] as const));
   const packs = cfg.merge.products.packs.map((id) => listed.get(id)).filter((p): p is IapProduct => !!p);
+  const price = (p: IapProduct | undefined): number | null => {
+    const v = p ? priceOf(p.id) : null;
+    return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
+  };
   const base = packs[0];
-  const baseRate = base ? base.value / (refPrice(base) ?? NaN) : NaN;
+  const basePrice = price(base);
+  const baseRate = base && basePrice !== null && base.value > 0 ? base.value / basePrice : null;
   return packs.map((p, i) => {
-    const price = refPrice(p);
-    const rate = price ? p.value / price : NaN;
-    const more = Number.isFinite(rate) && Number.isFinite(baseRate) && baseRate > 0 ? Math.floor((rate / baseRate - 1) * 100 + 1e-6) : 0;
-    return { product: p, stones: Math.round(p.value), bonusPct: Math.max(0, more), heap: Math.min(PACK_HEAPS, i + 1 + Math.max(0, PACK_HEAPS - packs.length)) };
+    const own = price(p);
+    const more = baseRate === null || own === null ? null : Math.max(0, Math.floor((p.value / own / baseRate - 1) * 100 + 1e-6));
+    return { product: p, stones: Math.round(p.value), bonusPct: more, heap: Math.min(PACK_HEAPS, i + 1 + Math.max(0, PACK_HEAPS - packs.length)) };
   });
+}
+
+export interface PackRows<T> {
+  /** The small packs, three to a row. */
+  small: T[][];
+  /** The two before the largest: one row, wider tiles. */
+  wide: T[];
+  /** The largest pack, alone across the tab (from three packs on; with fewer, the tab has no such card). */
+  largest: T | null;
+}
+
+/**
+ * How the Stones tab lays the packs out, smallest first (docs/design/market-round2.md 2, 5.5):
+ * three small ones in a row, two wide ones, and the largest as one card across the tab. With other
+ * counts the largest still stands alone (from three packs on) and the two before it are the wide ones.
+ */
+export function packRows<T>(packs: readonly T[]): PackRows<T> {
+  const largest = packs.length >= 3 ? packs[packs.length - 1] : null;
+  const rest = largest === null ? [...packs] : packs.slice(0, -1);
+  const lone = rest.slice(0, Math.max(0, rest.length - 2));
+  const small: T[][] = [];
+  for (let i = 0; i < lone.length; i += 3) small.push(lone.slice(i, i + 3));
+  return { small, wide: rest.slice(-2), largest };
 }
 
 /** What the Opening Night Pack holds: its Moonstones (the product's own contents) and the Lucky Sparks the rules add. */
@@ -82,20 +138,26 @@ export function welcomeContents(cfg: R.MergeConfig): { stones: number; sparks: n
 export const BUNDLE_PARTS = ['seal', 'quietEvening', 'lateHours', 'awnings'] as const;
 
 /**
- * What the bundle saves a player now, at reference prices: whole per cent under the parts they do
- * not own yet, bought apart (all four for a player who owns none: without `g`, the listing's own
- * claim). 0: nothing to claim.
+ * What the bundle saves a player now, at the prices `priceOf` gives: whole per cent under the parts
+ * they do not own yet, bought apart (all four for a player who owns none: with `g` null, the
+ * listing's own claim), rounded down; 0 when it saves nothing. null when nothing can be said: the
+ * game does not sell the bundle or one of its parts, or the store has not given a price of the
+ * comparison (the bundle's, or a part's the player still lacks).
  */
-export function bundleSaving(cfg: R.MergeConfig, g?: R.MergeGame): number {
+export function bundleSaving(cfg: R.MergeConfig, g: R.MergeGame | null, priceOf: PriceOf): number | null {
   const b = productOf(cfg, 'bundle');
-  const price = b ? refPrice(b) : null;
-  if (!b || !price) return 0;
+  const good = (v: number | null): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
+  const price = b ? priceOf(b.id) : null;
+  if (!b || !good(price)) return null;
   let apart = 0;
   for (const role of BUNDLE_PARTS) {
     const p = productOf(cfg, role);
-    const v = p ? refPrice(p) : null;
-    if (!v) return 0;
-    if (!g || !R.owns(cfg, g, role)) apart += v;
+    if (!p) return null;
+    // A part the player owns is no part of the comparison: its price is not needed.
+    if (g && R.owns(cfg, g, role)) continue;
+    const v = priceOf(p.id);
+    if (!good(v)) return null;
+    apart += v;
   }
   return apart > price ? Math.floor((1 - price / apart) * 100 + 1e-6) : 0;
 }
@@ -103,13 +165,15 @@ export function bundleSaving(cfg: R.MergeConfig, g?: R.MergeGame): number {
 /**
  * Whether the bundle is worth showing: on sale, not owned, and cheaper than the parts still missing
  * bought apart. A player who already owns the dear parts would pay more for the bundle than for the
- * rest, so the Shop shows them the parts and not the bundle (market-monetization.md 2.4, 4).
+ * rest, so the Shop shows them the parts and not the bundle (market-monetization.md 2.4, 4). While
+ * the store has not given the prices to compare, it is offered only to a player who owns none of
+ * the parts (and its card claims no saving).
  */
-export function bundleOffered(cfg: R.MergeConfig, g: R.MergeGame): boolean {
+export function bundleOffered(cfg: R.MergeConfig, g: R.MergeGame, priceOf: PriceOf): boolean {
   if (!productOf(cfg, 'bundle') || R.owns(cfg, g, 'bundle')) return false;
-  if (bundleSaving(cfg, g) > 0) return true;
-  // No reference prices to compare (a store without them): offered only to a player who owns none of the parts.
-  return bundleSaving(cfg) === 0 && BUNDLE_PARTS.every((role) => !R.owns(cfg, g, role));
+  const saving = bundleSaving(cfg, g, priceOf);
+  if (saving !== null) return saving > 0;
+  return BUNDLE_PARTS.every((role) => !R.owns(cfg, g, role));
 }
 
 export interface DailyView {
@@ -203,4 +267,207 @@ export function boostsView(cfg: R.MergeConfig, g: R.MergeGame): BoostsView {
     giftBonus: Math.max(0, m.gift.bonus ?? 0),
     skipHint: safe(() => R.adSkipHint(cfg, g), false),
   };
+}
+
+// ----------------------------------------------------------------------------- what a price in Moonstones is in money (5.8)
+
+/** A whole number with its thousands apart ("1,050"). */
+export function grouped(n: number): string {
+  return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+/**
+ * An amount of money as the platform prints it in the store's currency ("$0.37", "0,37 €", "¥46":
+ * it knows which currencies have no cents), or null when nothing may be shown: no amount, no
+ * currency code, an amount under half of the currency's smallest unit, or a device whose JavaScript
+ * engine has no currency formatter (never a hand-placed symbol or a fixed number of decimals).
+ * `locale` is for the tests; the screens leave it to the device.
+ */
+export function moneyText(amount: number | null | undefined, currency: string | null | undefined, locale?: string): string | null {
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0 || !currency) return null;
+  try {
+    if (typeof Intl === 'undefined' || typeof Intl.NumberFormat !== 'function') return null;
+    const f = new Intl.NumberFormat(locale, { style: 'currency', currency });
+    const options = f.resolvedOptions();
+    if (options.style !== 'currency') return null;
+    if (Math.round(amount * 10 ** (options.maximumFractionDigits ?? 2)) <= 0) return null;
+    const text = f.format(amount);
+    // A formatter that printed the bare number has named no currency: not shown.
+    return typeof text === 'string' && /[^\d\s.,'’   -]/.test(text) ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The store's price of a product: its number and its currency code (services/iap `priceNumber`), or null. */
+export type StorePrice = { amount: number; currency: string } | null;
+
+/**
+ * What `stones` Moonstones are in money, printed: the rules' `stonesInMoney` (the smallest pack's
+ * rate, with no quantity discount) in the currency of that pack's store price, or null while the
+ * store has not given that price. `smallest` is the store's price of `R.smallestPack(cfg)`'s product.
+ */
+export function stonesMoney(cfg: R.MergeConfig, stones: number, smallest: StorePrice, locale?: string): string | null {
+  if (!smallest) return null;
+  return moneyText(R.stonesInMoney(cfg, stones, smallest.amount), smallest.currency, locale);
+}
+
+// ----------------------------------------------------------------------------- the Moon Pack's card (5.4)
+
+export interface MoonPackCard {
+  /**
+   * 'none': no Moon Pack on any screen (not sold, or not started); 'row': it is not for sale yet (a
+   * row of about 110 pt, no button); 'card': it is for sale (the full card with its price).
+   */
+  form: 'none' | 'row' | 'card';
+  /** Which of its four pictures (the rules' `step`). */
+  step: number;
+  held: number;
+  min: number;
+  cap: number;
+  full: boolean;
+  /** What a ticket and the dragon's gold ticket add. */
+  ticket: number;
+  gold: number;
+  /** What this first one came with, or 0 when that sentence is not said (one was bought, or it began empty). */
+  cameWith: number;
+  /**
+   * What stands where the price is: 'button' (a Buy would open the store's sheet), 'waiting' (a
+   * purchase of it waits for the store's answer: the waiting sentence instead), 'none' (not for sale).
+   */
+  buy: 'none' | 'button' | 'waiting';
+  /** An earlier purchase stands and no longer waits, and the button works: the quiet line beside it (buying again is a second purchase). */
+  standing: boolean;
+}
+
+/**
+ * An earlier purchase of a product stands, no longer waits, and a Buy would open the store's sheet
+ * again (5.5: "the button works, and one quiet line says..."). Not while the rules would refuse the
+ * Buy (three already stand): the line would promise a purchase that cannot be made.
+ */
+export function standsQuietly(paid: Pick<R.PaidView, 'standing' | 'waiting' | 'refusal'>): boolean {
+  return paid.standing > 0 && !paid.waiting && paid.refusal === null;
+}
+
+/** The Moon Pack's card from the rules' two views of it (`moonPackView`, `paidView` of its product); no figure of its own. */
+export function moonPackCard(cfg: R.MergeConfig, v: R.MoonPackView, paid: Pick<R.PaidView, 'standing' | 'waiting' | 'refusal'>): MoonPackCard {
+  const form = !v.on || !v.started ? 'none' : v.forSale ? 'card' : 'row';
+  const buy = form === 'none' ? 'none' : paid.waiting ? 'waiting' : v.forSale ? 'button' : 'none';
+  return {
+    form,
+    step: v.step,
+    held: v.stones,
+    min: v.min,
+    cap: v.cap,
+    full: v.full,
+    ticket: v.ticket,
+    gold: v.gold,
+    cameWith: v.first ? cfg.merge.shop.moonPack.start : 0,
+    buy,
+    standing: buy === 'button' && standsQuietly(paid),
+  };
+}
+
+// ----------------------------------------------------------------------------- the Loyalty Card's line in Offers (5.6)
+
+export interface CardLine {
+  /** The card is on and has started: until then nothing of it is on any screen. */
+  show: boolean;
+  /** Its marks ("34/60"), "3 rewards wait", or that the card is full. */
+  text: string;
+  /** A Claim would give something: the jade button shows. */
+  claim: boolean;
+  /** What that Claim gives, printed ("8 Moonstones and 1 Lucky Spark"): the rules' own amounts. */
+  gives: string;
+  stones: number;
+  sparks: number;
+}
+
+/** The Loyalty Card's line from the rules' `cardView`. */
+export function cardLine(v: R.CardView): CardLine {
+  const claim = v.waiting > 0;
+  return {
+    show: v.on && v.started,
+    text: claim ? S.card.offerWait(v.waiting) : v.full ? S.card.full : S.card.chip(v.stepDone, v.stepSize),
+    claim,
+    gives: claim ? S.card.amount(v.claimStones, grouped(v.claimStones), v.claimSparks) : '',
+    stones: claim ? v.claimStones : 0,
+    sparks: claim ? v.claimSparks : 0,
+  };
+}
+
+// ----------------------------------------------------------------------------- what arrived (5.6)
+
+/** What a purchase gave or made ready, as one amount ("405 Moonstones and 4 Lucky Sparks"), or '' when its figures are all zero. */
+function gaveText(stones: number, sparks: number): string {
+  return S.card.amount(Math.max(0, stones), grouped(Math.max(0, stones)), Math.max(0, sparks));
+}
+
+type Given = Pick<R.PaidReceipt, 'kind' | 'stones' | 'sparks' | 'card' | 'banked' | 'readyStones' | 'readySparks'>;
+
+/**
+ * The body of a receipt (a purchase that arrived later than its sheet), from the figures frozen in
+ * the ledger when it arrived: a pack's Moonstones; the Moon Pack's; the Moon Card's three cases
+ * (what it made ready on its card, or nothing yet; its whole Moon side for a card already left; a
+ * second one, kept). An entry whose figures cannot be read says only that it was added.
+ */
+export function receiptBody(r: Given): string {
+  if (r.kind === 'pack') return r.stones > 0 ? S.paid.arrivedPack(grouped(r.stones)) : S.paid.arrivedPlain;
+  if (r.kind === 'moonPack') return r.stones > 0 ? S.paid.arrivedMoonPack(grouped(r.stones)) : S.paid.arrivedPlain;
+  if (r.banked) return S.paid.arrivedMoonCardKept;
+  if (r.card === null) return S.paid.arrivedPlain;
+  if (r.stones > 0 || r.sparks > 0) return S.paid.arrivedMoonCardLeft(r.card, gaveText(r.stones, r.sparks));
+  if (r.readyStones > 0 || r.readySparks > 0) return S.paid.arrivedMoonCard(r.card, gaveText(r.readyStones, r.readySparks));
+  return S.paid.arrivedMoonCardNone(r.card);
+}
+
+/** The picture beside a purchase, by what was bought. */
+export function paidIcon(kind: R.PaidReceipt['kind']): string {
+  return kind === 'moonCard' ? 'art:mooncard' : kind === 'moonPack' ? 'art:moonpack-2' : 'art:moonstone';
+}
+
+// ----------------------------------------------------------------------------- "Purchases on this phone" (5.6)
+
+export interface PurchaseRow {
+  key: string;
+  icon: string;
+  /** What was bought (the product's title from game.json). */
+  title: string;
+  /** The store's date ("2 Dec 2026"), or '' when the store gave none: nothing is printed then. */
+  date: string;
+  /** What it gave ("Gave 480 Moonstones", "Kept for the next card"), or where it stands ("Waiting for the store's answer"). */
+  what: string;
+  /** For a Moon Card: the card it was for ("For card 3"), else ''. */
+  note: string;
+  state: 'waiting' | 'lapsed' | 'done';
+}
+
+/** A store date as the list prints it, in the phone's own time zone ("2 Dec 2026"); '' for no date. */
+export function purchaseDate(ms: number | null): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return '';
+  const d = new Date(ms);
+  const month = S.paid.months[d.getMonth()];
+  return month && Number.isFinite(d.getDate()) ? S.paid.date(d.getDate(), month, d.getFullYear()) : '';
+}
+
+/**
+ * The rows of "Purchases on this phone" from the rules' `paidList`: the purchases still waiting or
+ * not arrived on top (newest first), then every granted purchase (newest first), each with the
+ * store's date and what it gave: a pack's and the Moon Pack's Moonstones, a Moon Card's whole side
+ * when it was paid at once, what it made ready to claim on its card, or that it is kept.
+ */
+export function purchaseRows(cfg: R.MergeConfig, list: R.PaidList): PurchaseRow[] {
+  const icon = (product: string, kind?: R.PaidReceipt['kind']) => paidIcon(kind ?? R.quotedKind(cfg, product) ?? 'pack');
+  const waiting = list.waiting.map(
+    (w, i): PurchaseRow => ({ key: `w${i}:${w.product}:${w.askedMs}`, icon: icon(w.product), title: w.title, date: purchaseDate(w.askedMs), what: w.state === 'waiting' ? S.paid.listWaiting : S.paid.listLapsed, note: '', state: w.state }),
+  );
+  const done = list.done.map((d): PurchaseRow => {
+    const card = d.kind === 'moonCard';
+    // What entered the purse with it; for a Moon Card put on its card, what it made claimable there instead.
+    const gave = gaveText(d.stones, card ? d.sparks : 0);
+    const ready = card && !gave ? gaveText(d.readyStones, d.readySparks) : '';
+    const what = card && d.banked ? S.paid.listKept : gave ? S.paid.listGave(gave) : ready ? S.paid.listReady(ready) : '';
+    return { key: `d:${d.txId}`, icon: icon(d.product, d.kind), title: d.title, date: purchaseDate(d.purchasedMs), what, note: card && d.card !== null ? S.paid.listMoonCard(d.card) : '', state: 'done' };
+  });
+  return [...waiting, ...done];
 }
