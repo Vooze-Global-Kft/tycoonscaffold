@@ -7,8 +7,8 @@
  * its Moon Card. Rewards are Moonstones and Lucky Sparks only: nothing random, no coins, no clock.
  * - It starts after `shop.startAfterTickets` paid tickets (3.1): `cardStarted` is true from that
  *   count on, and the next ticket is the first to mark. Once started it never stops: a card that
- *   holds anything has started whatever the count says (a save repaired to a fresh board keeps its
- *   card while its count begins again).
+ *   holds anything, or whose Moon Card has a purchase kept in `merge.paid`, has started whatever the
+ *   count says (a save repaired to a fresh board keeps its card while its count begins again).
  * - A Claim gives every reward reached and not yet claimed, on the sides the player holds. Two
  *   counters that only move forward make a reward given once.
  * - A full card waits; marks keep counting beyond it. "Next card" claims what is left, then starts
@@ -25,8 +25,8 @@
  * game without it.
  */
 import { giveStones, onSale } from './perks';
-import { quoteStands } from './quotes';
-import { COUNT_MAX, type CardRow, type CardState, type CardView, type MergeConfig, type MergeEvent, type MergeGame, type PaidGave, type Ticket } from './types';
+import { quoteKept, standingQuotes } from './quotes';
+import { BANKED_MAX, COUNT_MAX, type CardRow, type CardState, type CardView, type MergeConfig, type MergeEvent, type MergeGame, type PaidGave, type Ticket } from './types';
 
 type Tier = MergeConfig['merge']['shop']['card']['tiers'][number];
 
@@ -37,6 +37,13 @@ const tiersOf = (cfg: MergeConfig): readonly Tier[] => cfg.merge.shop.card.tiers
 const cardOf = (g: Pick<MergeGame, 'merge'>): CardState => g.merge.card ?? NEW_CARD;
 /** The card holds something: it has started whatever the count of paid tickets says (3.1). */
 const holds = (c: CardState) => c.marks > 0 || c.n > 1 || c.moon || c.banked > 0 || c.claimedFree > 0 || c.claimedMoon > 0;
+/**
+ * Started for another reason than the count of paid tickets: the card holds something, or a quote of
+ * its Moon Card is kept, standing or old (as the Moon Pack's start reads its own product's quotes:
+ * a Moon Card is only ever quoted for a card that had started, so a card whose purchase is on its
+ * way still shows after a save was repaired to a fresh board).
+ */
+const startedOtherwise = (cfg: MergeConfig, g: Pick<MergeGame, 'merge'>) => holds(cardOf(g)) || quoteKept(g, cfg.merge.products.moonCard);
 const gives = (side: { stones: number; sparks: number }) => side.stones > 0 || side.sparks > 0;
 
 /** How many rewards `marks` have reached: the rewards from the first on whose count is at or below the marks. */
@@ -82,14 +89,14 @@ function claimNow(cfg: MergeConfig, card: CardState) {
 
 /**
  * Whether the Loyalty Card has started: it shows, and tickets mark it (3.1). True once the game's
- * paid tickets (`feats.tickets`, a lifetime count) have reached `shop.startAfterTickets`, and for a
- * card that already holds anything (marks, a number above 1, its Moon Card, a banked one, a claim).
- * False for a game whose card is off. The purchase rules read it: no Moon Card is quoted for a
- * card that is off or has not started.
+ * paid tickets (`feats.tickets`, a lifetime count) have reached `shop.startAfterTickets`, for a
+ * card that already holds anything (marks, a number above 1, its Moon Card, a banked one, a claim),
+ * and while any quote of the Moon Card is kept. False for a game whose card is off. The purchase
+ * rules read it: no Moon Card is quoted for a card that is off or has not started.
  */
 export function cardStarted(cfg: MergeConfig, g: MergeGame): boolean {
   if (!tiersOf(cfg).length) return false;
-  return g.merge.feats.tickets >= cfg.merge.shop.startAfterTickets || holds(cardOf(g));
+  return g.merge.feats.tickets >= cfg.merge.shop.startAfterTickets || startedOtherwise(cfg, g);
 }
 
 /** The marks a paid ticket is worth: `marks.ticket`, `marks.gold` for the Parade's gold ticket; 0 while the card is off. */
@@ -103,14 +110,23 @@ export function cardMarksFor(cfg: MergeConfig, ticket: Pick<Ticket, 'gold'>): nu
  * A ticket was just paid: it marks the card. MECHANICS's `payTicket` (./drop.ts) calls this right
  * after `onTicketPaid`, so `feats.tickets` already counts this ticket: it marks when that count is
  * ABOVE `shop.startAfterTickets` (ticket 30 brings the empty card to the screens, ticket 31 is the
- * first to mark it) or the card had started for another reason. Appends `cardMark`. The same object
- * while the card is off or has not started.
+ * first to mark it) or the card had started for another reason. Appends `cardMark`.
+ *
+ * The ticket that makes the card start (the count has just reached `shop.startAfterTickets`, and
+ * nothing else had started the card) marks nothing and appends `cardBegan`, once: the screens' one
+ * line of introduction (5.2). The same object while the card is off or has not started, and on that
+ * ticket.
  */
 export function cardTicket(cfg: MergeConfig, g: MergeGame, ticket: Pick<Ticket, 'gold'>, events?: MergeEvent[]): MergeGame {
   const tiers = tiersOf(cfg);
   if (!tiers.length) return g;
   const card = cardOf(g);
-  if (!(g.merge.feats.tickets > cfg.merge.shop.startAfterTickets || holds(card))) return g;
+  const paid = g.merge.feats.tickets;
+  const startAfter = cfg.merge.shop.startAfterTickets;
+  if (!(paid > startAfter || startedOtherwise(cfg, g))) {
+    if (paid === startAfter) events?.push({ type: 'cardBegan' });
+    return g;
+  }
   const marks = Math.min(COUNT_MAX, card.marks + cardMarksFor(cfg, ticket));
   if (!(marks > card.marks)) return g;
   const before = reachedAt(tiers, card.marks);
@@ -196,7 +212,7 @@ export function giveMoonCard(cfg: MergeConfig, g: MergeGame, quotedCard: number)
     const ready = sideSum(tiers, 'moon', Math.min(card.claimedMoon, reached), reached);
     return { g: { ...g, merge: { ...g.merge, card: { ...card, moon: true } } }, gave: { stones: 0, sparks: 0, card: card.n, banked: false, readyStones: ready.stones, readySparks: ready.sparks } };
   }
-  return { g: { ...g, merge: { ...g.merge, card: { ...card, banked: Math.min(COUNT_MAX, card.banked + 1) } } }, gave: { stones: 0, sparks: 0, card: null, banked: true, readyStones: 0, readySparks: 0 } };
+  return { g: { ...g, merge: { ...g.merge, card: { ...card, banked: Math.min(BANKED_MAX, card.banked + 1) } } }, gave: { stones: 0, sparks: 0, card: null, banked: true, readyStones: 0, readySparks: 0 } };
 }
 
 // ----------------------------------------------------------------------------- what the screens show
@@ -244,8 +260,10 @@ export function cardView(cfg: MergeConfig, g: MergeGame): CardView {
     moonNowSparks: now.sparks,
     moonLaterStones: later.stones,
     moonLaterSparks: later.sparks,
-    standing: quoteStands(g, cfg.merge.products.moonCard),
+    standing: standingQuotes(g, cfg.merge.products.moonCard),
     nextLeavesMoon: full && !card.moon && moonSold,
+    // The counters start again with every card, so "never claimed" is card 1 with both at 0 ("Next card" claims before it leaves a card).
+    first: card.n === 1 && card.claimedFree === 0 && card.claimedMoon === 0 && c.waiting > 0,
   };
 }
 

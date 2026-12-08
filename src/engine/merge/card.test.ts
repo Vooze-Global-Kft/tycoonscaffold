@@ -3,8 +3,9 @@
  * src/engine/merge/card.ts): every rule with its refusals.
  * - the table: thirty rewards, the last at 1,650 marks; 100 Moonstones and 6 Lucky Sparks on the
  *   free side, 1,200 and 15 on the Moon side, in the frozen test content and in the shipped one;
- * - the start: the first 30 paid tickets mark nothing, ticket 30 brings the empty card and ticket 31
- *   is the first to mark it; a card that holds something has started whatever the count;
+ * - the start: the first 30 paid tickets mark nothing, ticket 30 brings the empty card (and the one
+ *   event `cardBegan`) and ticket 31 is the first to mark it; a card that holds something, or whose
+ *   Moon Card has a purchase kept, has started whatever the count;
  * - a paid ticket marks once, the gold ticket three times, after every other event of the ticket;
  * - Claim: every reward reached, once, on the sides the player holds; "Next card": only a full
  *   card, the marks beyond it carried, a banked Moon Card used;
@@ -100,22 +101,73 @@ describe('the start (3.1, 3.3): after 30 paid tickets', () => {
     expect(t29.merge.feats.tickets).toBe(29);
     expect(t29.merge.card).toEqual(R.NEW_CARD);
     expect(R.cardStarted(cfg, t29)).toBe(false);
-    expect(ev29.some((e) => e.type === 'cardMark')).toBe(false);
-    // Ticket 30: the card has started, and it is empty.
+    expect(ev29.some((e) => e.type === 'cardMark' || e.type === 'cardBegan')).toBe(false);
+    // Ticket 30: the card has started, and it is empty. The ticket says so once (`cardBegan`), after everything else it did.
     const ev30: R.MergeEvent[] = [];
     const t30 = pay(cfg, t29, 1, ev30);
     expect(t30.merge.feats.tickets).toBe(30);
     expect(R.cardStarted(cfg, t30)).toBe(true);
     expect(t30.merge.card).toEqual(R.NEW_CARD);
     expect(ev30.some((e) => e.type === 'cardMark')).toBe(false);
-    // Ticket 31 marks it.
+    expect(ev30.filter((e) => e.type === 'cardBegan')).toEqual([{ type: 'cardBegan' }]);
+    expect(ev30.at(-1)).toEqual({ type: 'cardBegan' });
+    // Ticket 31 marks it, and nothing begins a second time.
     const g = ready(cfg, 30);
     const ev31: R.MergeEvent[] = [];
     const t31 = pay(cfg, g, 0, ev31);
     expect(t31.merge.feats.tickets).toBe(31);
     expect(t31.merge.card.marks).toBe(1);
     expect(ev31.filter((e) => e.type === 'cardMark')).toEqual([{ type: 'cardMark', marks: 1, total: 1, reward: 0 }]);
+    expect(ev31.some((e) => e.type === 'cardBegan')).toBe(false);
     expect(fixtureProblems(cfg, t31, { afterPlay: true })).toEqual([]);
+  });
+
+  it('`cardBegan` (3.3): pushed once, by the ticket that makes the card start, before any mark; tickets 29 and 31 push none; a card that started for another reason pushes none', () => {
+    // The rule itself, as `payTicket` calls it (the count already holds the ticket being paid).
+    const at = (tickets: number, extra: Partial<MergeDesc> = {}, c: R.MergeConfig = cfg) => {
+      const g = mergeState(c, { clock: 100, feats: { tickets }, ...extra });
+      const ev: R.MergeEvent[] = [];
+      const x = R.cardTicket(c, g, { gold: false }, ev);
+      return { same: x === g, marks: x.merge.card.marks, ev };
+    };
+    expect(at(29)).toEqual({ same: true, marks: 0, ev: [] });
+    // The 30th: the event and no mark; the game object is the one it was given (nothing of the state moved).
+    expect(at(30)).toEqual({ same: true, marks: 0, ev: [{ type: 'cardBegan' }] });
+    expect(at(31)).toEqual({ same: false, marks: 1, ev: [{ type: 'cardMark', marks: 1, total: 1, reward: 0 }] });
+    expect(at(500).ev.map((e) => e.type)).toEqual(['cardMark']);
+    // Started for another reason before the count came to 30: that ticket marks like any other and nothing "begins".
+    expect(at(30, { card: { marks: 5 } }).ev).toEqual([{ type: 'cardMark', marks: 1, total: 6, reward: 0 }]);
+    expect(at(30, { card: { n: 2 } }).ev.map((e) => e.type)).toEqual(['cardMark']);
+    const quoted: R.PendingQuote = { id: 'q1', product: P.moonCard, atMs: FIXTURE_NOW, askedMs: FIXTURE_NOW, known: [], state: 'old', wait: null, told: true, what: { kind: 'moonCard', card: 1 } };
+    expect(at(30, { paid: { pending: [quoted] } }).ev.map((e) => e.type)).toEqual(['cardMark']);
+    // A game whose card starts with the game (start after 0 tickets): no ticket makes it start.
+    const atOnce = mergeSellingConfig({ shop: { ...MERGE_TEST_ROUND2.shop, startAfterTickets: 0 } });
+    expect(R.cardStarted(atOnce, mergeState(atOnce, {}))).toBe(true);
+    expect(at(1, {}, atOnce).ev.map((e) => e.type)).toEqual(['cardMark']);
+    // A game without a card has no such event.
+    expect(at(30, {}, plain)).toEqual({ same: true, marks: 0, ev: [] });
+    // Through a paid ticket, with a gift box and a lantern on the same ticket: the event comes after all of them, and
+    // the Moon Pack's line (here one that was bought before, so it adds) after the card's.
+    const g = ready(cfg, 29, { ticketsToBox: 1, till: 7, moonPack: { stones: 40, bought: 1 } });
+    const ev: R.MergeEvent[] = [];
+    const t30 = pay(cfg, g, 0, ev);
+    expect(t30.merge.feats.tickets).toBe(30);
+    const types = ev.map((e) => e.type);
+    expect(types.slice(0, 3)).toEqual(['lineFill', 'tillRoll', 'ticketPaid']);
+    expect(types).toContain('giftEarned');
+    expect(types.slice(-2)).toEqual(['cardBegan', 'moonPackAdd']);
+    expect(types.filter((x) => x === 'cardBegan')).toHaveLength(1);
+    // Over a whole run of tickets from a new game: once, on the 30th.
+    let x = mergeState(cfg, {});
+    const seen: number[] = [];
+    for (let n = 1; n <= 80; n++) {
+      const one: R.MergeEvent[] = [];
+      x = R.cardTicket(cfg, { ...x, merge: { ...x.merge, feats: { ...x.merge.feats, tickets: n } } }, { gold: n % 7 === 0 }, one);
+      if (one.some((e) => e.type === 'cardBegan')) seen.push(n);
+      // Never both on one ticket, and the event before any mark of the game.
+      expect(one.filter((e) => e.type === 'cardBegan' || e.type === 'cardMark').length, `ticket ${n}`).toBe(n < 30 ? 0 : 1);
+    }
+    expect(seen).toEqual([30]);
   });
 
   it('a card that already holds anything has started whatever the count says, and tickets mark it', () => {
@@ -133,6 +185,41 @@ describe('the start (3.1, 3.3): after 30 paid tickets', () => {
     // With nothing on it, the first tickets of the new count mark nothing.
     const empty = ready(cfg, 0);
     expect(pay(cfg, empty, 0).merge.card).toEqual(R.NEW_CARD);
+  });
+
+  it('a card whose Moon Card has a purchase kept (a quote open, waiting or old) has started too: it shows after a save was repaired to a fresh board', () => {
+    const quote = (state: R.PendingQuote['state'], product: string = P.moonCard): R.PendingQuote => ({ id: 'q1', product, atMs: FIXTURE_NOW, askedMs: FIXTURE_NOW, known: [], state, wait: state === 'open' ? null : 'pending', told: false, what: { kind: 'moonCard', card: 1 } });
+    for (const state of ['open', 'waiting', 'old'] as const) {
+      // The count has begun again (a fresh board), the card holds nothing, its purchase is on its way.
+      const g = ready(cfg, 0, { paid: { pending: [quote(state)] } });
+      expect(g.merge.card).toEqual(R.NEW_CARD);
+      expect(R.cardStarted(cfg, g), state).toBe(true);
+      expect(R.cardView(cfg, g), state).toMatchObject({ on: true, started: true, marks: 0, standing: state === 'old' ? 0 : 1 });
+      // Tickets mark it from the first one, and nothing "begins".
+      const ev: R.MergeEvent[] = [];
+      const x = pay(cfg, g, 0, ev);
+      expect(x.merge.card.marks, state).toBe(1);
+      expect(ev.filter((e) => e.type === 'cardMark' || e.type === 'cardBegan').map((e) => e.type), state).toEqual(['cardMark']);
+      // The Moon Card can be bought for it (the card is not "off").
+      expect(R.paidRefusal(cfg, { ...g, merge: { ...g.merge, paid: { ...g.merge.paid, pending: [{ ...quote(state), state: 'old', wait: null }] } } }, P.moonCard, FIXTURE_NOW + 1)).toBeNull();
+    }
+    // Another product's quote says nothing about the card; neither does a quote in a game whose card is off.
+    expect(R.cardStarted(cfg, ready(cfg, 0, { paid: { pending: [quote('waiting', P.moonPack)] } }))).toBe(false);
+    expect(R.cardStarted(cfg, ready(cfg, 0, { paid: { pending: [quote('waiting', P.packs[0])] } }))).toBe(false);
+    expect(R.cardStarted(plain, ready(plain, 0, { paid: { pending: [quote('waiting')] } }))).toBe(false);
+    // The fresh-start fallback itself: a save whose board cannot be used, the card empty, the purchase waiting.
+    const saved = ready(cfg, 30, { paid: { pending: [quote('waiting')] } });
+    const raw = JSON.parse(JSON.stringify(saved));
+    raw.merge.board = 'gone';
+    const back = mergeEngineMode.reconcile(cfg, { ...baseGameState(FIXTURE_NOW), gems: saved.gems }, raw) as R.MergeGame;
+    expect(back.merge.feats.tickets).toBe(0);
+    expect(back.merge.card).toEqual(R.NEW_CARD);
+    expect(R.cardStarted(cfg, back)).toBe(true);
+    expect(R.cardView(cfg, back)).toMatchObject({ started: true, standing: 1 });
+    // When the purchase arrives the card gets its Moon Card.
+    const paid = R.grantPaid(cfg, back, { productId: P.moonCard, txId: 'tx-1', purchasedMs: null, own: null });
+    expect(paid.merge.card).toEqual({ ...R.NEW_CARD, moon: true });
+    expect(fixtureProblems(cfg, paid)).toEqual([]);
   });
 });
 
@@ -195,6 +282,17 @@ describe('a paid ticket marks the card (3.1)', () => {
     expect(full.merge.card.marks).toBe(1675);
     expect(ev3.at(-1)).toEqual({ type: 'cardMark', marks: 1, total: 1675, reward: 0 });
     expect(R.cardView(cfg, full)).toMatchObject({ full: true, reached: 30, marks: 1675, toNext: 0, toLast: 0 });
+    // Marks that pass two rewards at once name the HIGHEST one they reached (a table whose rewards stand closer than a gold ticket's three marks).
+    const close = mergeSellingConfig({
+      shop: { ...MERGE_TEST_ROUND2.shop, card: { marks: { ticket: 1, gold: 3 }, tiers: [1, 2, 3, 9].map((n) => ({ at: n, free: { stones: 1, sparks: 0 }, moon: { stones: 5, sparks: 0 } })) } },
+    });
+    const ev4: R.MergeEvent[] = [];
+    const three = R.cardTicket(close, withCard({}, {}, close), { gold: true }, ev4);
+    expect(ev4).toEqual([{ type: 'cardMark', marks: 3, total: 3, reward: 3 }]);
+    R.cardTicket(close, withCard({ marks: 1 }, {}, close), { gold: true }, ev4);
+    expect(ev4.at(-1)).toEqual({ type: 'cardMark', marks: 3, total: 4, reward: 3 });
+    R.cardTicket(close, three, { gold: true }, ev4);
+    expect(ev4.at(-1)).toEqual({ type: 'cardMark', marks: 3, total: 6, reward: 0 });
   });
 
   it('a mark changes nothing but the card', () => {
@@ -358,13 +456,38 @@ describe('shown = given: every figure of the two views against the rule that pay
     for (const v of Object.values(R.cardView(cfg, g))) expect(['number', 'boolean']).toContain(typeof v);
     for (const row of R.cardRows(cfg, g)) for (const v of Object.values(row)) expect(['number', 'boolean']).toContain(typeof v);
     expect(Object.keys(R.cardView(cfg, g)).sort()).toEqual(
-      ['on', 'started', 'n', 'marks', 'full', 'reached', 'size', 'stepDone', 'stepSize', 'toNext', 'toLast', 'waiting', 'claimFree', 'claimMoon', 'claimStones', 'claimSparks', 'moon', 'banked', 'moonSold', 'moonAllStones', 'moonAllSparks', 'moonNowStones', 'moonNowSparks', 'moonLaterStones', 'moonLaterSparks', 'standing', 'nextLeavesMoon'].sort(),
+      ['on', 'started', 'n', 'marks', 'full', 'reached', 'size', 'stepDone', 'stepSize', 'toNext', 'toLast', 'waiting', 'claimFree', 'claimMoon', 'claimStones', 'claimSparks', 'moon', 'banked', 'moonSold', 'moonAllStones', 'moonAllSparks', 'moonNowStones', 'moonNowSparks', 'moonLaterStones', 'moonLaterSparks', 'standing', 'nextLeavesMoon', 'first'].sort(),
     );
     expect(Object.keys(R.cardRows(cfg, g)[0])).toEqual(['i', 'at', 'freeStones', 'freeSparks', 'moonStones', 'moonSparks', 'reached', 'freeTaken', 'moonTaken']);
     // Marks inside a step leave the rows as they are.
     expect(R.cardRows(cfg, withCard({ marks: 59, claimedFree: 1 }))).toEqual(R.cardRows(cfg, g));
     expect(R.cardRows(cfg, withCard({ marks: 60, claimedFree: 1 }))).not.toEqual(R.cardRows(cfg, g));
     expect(R.cardRows(cfg, g)[0]).toEqual({ i: 1, at: 10, freeStones: 2, freeSparks: 0, moonStones: 35, moonSparks: 0, reached: true, freeTaken: true, moonTaken: false });
+  });
+
+  it('`first` (what the firefly reads, 5.2): card 1 has a reward to claim and none was ever claimed; false for good after the first Claim', () => {
+    const first = (card: Partial<R.CardState>, extra: Partial<MergeDesc> = {}, c: R.MergeConfig = cfg) => R.cardView(c, withCard(card, extra, c)).first;
+    // Nothing reached yet: nothing to point at.
+    expect(first({})).toBe(false);
+    expect(first({ marks: 9 })).toBe(false);
+    // The first reward is reached and waits: the firefly points, however many wait and with or without the Moon Card.
+    expect(first({ marks: 10 })).toBe(true);
+    expect(first({ marks: 700 })).toBe(true);
+    expect(first({ marks: LAST + 5 })).toBe(true);
+    expect(first({ marks: 10, moon: true })).toBe(true);
+    // It reads the state, so a save from before this build, and one repaired to a fresh board, get it the same way.
+    expect(first({ marks: 10 }, { feats: { tickets: 0 } })).toBe(true);
+    // The first Claim ends it for good: on this card (also while later rewards wait) ...
+    const claimed = R.claimCard(cfg, withCard({ marks: 10 }));
+    expect(R.cardView(cfg, claimed).first).toBe(false);
+    expect(R.cardView(cfg, mark(cfg, claimed, 500))).toMatchObject({ reached: 11, waiting: 10, first: false });
+    expect(first({ marks: 700, claimedFree: 1 })).toBe(false);
+    // ... and on every later card ("Next card" claims what is left before it leaves a card).
+    const second = mark(cfg, R.nextCard(cfg, withCard({ marks: LAST })), 40);
+    expect(R.cardView(cfg, second)).toMatchObject({ n: 2, waiting: 2, first: false });
+    expect(first({ n: 2, marks: 700 })).toBe(false);
+    // A game without a card has no firefly for it.
+    expect(first({ marks: 700 }, {}, plain)).toBe(false);
   });
 });
 
@@ -380,7 +503,7 @@ describe('"Next card" (3.1)', () => {
     expect(R.nextCard(plain, off)).toBe(off);
     // It never waits for the store: a purchase of the Moon Card on its way does not hold it.
     const waiting = withCard({ marks: LAST }, { paid: { pending: [{ id: 'q1', product: P.moonCard, atMs: FIXTURE_NOW, askedMs: FIXTURE_NOW, known: [], state: 'waiting', wait: 'pending', told: false, what: { kind: 'moonCard', card: 1 } }] } });
-    expect(R.cardView(cfg, waiting).standing).toBe(true);
+    expect(R.cardView(cfg, waiting).standing).toBe(1);
     expect(R.nextCard(cfg, waiting).merge.card.n).toBe(2);
   });
 
@@ -577,24 +700,38 @@ describe('the Moon Card (3.2): what its granted transaction does', () => {
     expect(kept.g.merge.card.banked).toBe(1);
     // Every grant returns a new game: a paid transaction always changes something.
     for (const [state, card] of [[g, 3], [g, 1], [R.giveMoonCard(cfg, g, 3).g, 3], [off, 1]] as const) expect(R.giveMoonCard(state === off ? plain : cfg, state, card).g).not.toBe(state);
+    // The count of kept Moon Cards stops at the most a save is read back with (99; no play comes near it), so a reload
+    // never loses what play counted: 98 becomes 99 and is read back as 99, and 99 stays.
+    expect(R.BANKED_MAX).toBe(99);
+    const many = R.giveMoonCard(cfg, withCard({ marks: 40, moon: true, banked: 98 }), 1).g;
+    expect(many.merge.card.banked).toBe(99);
+    expect(R.readCard(cfg, JSON.parse(JSON.stringify(many.merge.card))).banked).toBe(99);
+    const most = R.giveMoonCard(cfg, many, 1);
+    expect(most.g.merge.card.banked).toBe(99);
+    expect(most.g).not.toBe(many);
+    expect(fixtureProblems(cfg, most.g, { afterPlay: true })).toEqual([]);
   });
 
-  it('"standing" reads the quotes of merge.paid: open and waiting stand, an old one does not', () => {
-    const quote = (state: R.PendingQuote['state'], product: string = P.moonCard): R.PendingQuote => ({ id: 'q1', product, atMs: FIXTURE_NOW, askedMs: FIXTURE_NOW, known: [], state, wait: null, told: false, what: { kind: 'moonCard', card: 1 } });
-    const withQuote = (q: R.PendingQuote) => withCard({ marks: 40 }, { paid: { pending: [q] } });
-    expect(R.cardView(cfg, withCard({ marks: 40 })).standing).toBe(false);
-    expect(R.cardView(cfg, withQuote(quote('open'))).standing).toBe(true);
-    expect(R.cardView(cfg, withQuote(quote('waiting'))).standing).toBe(true);
-    expect(R.cardView(cfg, withQuote(quote('old'))).standing).toBe(false);
+  it('"standing" COUNTS the standing quotes of the Moon Card in merge.paid: open and waiting stand, an old one does not', () => {
+    const quote = (state: R.PendingQuote['state'], product: string = P.moonCard, id = 'q1'): R.PendingQuote => ({ id, product, atMs: FIXTURE_NOW, askedMs: FIXTURE_NOW, known: [], state, wait: null, told: false, what: { kind: 'moonCard', card: 1 } });
+    const withQuote = (...qs: R.PendingQuote[]) => withCard({ marks: 40 }, { paid: { pending: qs } });
+    expect(R.cardView(cfg, withCard({ marks: 40 })).standing).toBe(0);
+    expect(R.cardView(cfg, withQuote(quote('open'))).standing).toBe(1);
+    expect(R.cardView(cfg, withQuote(quote('waiting'))).standing).toBe(1);
+    expect(R.cardView(cfg, withQuote(quote('old'))).standing).toBe(0);
+    // A count, not a flag: every purchase on its way, and no old one.
+    expect(R.cardView(cfg, withQuote(quote('waiting'), quote('old', P.moonCard, 'q2'), quote('open', P.moonCard, 'q3'), quote('waiting', P.moonCard, 'q4'))).standing).toBe(3);
     // Another product's quote is not the card's.
-    expect(R.cardView(cfg, withQuote(quote('waiting', P.moonPack))).standing).toBe(false);
+    expect(R.cardView(cfg, withQuote(quote('waiting', P.moonPack))).standing).toBe(0);
     const g = withQuote(quote('waiting'));
     expect(R.quoteStands(g, P.moonCard)).toBe(true);
     expect(R.standingQuotes(g, P.moonCard)).toBe(1);
+    expect(R.cardView(cfg, g).standing).toBe(R.paidView(cfg, g, P.moonCard, FIXTURE_NOW).standing);
     expect(R.quoteKept(withQuote(quote('old')), P.moonCard)).toBe(true);
     expect(R.quotesOf(g, P.moonPack)).toEqual([]);
-    // A quote does not start a card (3.1 lists what does).
-    expect(R.cardStarted(cfg, mergeState(cfg, { paid: { pending: [quote('waiting')] } }))).toBe(false);
+    // The line above "Next card" (5.3) reads it: a Moon Card bought for this card is on its way.
+    const full = withCard({ marks: LAST }, { paid: { pending: [quote('waiting')] } });
+    expect(R.cardView(cfg, full)).toMatchObject({ full: true, standing: 1, nextLeavesMoon: true });
   });
 });
 
@@ -604,7 +741,7 @@ describe('a game without a card, and one that does not sell the Moon Card', () =
     expect(R.cardView(plain, g)).toEqual({
       on: false, started: false, n: 1, marks: 0, full: false, reached: 0, size: 0, stepDone: 0, stepSize: 0, toNext: 0, toLast: 0, waiting: 0,
       claimFree: 0, claimMoon: 0, claimStones: 0, claimSparks: 0, moon: false, banked: 0, moonSold: false, moonAllStones: 0, moonAllSparks: 0,
-      moonNowStones: 0, moonNowSparks: 0, moonLaterStones: 0, moonLaterSparks: 0, standing: false, nextLeavesMoon: false,
+      moonNowStones: 0, moonNowSparks: 0, moonLaterStones: 0, moonLaterSparks: 0, standing: 0, nextLeavesMoon: false, first: false,
     });
     expect(R.cardRows(plain, g)).toEqual([]);
     expect(R.cardStarted(plain, g)).toBe(false);

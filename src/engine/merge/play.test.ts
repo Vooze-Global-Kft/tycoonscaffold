@@ -24,7 +24,8 @@
  *      knew, one the store dates before any Buy), a listing (fresh, not fresh, far in the future), a
  *      receipt and a line closed: each against what the screens can see, and after every step the step
  *      invariants (at most three quotes of a product stand and three old ones in each group, the ledger
- *      never shorter, every Moonstone booked, what the paid entries gave equal to what was booked as bought);
+ *      never shorter, every Moonstone booked, what the paid entries gave equal to what was booked as bought),
+ *      and after every action a save and a load that keep the card, the Moon Pack and `merge.paid` exactly;
  *    - every ticket drawn (by the tick, the opening script or "Call the dragon") inside bounds (a)
  *      to (d) on the exact state it was drawn on (`checkBounds`);
  *    - a ticket's lines never change, its shown price never falls, and the paid price is the shown
@@ -40,12 +41,15 @@ import * as R from '../merge';
 /**
  * The frozen test content selling the second round's products (docs/design/market-round2.md), with a
  * SHORT Loyalty Card (five rewards, full at 40 marks) so that the long player fills several cards and
- * takes "Next card"; the Moon Pack as shipped. The scripted hand of part 1 never claims, so it plays
- * as on the plain content.
+ * takes "Next card", and a Moon Pack that grows FOUR times as fast as the shipped one (4 a ticket, 12
+ * for the gold one; its start, its minimum and its cap as shipped), so that it is for sale, full and
+ * bought many times in a run of a few hundred paid tickets. The scripted hand of part 1 never claims
+ * and never buys, so it plays as on the plain content.
  */
 const cfg = mergeSellingConfig({
   shop: {
     ...MERGE_TEST_ROUND2.shop,
+    moonPack: { ...MERGE_TEST_ROUND2.shop.moonPack, ticket: 4, gold: 12 },
     card: {
       marks: { ticket: 1, gold: 3 },
       tiers: [
@@ -59,9 +63,10 @@ const cfg = mergeSellingConfig({
   },
 });
 const CARD_FULL = 40;
-const P = cfg.merge.products;
+/** What the merge block names: the six packs smallest first, the Moon Pack, the Moon Card (`NAMED`, not `P`: the long player's `P` is the derived values of 2.3). */
+const NAMED = cfg.merge.products;
 /** The eight products sold by quote (docs/design/market-round2.md 1.3). */
-const QUOTED: readonly string[] = [...P.packs, P.moonPack, P.moonCard];
+const QUOTED: readonly string[] = [...NAMED.packs, NAMED.moonPack, NAMED.moonCard];
 const HOUR_MS = 3_600_000;
 /** The device's clock and the store's for the purchases: the fixtures' wall clock (a day every 576 s of play), so the 24 hours of a waiting quote and the 72 store hours pass many times in a run. */
 const wall = (g: R.MergeGame) => Math.floor(fixtureDay(g));
@@ -441,6 +446,9 @@ function checkStep(run: Run, before: R.MergeGame, after: R.MergeGame, what: stri
   const gave = (kind: R.PaidWhat['kind']) => led.reduce((a, e) => a + (e.what.kind === kind ? e.gave.stones : 0), 0);
   expect(after.merge.mstats.stones.pack, `${what}: booked as packs`).toBe(gave('pack'));
   expect(after.merge.mstats.stones.moonPack, `${what}: booked from the Moon Pack`).toBe(gave('moonPack'));
+  // A save written after any action reads back with the Loyalty Card, the Moon Pack and `merge.paid` exactly as they are:
+  // the three readers of a load change nothing in a state the rules made (a tick never touches the three).
+  if (!what.startsWith('tick ')) expect(R.readKept(cfg, JSON.parse(JSON.stringify(after.merge))), `${what}: a save and a load`).toEqual({ card: after.merge.card, moonPack: after.merge.moonPack, paid: after.merge.paid });
   if (after.merge.season === before.merge.season) {
     const a = before.merge.mstats.coins;
     const b = after.merge.mstats.coins;
@@ -545,6 +553,26 @@ function checkGranted(run: Run, before: R.MergeGame, after: R.MergeGame, q: R.Pe
   expect(after.merge.paid.pending.some((p) => p.id === q.id), what).toBe(false);
   expect(after.merge.paid.n, what).toBeGreaterThanOrEqual(m.paid.n);
   for (const o of R.quotesOf(after, q.product)) expect(o.known, `${what}: ${o.id} knows the granted id`).toContain(txId);
+  // Every other quote is as it was, in its place: another product's untouched; one of this product knows the id now, and
+  // at most ONE of them took over the earlier date bound of the quote that was used up (never a later one).
+  const others = m.paid.pending.filter((p) => p.id !== q.id);
+  expect(after.merge.paid.pending.map((p) => p.id), what).toEqual(others.map((p) => p.id));
+  let heirs = 0;
+  after.merge.paid.pending.forEach((o, k) => {
+    const was = others[k];
+    if (o.product !== q.product) {
+      expect(o, `${what}: ${o.id}`).toBe(was);
+      return;
+    }
+    expect({ ...o, askedMs: was.askedMs, known: was.known }, `${what}: ${o.id}`).toEqual(was);
+    expect(o.known, `${what}: ${o.id}`).toEqual(was.known.includes(txId) ? was.known : [...was.known, txId]);
+    if (o.askedMs === was.askedMs) return;
+    heirs++;
+    expect(o.askedMs, `${what}: ${o.id} took over the bound`).toBe(q.askedMs);
+    expect(q.askedMs, `${what}: ${o.id}`).toBeLessThan(was.askedMs);
+  });
+  expect(heirs, what).toBeLessThanOrEqual(1);
+  if (heirs) count(run, 'gave:bound');
   const stones = R.stonesOf(after) - R.stonesOf(before);
   const sparks = after.merge.luckySparks - m.luckySparks;
   expect([entry.gave.stones, entry.gave.sparks], what).toEqual([stones, sparks]);
@@ -648,7 +676,16 @@ function actOnce(run: Run, kind: Kind, r: () => number): void {
       expect(out.merge.moonPack, `${kind} at ${clock}: the Moon Pack`).toEqual({ ...m.moonPack, stones: m.moonPack.stones + added });
       expect(ev.filter((e) => e.type === 'cardMark').map((e) => (e.type === 'cardMark' ? [e.marks, e.total] : null))).toEqual(marks ? [[marks, m.card.marks + marks]] : []);
       expect(ev.filter((e) => e.type === 'moonPackAdd').map((e) => (e.type === 'moonPackAdd' ? [e.stones, e.held] : null))).toEqual(added ? [[added, m.moonPack.stones + added]] : []);
-      if (marks || added) expect(ev.slice(ev.findIndex((e) => e.type === 'cardMark' || e.type === 'moonPackAdd')).every((e) => e.type === 'cardMark' || e.type === 'moonPackAdd')).toBe(true);
+      // The one ticket that makes the card start says so (`cardBegan`), and no other; a paid ticket's events end
+      // ..., [cardBegan], [cardMark], [moonPackAdd].
+      const began = !R.cardStarted(cfg, g) && R.cardStarted(cfg, out);
+      if (began) {
+        expect(paidTicket && out.merge.feats.tickets, `${kind} at ${clock}: the card began`).toBe(cfg.merge.shop.startAfterTickets);
+        count(run, 'cardBegan');
+      }
+      const last = [...(began ? ['cardBegan'] : []), ...(marks ? ['cardMark'] : []), ...(added ? ['moonPackAdd'] : [])];
+      expect(ev.filter((e) => e.type === 'cardBegan' || e.type === 'cardMark' || e.type === 'moonPackAdd').map((e) => e.type), `${kind} at ${clock}`).toEqual(last);
+      if (last.length) expect(ev.slice(-last.length).map((e) => e.type), `${kind} at ${clock}: the card's and the Moon Pack's events come last`).toEqual(last);
       break;
     }
     case 'undo': {
@@ -832,7 +869,7 @@ function actOnce(run: Run, kind: Kind, r: () => number): void {
       // A purchase from Buy to the sheet's own result, as the shared store runs it (docs/design/market-round2.md 1.4): the
       // quote through the closures the store action hands to `buyQuoted`, with the ids the listing read at Buy shows, then
       // the transaction that is new against them handed to the mode as that quote's own.
-      const product = r() < 0.5 ? P.packs[Math.floor(r() * P.packs.length)] : r() < 0.5 ? P.moonPack : P.moonCard;
+      const product = r() < 0.5 ? NAMED.packs[Math.floor(r() * NAMED.packs.length)] : r() < 0.5 ? NAMED.moonPack : NAMED.moonCard;
       const now = wall(g);
       const why = R.paidRefusal(cfg, g, product, now);
       const buy = R.paidClosures(product);
@@ -858,7 +895,12 @@ function actOnce(run: Run, kind: Kind, r: () => number): void {
     }
     case 'quote': {
       // Buy, and the sheet is left with no answer yet (the app killed at it, or the store's answer still to come: `settle`).
-      const product = r() < 0.08 ? 'night_unknown' : QUOTED[Math.floor(r() * QUOTED.length)];
+      // One of the three things (a pack, the Moon Pack, the Moon Card); often a product a purchase already stands for (so that
+      // three come to stand, and one is asked again within its day); now and then a product the game does not sell.
+      const asked = [...new Set(m.paid.pending.filter((q) => q.state !== 'old').map((q) => q.product))];
+      const thing = r();
+      const any = thing < 0.4 ? NAMED.packs[Math.floor(r() * NAMED.packs.length)] : thing < 0.7 ? NAMED.moonPack : NAMED.moonCard;
+      const product = r() < 0.08 ? 'night_unknown' : asked.length && r() < 0.6 ? asked[Math.floor(r() * asked.length)] : any;
       const now = wall(g);
       // What the listing read at Buy shows for the product: its granted purchases, and now and then one of another save.
       const known = m.paid.ledger.filter((e) => e.product === product).map((e) => e.txId);
@@ -867,6 +909,7 @@ function actOnce(run: Run, kind: Kind, r: () => number): void {
       out = R.quotePaid(cfg, g, product, now, known, now);
       refusedBy = why !== null;
       count(run, `quote:${why ?? 'made'}`);
+      count(run, `quote:${R.quotedKind(cfg, product) ?? 'none'}:${why ? 'refused' : 'made'}`);
       const standing = R.quotesOf(g, product).filter((q) => q.state !== 'old');
       if (!refusedBy) {
         // What it froze is what the buttons show now, and nothing a player holds moved.
@@ -879,18 +922,19 @@ function actOnce(run: Run, kind: Kind, r: () => number): void {
       } else if (why === 'notOnSale') expect(QUOTED.includes(product)).toBe(false);
       else if (why === 'threeStand') expect(standing.length).toBe(3);
       else if (why === 'waiting') expect(standing.some((q) => q.state === 'waiting' && now >= q.atMs && now - q.atMs < 24 * HOUR_MS)).toBe(true);
-      else if (why === 'moonPackBelowMin') expect(product === P.moonPack && !(R.moonPackView(cfg, g).started && R.moonPackView(cfg, g).forSale)).toBe(true);
-      else if (why === 'cardOff') expect(product === P.moonCard && !R.cardView(cfg, g).started).toBe(true);
-      else expect(product === P.moonCard && R.cardView(cfg, g).moon).toBe(true);
+      else if (why === 'moonPackBelowMin') expect(product === NAMED.moonPack && !(R.moonPackView(cfg, g).started && R.moonPackView(cfg, g).forSale)).toBe(true);
+      else if (why === 'cardOff') expect(product === NAMED.moonCard && !R.cardView(cfg, g).started).toBe(true);
+      else expect(product === NAMED.moonCard && R.cardView(cfg, g).moon).toBe(true);
       break;
     }
     case 'settle': {
-      // The outcome of a sheet, told to its quote by product and atMs; now and then to a quote that is not open any more, or to none.
-      const outcome = (['cancelled', 'declined', 'unavailable', 'unsaved', 'pending', 'unconfirmed'] as const)[Math.floor(r() * 6)];
+      // The outcome of a sheet (half of them leave the purchase waiting), told to its quote by product and atMs; now and then
+      // to a quote that is not open any more, or to none.
+      const outcome = (['cancelled', 'declined', 'unavailable', 'unsaved', 'pending', 'unconfirmed', 'pending', 'unconfirmed'] as const)[Math.floor(r() * 8)];
       const open = m.paid.pending.filter((q) => q.state === 'open');
       const pool = open.length && r() < 0.85 ? open : m.paid.pending;
       const picked = pool.length ? pool[Math.floor(r() * pool.length)] : null;
-      const name = picked ? { product: picked.product, atMs: picked.atMs } : { product: P.packs[0], atMs: 1 };
+      const name = picked ? { product: picked.product, atMs: picked.atMs } : { product: NAMED.packs[0], atMs: 1 };
       out = R.settlePaid(cfg, g, outcome, name);
       // The quote the name means: the newest open one of that product made at that time.
       const named = [...m.paid.pending].reverse().find((q) => q.product === name.product && q.atMs === name.atMs && q.state === 'open') ?? null;
@@ -1097,9 +1141,9 @@ const MIX: [Kind, number][] = [
   ['claimCard', 1.2],
   ['nextCard', 0.6],
   ['buy', 0.6],
-  ['quote', 0.9],
-  ['settle', 0.8],
-  ['arrive', 1.1],
+  ['quote', 1.4],
+  ['settle', 1],
+  ['arrive', 1],
   ['listing', 0.4],
   ['seen', 0.3],
   ['told', 0.3],
@@ -1164,7 +1208,9 @@ describe('a long random-but-legal player, checked after every action and tick', 
       expect(run.accepted.get(k) ?? 0, `accepted ${k}`).toBeGreaterThan(0);
       expect(run.refused.get(k) ?? 0, `refused ${k}`).toBeGreaterThan(0);
     }
-    for (const k of ['cardMark', 'cardClaimed', 'cardNext', 'moonPackAdd'] as R.MergeEvent['type'][]) expect(run.events.has(k), `event ${k}`).toBe(true);
+    for (const k of ['cardBegan', 'cardMark', 'cardClaimed', 'cardNext', 'moonPackAdd'] as R.MergeEvent['type'][]) expect(run.events.has(k), `event ${k}`).toBe(true);
+    // The card began once, with the 30th paid ticket of the game.
+    expect(run.paid.get('cardBegan')).toBe(1);
     expect(run.g.merge.card.n).toBeGreaterThan(1);
     expect(run.g.merge.mstats.stones.card).toBeGreaterThan(0);
     // The purchases: every action taken and refused at least once ...
@@ -1177,6 +1223,10 @@ describe('a long random-but-legal player, checked after every action and tick', 
     // each of its cases but the rarest.
     const cases = ['settle:cancelled', 'settle:declined', 'settle:unavailable', 'settle:unsaved', 'settle:pending', 'settle:unconfirmed', 'arrive:fresh:granted', 'arrive:fresh:none', 'arrive:repeat:none', 'arrive:known:none', 'arrive:dated:none', 'listing:far:old', 'listing:idle:none', 'buy:sheet', 'quote:made', 'quote:notOnSale', 'gave:pack', 'gave:moonPack', 'gave:moonCard:on'];
     for (const k of cases) expect(run.paid.get(k) ?? 0, k).toBeGreaterThan(0);
+    // A quote of each of the three things was made and was refused, and a Buy was refused for each reason the rules have.
+    for (const kind of ['pack', 'moonPack', 'moonCard']) for (const end of ['made', 'refused']) expect(run.paid.get(`quote:${kind}:${end}`) ?? 0, `quote ${kind} ${end}`).toBeGreaterThan(0);
+    const refusedFor = (why: R.PaidRefusal) => (run.paid.get(`quote:${why}`) ?? 0) + (run.paid.get(`buy:${why}`) ?? 0);
+    for (const why of ['notOnSale', 'threeStand', 'waiting', 'moonPackBelowMin', 'cardOff', 'cardHasMoon'] as const) expect(refusedFor(why), `refused: ${why}`).toBeGreaterThan(0);
     // Nothing of the Moon Pack is the player's until it is bought: what was booked from it is what its purchases gave
     // (`checkStep`, after every step), and the packs' Moonstones are in the ledger like every other.
     expect(run.g.merge.mstats.stones.pack).toBeGreaterThan(0);
@@ -1191,6 +1241,8 @@ describe('a long random-but-legal player, checked after every action and tick', 
     report('from the Festival one line short', run);
     expect(run.closes).toBeGreaterThanOrEqual(1);
     for (const k of ['festivalLine', 'festivalDone', 'seasonClosed'] as R.MergeEvent['type'][]) expect(run.events.has(k), `event ${k}`).toBe(true);
+    // A card that had started long before (410 tickets paid) never begins again, whatever a season close resets.
+    expect(run.events.has('cardBegan')).toBe(false);
     expect(run.accepted.get('festival') ?? 0).toBeGreaterThan(0);
     expect(run.g.merge.season).toBeGreaterThanOrEqual(1);
   }, 600_000);

@@ -468,6 +468,9 @@ describe('the load invariants catch what breaks them (fixtureProblems)', () => {
     expect(problems((m) => (m.card.n = 0))).toMatch(/the Loyalty Card keeps a number/);
     expect(problems((m) => (m.card.marks = 1.5))).toMatch(/the Loyalty Card keeps a number/);
     expect(problems((m) => (m.card.banked = -1))).toMatch(/the Loyalty Card keeps a number/);
+    // More Moon Cards kept than a save is read back with (the rules stop counting at BANKED_MAX).
+    expect(problems((m) => (m.card.banked = R.BANKED_MAX + 1))).toMatch(/the Loyalty Card keeps a number/);
+    expect(problems((m) => (m.card.banked = R.BANKED_MAX))).toBe('');
     expect(problems((m) => (m.moonPack.stones = 601))).toMatch(/the Moon Pack is outside its range \(0 to 600\)/);
     expect(problems((m) => (m.moonPack.bought = -1))).toMatch(/the Moon Pack is outside its range/);
   });

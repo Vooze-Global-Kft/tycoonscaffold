@@ -29,7 +29,7 @@
  */
 import { NEW_CARD } from './card';
 import { packStones, quotedKind } from './quotes';
-import { COUNT_MAX, type CardState, type MergeConfig, type MergeState, type MoonPackState, type PaidEntry, type PaidGave, type PaidState, type PaidWhat, type PendingQuote } from './types';
+import { BANKED_MAX, COUNT_MAX, type CardState, type MergeConfig, type MergeState, type MoonPackState, type PaidEntry, type PaidGave, type PaidState, type PaidWhat, type PendingQuote } from './types';
 
 type Raw = Record<string, unknown>;
 const obj = (x: unknown): Raw | null => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Raw) : null);
@@ -145,7 +145,7 @@ export function readCard(cfg: MergeConfig, raw: unknown, paidRaw?: unknown): Car
     n,
     marks,
     moon,
-    banked: fin(c.banked) && c.banked >= 0 && c.banked <= 99 ? Math.floor(c.banked) : 0,
+    banked: fin(c.banked) && c.banked >= 0 && c.banked <= BANKED_MAX ? Math.floor(c.banked) : 0,
     claimedFree,
     claimedMoon: moon ? Math.min(savedMoon ?? reached, claimedFree) : 0,
   };

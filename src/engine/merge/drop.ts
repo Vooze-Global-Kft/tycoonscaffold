@@ -94,7 +94,8 @@ function bookRecent(cfg: MergeConfig, g: MergeGame, ticket: Ticket, coins: numbe
  * emptied (refill after `refillDelay`), then ORDERS's `countGiftTicket` and `onTicketPaid` (which
  * counts the feats and restarts the Parade clock after a gold ticket), then the Loyalty Card's mark
  * and the Moon Pack's Moonstone (./card.ts `cardTicket`, ./moonPack.ts `moonPackTicket`; their
- * events come after every other event of the ticket). Returns the game and P.
+ * events come after every other event of the ticket, the card's first: a paid ticket's events end
+ * ..., [cardBegan], [cardMark], [moonPackAdd]). Returns the game and P.
  */
 function payTicket(cfg: MergeConfig, g: MergeGame, j: number, events?: MergeEvent[]): { g: MergeGame; coins: number } {
   const ticket = g.merge.counters[j].ticket as Ticket;

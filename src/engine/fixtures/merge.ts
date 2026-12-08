@@ -792,7 +792,7 @@ function keptProblems(cfg: R.MergeConfig, m: R.MergeState): string[] {
   const size = tiers.length;
   const cap = cfg.merge.shop.moonPack.cap;
   const card = m.card;
-  if (!card || ![card.n, card.marks, card.banked, card.claimedFree, card.claimedMoon].every(whole) || card.n < 1 || typeof card.moon !== 'boolean') out.push(`the Loyalty Card keeps a number that is not whole or is below its range: ${JSON.stringify(card)}`);
+  if (!card || ![card.n, card.marks, card.banked, card.claimedFree, card.claimedMoon].every(whole) || card.n < 1 || card.banked > R.BANKED_MAX || typeof card.moon !== 'boolean') out.push(`the Loyalty Card keeps a number that is not whole or is outside its range: ${JSON.stringify(card)}`);
   else {
     const reached = tiers.filter((t) => t.at <= card.marks).length;
     if (card.claimedFree > size || card.claimedMoon > size) out.push(`the Loyalty Card has claimed ${card.claimedFree} and ${card.claimedMoon} of ${size} rewards`);

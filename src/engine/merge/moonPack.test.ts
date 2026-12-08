@@ -363,12 +363,16 @@ describe('the content lint of 4.2', () => {
   const sold = MERGE_TEST_PRODUCTS.map((p) => ({ ...p }));
   const withPack = (moonPack: Partial<typeof parsed.shop.moonPack>) => ({ ...parsed, shop: { ...parsed.shop, moonPack: { ...parsed.shop.moonPack, ...moonPack } } });
 
-  it('1 <= ticket <= gold and 0 <= start <= min <= cap', () => {
+  it('1 <= ticket <= gold and 0 <= start < min <= cap: a Moon Pack is never for sale before it has started', () => {
     expect(lintMerge(parsed)).toEqual([]);
     expect(lintMerge(withPack({ ticket: 0 })).join('\n')).toMatch(/shop\.moonPack: a ticket adds 0 and the gold ticket 3; it must be 1 <= ticket <= gold/);
     expect(lintMerge(withPack({ ticket: 4 })).join('\n')).toMatch(/1 <= ticket <= gold/);
-    expect(lintMerge(withPack({ start: 301 })).join('\n')).toMatch(/shop\.moonPack: start 301, min 300, cap 600; it must be 0 <= start <= min <= cap/);
-    expect(lintMerge(withPack({ min: 601 })).join('\n')).toMatch(/0 <= start <= min <= cap/);
+    expect(lintMerge(withPack({ start: 301 })).join('\n')).toMatch(/shop\.moonPack: start 301, min 300, cap 600; it must be 0 <= start < min <= cap/);
+    // A first Moon Pack that begins AT its minimum would be for sale the moment it shows: refused; one below it is not.
+    expect(lintMerge(withPack({ start: 300 })).join('\n')).toMatch(/shop\.moonPack: start 300, min 300, cap 600; it must be 0 <= start < min <= cap \(a Moon Pack is never for sale before it has started\)/);
+    expect(lintMerge(withPack({ start: 299 }))).toEqual([]);
+    expect(lintMerge(withPack({ start: -1 })).join('\n')).toMatch(/0 <= start < min <= cap/);
+    expect(lintMerge(withPack({ min: 601 })).join('\n')).toMatch(/0 <= start < min <= cap/);
     expect(lintMerge(withPack({ start: 0, min: 600 }))).toEqual([]);
     // A clock on it, or anything else, does not parse; neither does a pack for sale from nothing.
     const raw = (patch: Record<string, unknown>) => {
@@ -396,12 +400,18 @@ describe('the content lint of 4.2', () => {
     expect(lintMergeProducts(parsed, sold)).toEqual([]);
     expect(lintMergeProducts(withPack({ cap: 388 }), sold).join('\n')).toMatch(/the full Moon Pack \(shop\.moonPack\.cap\) is 129\.8 Moonstones a dollar at the listed prices, not more than the largest pack \("night_stones_6500"\) at 130\.0/);
     expect(lintMergeProducts(withPack({ cap: 720 }), sold).join('\n')).toMatch(/a whole card's Moon side \(shop\.card\.tiers\) is 240\.5 Moonstones a dollar at the listed prices, not more than the full Moon Pack \(shop\.moonPack\.cap\) at 240\.8/);
-    // Without the Moon Pack on sale the two ends are still in order; with only the packs there is nothing to compare.
-    expect(lintMergeProducts(parsed, sold.filter((p) => p.id !== P.moonPack))).toEqual([]);
-    expect(lintMergeProducts(parsed, sold.filter((p) => p.id !== P.moonPack && p.id !== P.moonCard))).toEqual([]);
-    // A Wagonload that outdoes the Moon Card is refused.
-    const huge = sold.map((p) => (p.id === 'night_stones_6500' ? { ...p, fallbackPrice: '$19.99' } : p));
-    expect(lintMergeProducts(parsed, huge.filter((p) => p.id !== P.moonPack)).join('\n')).toMatch(/a whole card's Moon side \(shop\.card\.tiers\) is 240\.5 Moonstones a dollar at the listed prices, not more than the largest pack/);
+    // A Wagonload that outdoes the Moon Pack is refused (6,500 for $24.99 is 260.1 a dollar).
+    const huge = sold.map((p) => (p.id === 'night_stones_6500' ? { ...p, fallbackPrice: '$24.99' } : p));
+    expect(lintMergeProducts(parsed, huge).join('\n')).toMatch(/the full Moon Pack \(shop\.moonPack\.cap\) is 200\.7 Moonstones a dollar at the listed prices, not more than the largest pack \("night_stones_6500"\) at 260\.1/);
+    // The order is held only when the Moon Pack and the Moon Card are both sold beside a pack (section 6's list): with
+    // one of the three missing there is no ladder to hold, whatever the numbers.
+    for (const m of [parsed, withPack({ cap: 388 })]) {
+      expect(lintMergeProducts(m, sold.filter((p) => p.id !== P.moonPack))).toEqual([]);
+      expect(lintMergeProducts(m, sold.filter((p) => p.id !== P.moonCard)).join('\n')).not.toMatch(/the order that is meant/);
+      expect(lintMergeProducts(m, sold.filter((p) => p.id !== P.moonPack && p.id !== P.moonCard))).toEqual([]);
+    }
+    expect(lintMergeProducts(parsed, huge.filter((p) => p.id !== P.moonPack)).join('\n')).not.toMatch(/the order that is meant/);
+    expect(lintMergeProducts(withPack({ cap: 388 }), sold.filter((p) => !cfg.merge.products.packs.includes(p.id))).join('\n')).not.toMatch(/the order that is meant/);
   });
 
   it('Moonstones cannot buy Moonstones: the Moon Pack\'s share of a gold ticket counts only while it is sold', () => {

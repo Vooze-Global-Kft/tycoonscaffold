@@ -6,9 +6,9 @@
  * at all (an `old` one included: nothing is deleted by time, amendment 1).
  *
  * A leaf of the rules, as ./perks.ts: it imports types only, so ./card.ts and ./moonPack.ts (the
- * `standing` of their views, the Moon Pack's start), the save's readers (./repairKept.ts) and the
- * purchase rules (./paid.ts: at most three quotes of a product may stand) read the same small
- * functions without a cycle.
+ * `standing` of their views; the card's and the Moon Pack's start, which a kept quote of their
+ * product keeps), the save's readers (./repairKept.ts) and the purchase rules (./paid.ts: at most
+ * three quotes of a product may stand) read the same small functions without a cycle.
  */
 import type { MergeConfig, MergeGame, PaidWhat, PendingQuote } from './types';
 

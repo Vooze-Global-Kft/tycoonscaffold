@@ -121,9 +121,6 @@ describe('reconcile', () => {
   });
 
   it('repairs a save broken field by field (300 corrupted saves): never throws, every invariant holds, the tick runs on', () => {
-    const { minute10, festivalNear, minute3 } = mergeFixtures(cfg);
-    let seed = 7;
-    const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
     const junk = [null, undefined, 'x', -1, 1e308, Number.NaN, [], {}, true, 99, [1, 2, 3], { c: 9, k: 0 }];
     const paths = (o: unknown, pre: string[] = [], out: string[][] = []): string[][] => {
       if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) {
@@ -132,23 +129,53 @@ describe('reconcile', () => {
       }
       return out;
     };
-    for (let i = 0; i < 300; i++) {
-      const src = [minute10, festivalNear, minute3][i % 3];
-      const raw = JSON.parse(JSON.stringify(src)) as Record<string, unknown>;
-      const all = paths(raw.merge, ['merge']);
-      for (let n = 0; n < 1 + Math.floor(rnd() * 4); n++) {
-        const p = all[Math.floor(rnd() * all.length)];
-        let o = raw as Record<string, unknown>;
-        for (const k of p.slice(0, -1)) o = (o?.[k] ?? {}) as Record<string, unknown>;
-        if (o && typeof o === 'object') o[p[p.length - 1]] = junk[Math.floor(rnd() * junk.length)];
+    /** 300 saves of `sources` in turn, each with one to four fields of its `merge` replaced by junk (`only`: paths under these blocks), reconciled with `c`. */
+    const attack = (name: string, c: R.MergeConfig, sources: R.MergeGame[], only?: string[]) => {
+      let seed = 7;
+      const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+      for (let i = 0; i < 300; i++) {
+        const src = sources[i % sources.length];
+        const raw = JSON.parse(JSON.stringify(src)) as Record<string, unknown>;
+        const all = paths(raw.merge, ['merge']).filter((p) => !only || only.includes(p[1]));
+        for (let n = 0; n < 1 + Math.floor(rnd() * 4); n++) {
+          const p = all[Math.floor(rnd() * all.length)];
+          let o = raw as Record<string, unknown>;
+          for (const k of p.slice(0, -1)) o = (o?.[k] ?? {}) as Record<string, unknown>;
+          if (o && typeof o === 'object') o[p[p.length - 1]] = junk[Math.floor(rnd() * junk.length)];
+        }
+        const g = mergeEngineMode.reconcile(c, { ...base, stats: { ...base.stats, playSeconds: src.stats.playSeconds } }, raw) as R.MergeGame;
+        expect(g.merge.board, `${name}, save ${i}`).toHaveLength(56);
+        // The load invariants of docs/design/market-round2.md 1.4 and 3.3 are among these: the card's claims inside the
+        // rewards reached, the Moon side never ahead of the free side and claimed only with the Moon Card, no quote naming
+        // a card above the current one, every quote knowing the ledger's ids of its product, `n` at least every quote number.
+        expect(fixtureProblems(c, g, { afterPlay: true }), `${name}, save ${i}`).toEqual([]);
+        const later = mergeEngineMode.tick(c, g, 30, FIXTURE_NOW) as R.MergeGame;
+        expect(fixtureProblems(c, later, { afterPlay: true }), `${name}, save ${i} after 30 s`).toEqual([]);
       }
-      const g = mergeEngineMode.reconcile(cfg, { ...base, stats: { ...base.stats, playSeconds: src.stats.playSeconds } }, raw) as R.MergeGame;
-      expect(g.merge.board, `save ${i}`).toHaveLength(56);
-      expect(fixtureProblems(cfg, g, { afterPlay: true }), `save ${i}`).toEqual([]);
-      const later = mergeEngineMode.tick(cfg, g, 30, FIXTURE_NOW) as R.MergeGame;
-      expect(fixtureProblems(cfg, later, { afterPlay: true }), `save ${i} after 30 s`).toEqual([]);
-    }
-  }, 60_000);
+    };
+    // The plain test content: no card (no reward to claim), no pack named.
+    const { minute10, festivalNear, minute3 } = mergeFixtures(cfg);
+    attack('plain', cfg, [minute10, festivalNear, minute3]);
+    // The content that sells the second round: the card's thirty rewards, and a late card with its Moon Card, a banked
+    // one, claims on both sides and Moon Card purchases for three cards in `merge.paid`.
+    const selling = mergeSellingConfig();
+    const f = mergeFixtures(selling);
+    const moonCard = selling.merge.products.moonCard;
+    const entry = (txId: string, quote: string, card: number, gave: Partial<R.PaidGave>): R.PaidEntry => ({ txId, product: moonCard, quote, what: { kind: 'moonCard', card }, purchasedMs: null, gave: { stones: 0, sparks: 0, card: null, banked: false, readyStones: 0, readySparks: 0, ...gave }, seen: false });
+    const asked: R.PendingQuote = { id: 'q9', product: moonCard, atMs: FIXTURE_NOW, askedMs: FIXTURE_NOW, known: ['tx-card-1', 'tx-card-2', 'tx-card-3'], state: 'waiting', wait: 'pending', told: false, what: { kind: 'moonCard', card: 2 } };
+    const late: R.MergeGame = {
+      ...f.festivalNear,
+      merge: {
+        ...f.festivalNear.merge,
+        card: { n: 3, marks: 777, moon: true, banked: 2, claimedFree: 12, claimedMoon: 9 },
+        paid: { pending: [...f.festivalNear.merge.paid.pending, asked], ledger: [...f.festivalNear.merge.paid.ledger, entry('tx-card-1', 'q6', 1, { stones: 1200, sparks: 15, card: 1 }), entry('tx-card-2', 'q7', 3, { banked: true }), entry('tx-card-3', 'q8', 3, { card: 3, readyStones: 405, readySparks: 4 })], n: 9 },
+      },
+    };
+    expect(fixtureProblems(selling, late, { afterPlay: true })).toEqual([]);
+    attack('selling', selling, [f.minute10, f.festivalNear, f.minute3, late]);
+    // And the three blocks alone, where every broken field is one of theirs.
+    attack('selling, the three blocks', selling, [late, f.festivalNear, f.minute10], ['card', 'moonPack', 'paid']);
+  }, 120_000);
 
   it('regression (M32): a reload never raises best_c for a gear level and never stamps a tier that was not made', () => {
     let g = { ...freshState(cfg, 4), cash: 20 };

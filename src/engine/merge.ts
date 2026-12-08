@@ -11,7 +11,7 @@
  * the rule files: docs/design/market-build-plan.md, "The seam".
  */
 export type * from './merge/types';
-export { BOARD_COLS, BOARD_ROWS, BOARD_CELLS, CHAINS, TIERS, MAX_TICK, SITE, EVENT_KINDS, TARGET_NONE, TARGET_COUNTER, TARGET_FESTIVAL, TARGET_BASKET, COUNT_MAX } from './merge/types';
+export { BOARD_COLS, BOARD_ROWS, BOARD_CELLS, CHAINS, TIERS, MAX_TICK, SITE, EVENT_KINDS, TARGET_NONE, TARGET_COUNTER, TARGET_FESTIVAL, TARGET_BASKET, COUNT_MAX, BANKED_MAX } from './merge/types';
 export { NotBuiltError } from './merge/notBuilt';
 
 // --- 2.3 derived values and streams (MECHANICS) ---

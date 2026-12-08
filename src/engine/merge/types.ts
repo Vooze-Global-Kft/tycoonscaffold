@@ -299,6 +299,11 @@ export interface MoonPackState {
  * so a broken number can never read as an endless row of full cards.
  */
 export const COUNT_MAX = 1_000_000_000;
+/**
+ * The most Moon Cards kept for next cards (`CardState.banked`): the range a save is read back in (3.3, "Repair": 0 to
+ * 99). The rules stop counting there too, so play never makes a count the next load would not keep.
+ */
+export const BANKED_MAX = 99;
 
 /** What a quote froze before the store's sheet opened (section 1.4): a pack's Moonstones, the Moon Pack's contents shown on its button, or the number of the card a Moon Card is for. */
 export type PaidWhat = { kind: 'pack'; stones: number } | { kind: 'moonPack'; shown: number } | { kind: 'moonCard'; card: number };
@@ -527,7 +532,14 @@ export type MergeEvent =
   | { type: 'dailyClaimed'; index: number; stones: number; sparks: number; doubled: boolean }
   /** An ad's reward taken for Moonstones (no video; the reward's own events come before it). */
   | { type: 'adForStones'; kind: MergeAdKind }
-  /** A paid ticket marked the Loyalty Card: `marks` it added, `total` on the card now, `reward` the number (from 1) of a reward these marks reached, or 0. */
+  /**
+   * The Loyalty Card has just started: the paid ticket that brought the game's count of paid tickets to
+   * `shop.startAfterTickets` (the 30th) pushes it, once, before any `cardMark` (that ticket marks nothing: the next one
+   * is the first to). It carries nothing: it is the screens' one line of introduction (market-round2.md 3.3, 5.2). A
+   * card that had started for another reason (it holds something, or a purchase of its Moon Card is kept) pushes none.
+   */
+  | { type: 'cardBegan' }
+  /** A paid ticket marked the Loyalty Card: `marks` it added, `total` on the card now, `reward` the number (from 1) of the highest reward these marks reached, or 0. */
   | { type: 'cardMark'; marks: number; total: number; reward: number }
   /** A Claim: the steps it took on each side, and the Moonstones and Lucky Sparks it gave in all (the `stones` events of each side follow). */
   | { type: 'cardClaimed'; free: number; moon: number; stones: number; sparks: number }
@@ -762,10 +774,12 @@ export interface CardView {
   /** The Moon side of the rewards not yet reached. */
   moonLaterStones: number;
   moonLaterSparks: number;
-  /** A purchase of the Moon Card stands (a quote open or waiting). */
-  standing: boolean;
+  /** How many purchases of the Moon Card stand (quotes open or waiting): above 0, one is on its way. */
+  standing: number;
   /** "Next card" would close a Moon side: the card is full, has no Moon Card, and the game sells one. */
   nextLeavesMoon: boolean;
+  /** Card 1 has a reward to claim and none was ever claimed: what the firefly reads (5.2); false for good after the first Claim. */
+  first: boolean;
 }
 
 /** One reward of the card as `cardRows` gives it: its number (from 1), the marks it stands at, each side's amounts, and what is reached and taken. */

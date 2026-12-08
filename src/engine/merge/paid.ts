@@ -23,9 +23,15 @@
  *    is not that quote's: after a reinstall the account's history can arrive later than a quote.
  * 3. A granted id is told to the other quotes of its product, so a lost ledger alone cannot grant
  *    it again.
- * And one step these rules add to the three (reported to the lead; `grantPaid` says why): a quote
- * that could have taken a transaction another quote took keeps the earlier `askedMs` of the two, so
- * two purchases that arrive newest first both still find a quote.
+ * And one step these rules add to the three (reported to the lead; `grantPaid` says why): when
+ * several quotes could have taken a transaction, the one of them asked LAST takes over the `askedMs`
+ * of the quote that took it, so two purchases that arrive newest first both still find a quote, and
+ * how many purchases are given never depends on the order they arrive in.
+ * One reading, reported too: section 1.4 says in "After a listing" that a quote turned old by the
+ * 72 hours has `told` false, and in amendment 1 that only one that was WAITING has (its line shows
+ * once), a sheet that was left being old without a line. These rules follow amendment 1: a sheet
+ * the player left (the app closed at it) says nothing three days later; its purchase, should one
+ * arrive, is given and told by its receipt all the same.
  *
  * NO CLOCK OF THE DEVICE DECIDES A GRANT OR MAKES A QUOTE OLD (15.1, 15.12 a): the device's time
  * (`now`, a quote's `atMs`) is read only for the 24 hours a waiting quote refuses a new Buy, and to
@@ -228,7 +234,9 @@ export function paidRefusal(cfg: MergeConfig, g: MergeGame, productId: string, n
  * moment), the Moon Pack's contents as its button shows them, the number of the current card.
  * `now` is the device's clock (the store names the quote by it), `askedMs` the store's own time of
  * the listing that supplied `known` (15.12 a). The quote also knows every id the ledger holds for
- * the product (amendment 3: the listing may not show them), and its id is the next `q<n>`.
+ * the product (amendment 3: the listing may not show them), and those of entries whose product a
+ * repair could not read (they may be this product's: the load's last step tells them to every quote
+ * too). Its id is the next `q<n>`.
  */
 export function quotePaid(cfg: MergeConfig, g: MergeGame, product: string, now: number, known: readonly string[], askedMs: number): MergeGame {
   if (paidRefusal(cfg, g, product, now) !== null) return g;
@@ -237,7 +245,7 @@ export function quotePaid(cfg: MergeConfig, g: MergeGame, product: string, now: 
   const what: PaidWhat = kind === 'moonPack' ? { kind, shown: g.merge.moonPack.stones } : kind === 'moonCard' ? { kind, card: g.merge.card.n } : { kind: 'pack', stones: packStones(cfg, product) ?? 1 };
   const ids = new Set<string>();
   for (const id of known) if (typeof id === 'string' && id) ids.add(id);
-  for (const e of paid.ledger) if (e.product === product) ids.add(e.txId);
+  for (const e of paid.ledger) if (e.product === product || e.product === '') ids.add(e.txId);
   const n = paid.n + 1;
   const quote: PendingQuote = { id: `q${n}`, product, atMs: time(now), askedMs: time(askedMs), known: [...ids], state: 'open', wait: null, told: false, what };
   return withPaid(g, { ...paid, pending: [...paid.pending, quote], n });
@@ -316,15 +324,19 @@ function give(cfg: MergeConfig, g: MergeGame, q: PendingQuote): { g: MergeGame; 
  * the ledger gains `{ txId, product, quote, what, purchasedMs, gave, seen }`, `seen` true only for
  * the sheet's own result.
  *
- * Then the other quotes of the product learn it (amendment 3): the id joins their `known`. And a
- * quote that could have taken this very transaction (it did not know the id and the store's date
- * fitted it too) takes the earlier `askedMs` of the two. The reason: "the oldest quote that can
- * take it" and the date rule together would otherwise depend on the order of arrival. Two purchases
- * of one product, both late, the newer delivered first: it takes the older quote, and the older
- * purchase, dated before the newer quote was asked, would find no quote and never be given. The
- * two quotes were interchangeable for the transaction that arrived, so the one that stays must
- * still be reachable by the purchase the other was waiting for. No date before a quote of this
- * save is ever let in by this: the earlier time is another quote's own.
+ * Then the other quotes of the product learn it (amendment 3): the id joins their `known`.
+ *
+ * And the date bound of the quote that took it is handed on. "The oldest quote that can take it"
+ * and the date rule together would otherwise depend on the order of arrival: two purchases of one
+ * product, both late, the newer delivered first (a store may list them so): it takes the older
+ * quote, and the older purchase, dated before the newer quote was asked, would find no quote and
+ * never be given. So, of the OTHER quotes that could have taken this very transaction (they did not
+ * know the id and the store's date fitted them too), the one asked last takes the `askedMs` of the
+ * quote that took it, when that is earlier. The quote that was hardest to reach is so the one that
+ * is used up, whichever quote the transaction went to: the quotes left are reachable by every
+ * purchase that could have reached the one that is gone, and the number of purchases given is the
+ * same in every order of arrival (the most the plain rule gives in its best order, never more). No
+ * date before a quote of this save is ever let in: the earlier time is another quote's own.
  *
  * It reads no clock (15.1). The product's place in the game's list is the shared store's to check
  * (a transaction whose product is gone from the list never reaches the mode); what a quote froze
@@ -338,10 +350,16 @@ export function grantPaid(cfg: MergeConfig, g: MergeGame, a: ProductArrival): Me
   const q = paid.pending[i];
   // What it gives first, on the ledger as it stands: the Moon Card's cases read the entries of the purchases before this one.
   const given = give(cfg, g, q);
+  // Of the other quotes this transaction could have gone to, the one asked last (the newest of them, when two were asked
+  // at the same store time): it takes over the date bound of the quote that is used up.
+  let heir = -1;
+  paid.pending.forEach((o, k) => {
+    if (k !== i && takes(o, a) && (heir < 0 || o.askedMs >= paid.pending[heir].askedMs)) heir = k;
+  });
   const pending = paid.pending.flatMap((o, k) => {
     if (k === i) return [];
     if (o.product !== q.product) return [o];
-    const askedMs = takes(o, a) ? Math.min(o.askedMs, q.askedMs) : o.askedMs;
+    const askedMs = k === heir ? Math.min(o.askedMs, q.askedMs) : o.askedMs;
     return [{ ...o, askedMs, known: o.known.includes(a.txId) ? o.known : [...o.known, a.txId] }];
   });
   const purchasedMs = typeof a.purchasedMs === 'number' && Number.isFinite(a.purchasedMs) ? a.purchasedMs : null;

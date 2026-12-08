@@ -15,18 +15,15 @@
  * Spending Moonstones asks first (parts.tsx `StoneButton`). All state changes go through the store's
  * actions (mergeActions, useGame.purchase).
  */
-import { createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { IapProduct } from '../../../config/schema';
 import * as R from '../../../engine/merge';
 import { mergeActions } from '../../../modes/merge/actions';
-import { iap } from '../../../services/iap';
 import { useGame } from '../../../state/store';
 import { useOverlay, useRewardedReady } from '../../kit';
 import { MergeIcon } from '../art/MergeIcon';
 import { PopBackdrop } from '../pop/Backdrop';
-import { pulse } from '../pop/feel';
 import { flyTo } from '../pop/FlyLayer';
 import { PopButton, PopSquare, usePopScale, type PressPoint } from '../pop/PopButton';
 import { Badge, Flag, Heading, Plate } from '../pop/PopPanel';
@@ -37,55 +34,19 @@ import { coins, cooldownParts } from '../sheets/views';
 import { closeSpoke } from '../spokes/SpokeFrame';
 import { S } from '../strings';
 import { useMergeUi, type ShopTab } from '../uiState';
-import { useAdFree, useMerge, useMergeCfg, useMergeShallow, usePurse, useStones } from '../useMerge';
-import { CountPill, LOOKS, OfferCard, Rise, StoneButton, Tile, Toast, type CardLook, type ToastItem } from './parts';
+import { useAdFree, useMerge, useMergeShallow, usePurse, useStones } from '../useMerge';
+import { CountPill, LOOKS, OfferCard, Rise, StoneButton, Tile, type CardLook } from './parts';
+import { PriceButton, ShopScope, group, sz, useShop } from './scope';
 import { BUNDLE_PARTS, boostsView, bundleOffered, bundleSaving, dailyView, pouchView, productOf, stonePacks, welcomeContents, type BoostsView, type DailyView } from './views';
 
+// The Shop's shared values, its price button and its toasts live in ./scope.tsx (the Loyalty Card's screen uses them too).
+export { ShopScope, group } from './scope';
+
 // ----------------------------------------------------------------------------- shared by the tabs
-
-interface Ctx {
-  cfg: R.MergeConfig;
-  /** The kit's text scale. */
-  k: number;
-  toast(text: string, icon?: string): void;
-  go(tab: ShopTab): void;
-  /** Buys a product with money; says thanks when it lands. */
-  buy(p: IapProduct, at: PressPoint): void;
-  busy: string | null;
-}
-const ShopCtx = createContext<Ctx | null>(null);
-const useShop = () => useContext(ShopCtx) as Ctx;
-
-/** A whole number with its thousands apart ("1,050"). */
-export function group(n: number): string {
-  return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-}
-
-let priceTick = 0;
-iap.onChange(() => {
-  priceTick++;
-});
-/** Re-renders when the store returns prices. */
-function usePrices(): number {
-  return useSyncExternalStore(
-    (fn) => iap.onChange(fn),
-    () => priceTick,
-    () => priceTick,
-  );
-}
 
 function wait(seconds: number): string {
   const p = cooldownParts(seconds);
   return p.unit === 'min' ? S.sheets.minutes(p.n) : S.sheets.seconds(p.n);
-}
-
-const sz = (n: number, k: number) => Math.round(n * k * 2) / 2;
-
-/** A product's price button (the store's own price string; dimmed while the store has not returned it). */
-function PriceButton({ p, size = 'md', shine, hug }: { p: IapProduct; size?: 'sm' | 'md' | 'lg'; shine?: boolean; hug?: boolean }) {
-  const { buy, busy } = useShop();
-  usePrices();
-  return <PopButton size={size} tone="gold" label={iap.price(p)} enabled={iap.available(p) && busy === null} onPress={(at) => buy(p, at)} shine={shine} hug={hug} accessibilityLabel={`${p.title}, ${iap.price(p)}`} />;
 }
 
 /** A line of what an offer holds: a small picture and a figure. */
@@ -548,47 +509,6 @@ function ForGoodTab() {
 // ----------------------------------------------------------------------------- the screen
 
 const TABS: ShopTab[] = ['offers', 'boosts', 'stones', 'forGood'];
-let toastSeq = 0;
-
-/** The Shop's shared values and the toasts over it, for whatever shows a Shop card (the screen, the offer sheet). */
-export function ShopScope({ children, toastTop }: { children: ReactNode; toastTop: number }) {
-  const cfg = useMergeCfg();
-  const k = usePopScale();
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [busy, setBusy] = useState<string | null>(null);
-  const toast = useCallback((text: string, icon?: string) => setToasts((t) => [...t.slice(-2), { key: ++toastSeq, text, icon }]), []);
-  const done = useCallback((key: number) => setToasts((t) => t.filter((x) => x.key !== key)), []);
-  const go = useCallback((tab: ShopTab) => useMergeUi.getState().openShop(tab), []);
-  const buy = useCallback(
-    (p: IapProduct, at: PressPoint) => {
-      if (busy !== null) return;
-      setBusy(p.id);
-      void useGame
-        .getState()
-        .purchase(p)
-        .then((ok) => {
-          if (!ok) return;
-          // Moonstones fly to their pill (the store's own notice names the amount); anything kept for good is thanked.
-          if (p.kind === 'gems' || p.kind === 'starterPack') flyTo({ icon: 'art:moonstone', from: at, to: ['shop:stones', 'stones'], count: 10, pulse: 'stones' });
-          else toast(S.shop.thanks);
-          pulse.emit('shop', 1);
-        })
-        .finally(() => setBusy(null));
-    },
-    [busy, toast],
-  );
-  const ctx = useMemo(() => (cfg ? { cfg, k, toast, go, buy, busy } : null), [cfg, k, toast, go, buy, busy]);
-  if (!ctx) return null;
-  return (
-    <ShopCtx.Provider value={ctx}>
-      {children}
-      {toasts.map((t, i) => (
-        <Toast key={t.key} item={t} top={toastTop + i * 40} onDone={done} size={sz(17, k)} />
-      ))}
-    </ShopCtx.Provider>
-  );
-}
-
 export function Shop() {
   useOverlay(true);
   const insets = useSafeAreaInsets();

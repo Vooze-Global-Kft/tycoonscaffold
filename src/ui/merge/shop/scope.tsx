@@ -1,0 +1,219 @@
+/**
+ * What every screen that sells shares (the Shop, the offer sheet, the Loyalty Card's screen): the
+ * values a card needs (`useShop`), the toasts over the screen, which purchase is running, and the
+ * price button. One place, so that a purchase is answered the same way wherever it was pressed
+ * (docs/design/market-monetization.md; docs/design/market-round2.md 1.5, 5.5).
+ *
+ * - A product kept for good (the six of them) is bought through the shared store's `purchase()`;
+ *   "bought" is told by whether `entitlements.products` holds THIS product's id after and not
+ *   before, never by the call's boolean (on the quote route it can be true for another product's
+ *   late arrival) and never by the rules' `owns` (which counts the bundle as its parts).
+ * - A thing that is used up (a Moonstone pack, the Moon Pack, the Moon Card) is sold by quote
+ *   (`buyQuoted`, through the store actions): what every screen does with the answer is done here
+ *   once (the Moonstones given fly to the screen's pill and are named in the toast; a refusal's
+ *   reason and "Could not save" are said in a notice plate), and the answer is handed back for
+ *   what only that screen does (the card's screen claims at once after a Moon Card, 5.3).
+ * - While a purchase runs every price button is slate (`useBuying`: kept outside React, so it
+ *   survives a change of screen while the store's sheet is up).
+ * - The toast is one short line for 1.75 s: it is for amounts. A sentence is said with `say`
+ *   (../overlays/say.ts), a notice plate that wraps.
+ */
+import { createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { create } from 'zustand';
+import type { IapProduct } from '../../../config/schema';
+import * as R from '../../../engine/merge';
+import { mergeActions, type BuyResult } from '../../../modes/merge/actions';
+import { iap } from '../../../services/iap';
+import { useGame } from '../../../state/store';
+import { say } from '../overlays/say';
+import { flyTo } from '../pop/FlyLayer';
+import { PopButton, usePopScale, type PressPoint } from '../pop/PopButton';
+import { Body } from '../pop/PopText';
+import { POP, type PopSize } from '../pop/tokens';
+import { S } from '../strings';
+import { useMergeUi, type ShopTab } from '../uiState';
+import { useMergeCfg, usePaid } from '../useMerge';
+import { Toast, type ToastItem } from './parts';
+
+/** What is sold by quote (1.3): one of the Moonstone packs by its id, the Moon Pack, the Moon Card. */
+export type QuotedThing = { kind: 'pack'; productId: string } | { kind: 'moonPack' } | { kind: 'moonCard' };
+
+/** The product a quoted thing is in this game, or null when the game does not sell it. */
+export function quotedProduct(cfg: R.MergeConfig, thing: QuotedThing): IapProduct | null {
+  const ids = cfg.merge.products;
+  const id = thing.kind === 'pack' ? (ids.packs.includes(thing.productId) ? thing.productId : null) : thing.kind === 'moonPack' ? ids.moonPack : ids.moonCard;
+  return id ? (cfg.monetization.iap.products.find((p) => p.id === id) ?? null) : null;
+}
+
+export interface ShopValues {
+  cfg: R.MergeConfig;
+  /** The kit's text scale. */
+  k: number;
+  /** One short line over the screen (an amount: "+405 Moonstones"). */
+  toast(text: string, icon?: string): void;
+  go(tab: ShopTab): void;
+  /** Buys a product that is kept for good; thanks when it lands (the starter pack's Moonstones fly to their pill). */
+  buy(p: IapProduct, at: PressPoint): void;
+  /**
+   * Buys a thing sold by quote and answers what every screen answers the same way (see the head of
+   * this file). Resolves to the store action's result, or null when no Buy was started (another
+   * purchase is running, or the game does not sell the thing).
+   */
+  buyQuoted(thing: QuotedThing, at: PressPoint): Promise<BuyResult | null>;
+  /** The product whose purchase is running, or null: every price button is slate meanwhile. */
+  busy: string | null;
+  /** Where Moonstones given on this screen fly to: its own pill first, then the top bar's. */
+  stonesTo: readonly string[];
+}
+const ShopCtx = createContext<ShopValues | null>(null);
+/** The values of the ShopScope round this card (a card that sells must stand inside one). */
+export const useShop = () => useContext(ShopCtx) as ShopValues;
+
+/** A whole number with its thousands apart ("1,050"). */
+export function group(n: number): string {
+  return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+/** A size in points at the kit's text scale, to the half point. */
+export const sz = (n: number, k: number) => Math.round(n * k * 2) / 2;
+
+let priceTick = 0;
+iap.onChange(() => {
+  priceTick++;
+});
+/** Re-renders when the store returns prices. */
+export function usePrices(): number {
+  return useSyncExternalStore(
+    (fn) => iap.onChange(fn),
+    () => priceTick,
+    () => priceTick,
+  );
+}
+
+/** The purchase that is running (one at a time for the whole game, whichever screen started it). */
+export const useBuying = create<{ product: string | null }>(() => ({ product: null }));
+
+/** Takes the one slot for a purchase of `productId`; false when another purchase holds it. */
+export function startBuying(productId: string): boolean {
+  if (useBuying.getState().product !== null) return false;
+  useBuying.setState({ product: productId });
+  return true;
+}
+
+export function endBuying(productId: string): void {
+  if (useBuying.getState().product === productId) useBuying.setState({ product: null });
+}
+
+/** A product's price button (the store's own price string; dimmed while the store has not returned it). */
+export function PriceButton({ p, size = 'md', shine, hug }: { p: IapProduct; size?: 'sm' | 'md' | 'lg'; shine?: boolean; hug?: boolean }) {
+  const { buy, busy } = useShop();
+  usePrices();
+  return <PopButton size={size} tone="gold" label={iap.price(p)} enabled={iap.available(p) && busy === null} onPress={(at) => buy(p, at)} shine={shine} hug={hug} accessibilityLabel={`${p.title}, ${iap.price(p)}`} />;
+}
+
+/**
+ * The price button of a thing sold by quote, with the one short line under it that says where its
+ * Buy stands (5.5): "Asking the store..." from the press until the store's sheet opens (the pressed
+ * button keeps its tone; every other price button is slate), "Waiting" while a purchase of it
+ * waits for the store's answer (its button is off). Its label is the store's price and nothing
+ * else, and it never pulses or shines (5.0). `enabled` false: slate (a Moon Pack below its
+ * minimum has no button at all: do not render one). `onResult` gets the action's answer.
+ */
+export function QuotedPrice({ thing, size = 'md', hug, enabled = true, onResult }: { thing: QuotedThing; size?: PopSize; hug?: boolean; enabled?: boolean; onResult?: (r: BuyResult, at: PressPoint) => void }) {
+  const { cfg, k, buyQuoted, busy } = useShop();
+  usePrices();
+  const p = quotedProduct(cfg, thing);
+  const paid = usePaid(p?.id ?? null);
+  if (!p) return null;
+  const asking = busy === p.id;
+  const line = asking ? S.paid.asking : paid.waiting ? S.paid.waiting : null;
+  const press = (at: PressPoint) => {
+    if (asking) return;
+    void buyQuoted(thing, at).then((r) => {
+      if (r) onResult?.(r, at);
+    });
+  };
+  return (
+    <>
+      <PopButton size={size} tone="gold" label={iap.price(p)} enabled={enabled && iap.available(p) && !paid.waiting && (busy === null || asking)} onPress={press} hug={hug} accessibilityLabel={`${p.title}, ${iap.price(p)}${line ? `. ${line}` : ''}`} />
+      {line ? (
+        <Body size={sz(11, k)} color={POP.paperSoft} center lines={1}>
+          {line}
+        </Body>
+      ) : null}
+    </>
+  );
+}
+
+let toastSeq = 0;
+const SHOP_STONES = ['shop:stones', 'stones'] as const;
+
+/**
+ * The shared values and the toasts over a screen that shows Shop cards. It renders its toasts as
+ * absolutely placed siblings of its children, so it stands OUTSIDE a ScrollView. `stonesTo` names
+ * the screen's own Moonstone pill when it is not the Shop's.
+ */
+export function ShopScope({ children, toastTop, stonesTo = SHOP_STONES }: { children: ReactNode; toastTop: number; stonesTo?: readonly string[] }) {
+  const cfg = useMergeCfg();
+  const k = usePopScale();
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const busy = useBuying((s) => s.product);
+  const toast = useCallback((text: string, icon?: string) => setToasts((t) => [...t.slice(-2), { key: ++toastSeq, text, icon }]), []);
+  const done = useCallback((key: number) => setToasts((t) => t.filter((x) => x.key !== key)), []);
+  const go = useCallback((tab: ShopTab) => useMergeUi.getState().openShop(tab), []);
+  const buy = useCallback(
+    (p: IapProduct, at: PressPoint) => {
+      if (!startBuying(p.id)) return;
+      const owned = () => useGame.getState().game.entitlements.products.includes(p.id);
+      const before = owned();
+      void useGame
+        .getState()
+        .purchase(p)
+        .then(() => {
+          // Bought: this product's id is held now and was not before (1.5).
+          if (before || !owned()) return;
+          // The starter pack's Moonstones fly to their pill (the store's own notice names the amount); anything else kept for good is thanked.
+          if (p.kind === 'starterPack') flyTo({ icon: 'art:moonstone', from: at, to: stonesTo, count: 10, pulse: 'stones' });
+          else toast(S.shop.thanks);
+        })
+        .finally(() => endBuying(p.id));
+    },
+    [toast, stonesTo],
+  );
+  const buyQuoted = useCallback(
+    async (thing: QuotedThing, at: PressPoint): Promise<BuyResult | null> => {
+      const p = cfg ? quotedProduct(cfg, thing) : null;
+      if (!p || !startBuying(p.id)) return null;
+      try {
+        const r = thing.kind === 'pack' ? await mergeActions.buyPack(p.id) : thing.kind === 'moonPack' ? await mergeActions.buyMoonPack() : await mergeActions.buyMoonCard();
+        if (r.outcome === 'granted') {
+          const g = r.gave;
+          if (!g) say(`${S.paid.receiptTitle}.`);
+          else if (g.stones > 0 || g.sparks > 0) {
+            // What entered the purse with this purchase: a pack, the Moon Pack, a Moon side paid at once.
+            if (g.stones > 0) flyTo({ icon: 'art:moonstone', from: at, to: stonesTo, count: 10, pulse: 'stones' });
+            toast(S.card.claimed(S.card.amount(g.stones, group(g.stones), g.sparks)), 'art:moonstone');
+          } else if (g.banked) say(S.paid.gotMoonCardKept, 'art:mooncard');
+          // A Moon Card put on the current card gives nothing at once here: the card's screen claims what it made ready (5.3).
+        } else if (r.outcome === 'refused') {
+          const why = r.refusal ? S.paid.refusal[r.refusal] : undefined;
+          if (why) say(why);
+        } else if (r.outcome === 'unsaved') say(S.paid.unsaved);
+        return r;
+      } finally {
+        endBuying(p.id);
+      }
+    },
+    [cfg, toast, stonesTo],
+  );
+  const ctx = useMemo(() => (cfg ? { cfg, k, toast, go, buy, buyQuoted, busy, stonesTo } : null), [cfg, k, toast, go, buy, buyQuoted, busy, stonesTo]);
+  if (!ctx) return null;
+  return (
+    <ShopCtx.Provider value={ctx}>
+      {children}
+      {toasts.map((t, i) => (
+        <Toast key={t.key} item={t} top={toastTop + i * 40} onDone={done} size={sz(17, k)} />
+      ))}
+    </ShopCtx.Provider>
+  );
+}

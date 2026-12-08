@@ -160,11 +160,12 @@ export const SEASON_STAYS: readonly SeasonListItem[] = [
   { id: 'luckySparks', fields: ['merge.luckySparks'] },
   // docs/design/market-monetization.md: Moonstones (the shared `gems`) are never reset; a close adds `shop.seasonStones`.
   { id: 'moonstones', fields: ['gems'] },
+  // docs/design/market-round2.md 5.7: the Loyalty Card is the player's and a close moves nothing of it; it stands
+  // directly after the Moonstones it gives. (The Moon Pack is kept too, but what is in it is not the player's, so it
+  // is not listed here: it is bookkeeping below.)
+  { id: 'loyaltyCard', fields: ['merge.card'] },
   { id: 'purchases', fields: ['entitlements', 'merge.perks'] },
   { id: 'seasonedGear', fields: ['merge.chains[].seasoned'] },
-  // docs/design/market-round2.md 5.7: the Loyalty Card is the player's and a close moves nothing of it. (The Moon Pack
-  // is kept too, but what is in it is not the player's, so it is not listed here: it is bookkeeping below.)
-  { id: 'loyaltyCard', fields: ['merge.card'] },
 ];
 
 /**

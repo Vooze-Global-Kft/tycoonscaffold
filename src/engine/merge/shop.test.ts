@@ -13,10 +13,13 @@
  * - since docs/design/market-round2.md: the consumables are of the kind `quoted` and named by the
  *   merge block (the product lint of sections 1.3, 2 and 6), and a price in Moonstones says what it
  *   is in money (`stonesInMoney`, 5.8). The Loyalty Card and the Moon Pack: card.test.ts,
- *   moonPack.test.ts; their saves: repairKept.test.ts.
+ *   moonPack.test.ts; their saves: repairKept.test.ts;
+ * - every lint of that document's list (section 6, "The lints, as a list"), one by one: clean on
+ *   the shipped numbers and refused once (section 7: this file holds them all).
  * Every rule is the real one, on the frozen test content (its `shop` block is the schema's defaults).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { MERGE_STARTING_CONTENT } from '../../config/merge.content';
 import { MergeSchema, lintMerge, lintMergeProducts, listedPrice } from '../../config/schema.merge';
 import * as E from '../economy';
 import { FIXTURE_NOW, MERGE_TEST_CONTENT, MERGE_TEST_PRODUCTS, MERGE_TEST_ROUND2, baseGameState, fixtureProblems, freshState, mergeFixtures, mergeSellingConfig, mergeState, mergeTestConfig } from '../fixtures/merge';
@@ -811,8 +814,11 @@ describe('the consumables are sold by quote (docs/design/market-round2.md 1.3, 2
     expect(lintMergeProducts(parsedDefaults, [{ id: 'night_stones_old', kind: 'gems', value: 100 }])).toEqual([]);
   });
 
-  it('a pack holds a whole positive number of Moonstones and has a listed price', () => {
+  it('a pack holds a whole number of Moonstones, at least 2, and has a listed price', () => {
     expect(problems(change(P2.packs[0], { value: 80.5 }))).toMatch(/product "night_stones_80": a pack of Moonstones needs a whole positive "value"/);
+    // 1 is what a product row reads as when its "value" was left out (the shared schema's default).
+    expect(problems(change(P2.packs[0], { value: 1 }))).toMatch(/product "night_stones_80": a pack of Moonstones needs a whole positive "value" of at least 2 \(it is 1; a row without a "value" reads as 1\)/);
+    expect(problems(change(P2.packs[0], { value: 2 }))).toBe('');
     expect(problems(change(P2.packs[3], { fallbackPrice: 'soon' }))).toMatch(/product "night_stones_1050" has no listed price to read/);
     expect(problems(change(P2.moonPack, { fallbackPrice: undefined }))).toMatch(/product "night_moon_pack" has no listed price to read/);
     // A listed price is read as a number, whatever is written around it.
@@ -831,6 +837,217 @@ describe('the consumables are sold by quote (docs/design/market-round2.md 1.3, 2
     expect(problems(fourteen, swapped)).toMatch(/products\.packs: "night_stones_80" holds 80 Moonstones, not more than the pack before it \(260\): the packs come smallest first/);
     // A pack the block names and the game does not sell is skipped, not an error (a named product need not be sold).
     expect(lintMergeProducts(round2, fourteen.filter((p) => p.id !== P2.packs[1]))).toEqual([]);
+    // The prices rise strictly too: a larger pack at the price of the one before it is refused, whatever its rate.
+    expect(problems(change(P2.packs[2], { fallbackPrice: '$2.99' }))).toMatch(/products\.packs: "night_stones_480" is listed at 2\.99, not more than the pack before it \(2\.99\): a larger pack costs more/);
+    expect(problems(change(P2.packs[2], { fallbackPrice: '$3.00' }))).not.toMatch(/a larger pack costs more/);
+  });
+});
+
+describe('the lints, as a list (docs/design/market-round2.md section 6): each one clean on the shipped numbers and refused once', () => {
+  /** The shipped numbers (src/config/merge.content.ts) and the block's defaults (the frozen test content names no pack and has no card). */
+  const shipped = MergeSchema.parse(JSON.parse(JSON.stringify(MERGE_STARTING_CONTENT)));
+  const defaults = MergeSchema.parse(JSON.parse(JSON.stringify(MERGE_TEST_CONTENT)));
+  type Block = typeof shipped;
+  type Sold = { id: string; kind: string; value?: number; fallbackPrice?: string; contents?: { type: string; amount?: number }[] };
+  /** The fourteen products of 1.3 at their listed prices. */
+  const fourteen: Sold[] = MERGE_TEST_PRODUCTS.map((p) => ({ ...p }));
+  const S = shipped.products;
+  const shopOf = (patch: Partial<Block['shop']>, m: Block = shipped): Block => ({ ...m, shop: { ...m.shop, ...patch } });
+  const cardOf = (patch: Partial<Block['shop']['card']>): Block => shopOf({ card: { ...shipped.shop.card, ...patch } });
+  const tierOf = (i: number, patch: Partial<Block['shop']['card']['tiers'][number]>): Block => cardOf({ tiers: shipped.shop.card.tiers.map((t, k) => (k === i ? { ...t, ...patch } : t)) });
+  const packOf = (patch: Partial<Block['shop']['moonPack']>): Block => shopOf({ moonPack: { ...shipped.shop.moonPack, ...patch } });
+  const namesOf = (patch: Partial<Block['products']>): Block => ({ ...shipped, products: { ...S, ...patch } });
+  const sell = (id: string, patch: Partial<Sold>): Sold[] => fourteen.map((p) => (p.id === id ? { ...p, ...patch } : p));
+  const without = (...ids: string[]): Sold[] => fourteen.filter((p) => !ids.includes(p.id));
+
+  it('the shipped numbers are clean, alone and against the fourteen products; the defaults are clean alone, and against the products that last for good', () => {
+    expect(lintMerge(shipped)).toEqual([]);
+    expect(lintMergeProducts(shipped, fourteen)).toEqual([]);
+    expect(lintMerge(defaults)).toEqual([]);
+    expect(lintMergeProducts(defaults, fourteen.filter((p) => p.kind !== 'quoted'))).toEqual([]);
+    // What the defaults are (section 6): no pack named, the two names, the start after 30 tickets, the card off, the Moon Pack's five numbers.
+    expect([defaults.products.packs, defaults.products.moonPack, defaults.products.moonCard]).toEqual([[], 'night_moon_pack', 'night_moon_card']);
+    expect(defaults.shop.startAfterTickets).toBe(30);
+    expect(defaults.shop.card).toEqual({ marks: { ticket: 1, gold: 3 }, tiers: [] });
+    expect(defaults.shop.moonPack).toEqual({ ticket: 1, gold: 3, start: 200, min: 300, cap: 600 });
+  });
+
+  /** One line of `lintMerge`'s list: blocks it refuses, with the words of the refusal. */
+  const blockLints: [string, [Block, RegExp][]][] = [
+    ['startAfterTickets > welcomeAfterTickets', [[shopOf({ startAfterTickets: 12 }), /shop\.startAfterTickets = 12 must be above shop\.welcomeAfterTickets = 12/]]],
+    ['1 <= card.marks.ticket <= card.marks.gold', [[cardOf({ marks: { ticket: 0, gold: 3 } }), /shop\.card\.marks: a ticket marks 0 and the gold ticket 3; it must be 1 <= ticket <= gold/], [cardOf({ marks: { ticket: 4, gold: 3 } }), /1 <= ticket <= gold/]]],
+    ['tiers.length <= 60', [[cardOf({ tiers: Array.from({ length: 61 }, (_, i) => ({ at: 10 * (i + 1), free: { stones: 1, sparks: 0 }, moon: { stones: 30, sparks: 0 } })) }), /shop\.card\.tiers has 61 rewards: a card holds at most 60/]]],
+    [
+      '`at` whole, at least 1, strictly rising',
+      [
+        [tierOf(0, { at: 0 }), /shop\.card\.tiers\[0\]\.at = 0: a reward stands at a whole number of marks, at least 1/],
+        [tierOf(2, { at: 60.5 }), /shop\.card\.tiers\[2\]\.at = 60\.5: a reward stands at a whole number of marks, at least 1/],
+        [tierOf(3, { at: 60 }), /shop\.card\.tiers\[3\]\.at = 60 is not above the reward before it \(60\): the counts of marks rise strictly/],
+        [tierOf(3, { at: 59 }), /shop\.card\.tiers\[3\]\.at = 59 is not above the reward before it \(60\)/],
+      ],
+    ],
+    [
+      'every side whole and not negative',
+      [
+        [tierOf(1, { free: { stones: 2.5, sparks: 0 } }), /shop\.card\.tiers\[1\]\.free: 2\.5 Moonstones and 0 Lucky Sparks; a side is a whole number of each, never negative/],
+        [tierOf(4, { moon: { stones: 45, sparks: -1 } }), /shop\.card\.tiers\[4\]\.moon: 45 Moonstones and -1 Lucky Sparks; a side is a whole number of each, never negative/],
+      ],
+    ],
+    ['with tiers not empty, some free side above 0', [[cardOf({ tiers: shipped.shop.card.tiers.map((t) => ({ ...t, free: { stones: 0, sparks: 0 } })) }), /shop\.card\.tiers: the free side gives nothing on any reward/]]],
+    ['1 <= moonPack.ticket <= moonPack.gold', [[packOf({ ticket: 0 }), /shop\.moonPack: a ticket adds 0 and the gold ticket 3; it must be 1 <= ticket <= gold/], [packOf({ ticket: 4 }), /shop\.moonPack: a ticket adds 4 and the gold ticket 3/]]],
+    [
+      '0 <= start < min <= cap',
+      [
+        [packOf({ start: 300 }), /shop\.moonPack: start 300, min 300, cap 600; it must be 0 <= start < min <= cap \(a Moon Pack is never for sale before it has started\)/],
+        [packOf({ start: -1 }), /shop\.moonPack: start -1, min 300, cap 600; it must be 0 <= start < min <= cap/],
+        [packOf({ min: 601 }), /shop\.moonPack: start 200, min 601, cap 600; it must be 0 <= start < min <= cap/],
+      ],
+    ],
+    [
+      'every id of `products` differs',
+      [
+        [namesOf({ packs: [...S.packs, S.packs[0]] }), /products: the product ids the rules read must differ/],
+        [namesOf({ moonPack: S.packs[1] }), /products: the product ids the rules read must differ/],
+        [namesOf({ moonCard: S.seal }), /products: the product ids the rules read must differ/],
+        [namesOf({ moonCard: S.moonPack }), /products: the product ids the rules read must differ/],
+        [namesOf({ welcome: S.awnings }), /products: the product ids the rules read must differ/],
+      ],
+    ],
+  ];
+
+  it.each(blockLints)('lintMerge: %s', (_name, refused) => {
+    for (const [block, words] of refused) {
+      const problems = lintMerge(block);
+      expect(problems.join('\n')).toMatch(words);
+      // One broken number, one lint: nothing else of the shipped block is touched by it.
+      expect(problems, String(words)).toHaveLength(1);
+    }
+  });
+
+  it('lintMerge: the edges that are still clean (a start one above the offer, a ticket equal to gold, 60 rewards, a start one below min, min equal to cap, a card that is off)', () => {
+    expect(lintMerge(shopOf({ startAfterTickets: 13 }))).toEqual([]);
+    expect(lintMerge(cardOf({ marks: { ticket: 3, gold: 3 } }))).toEqual([]);
+    expect(lintMerge(cardOf({ tiers: Array.from({ length: 60 }, (_, i) => ({ at: i + 1, free: { stones: 1, sparks: 0 }, moon: { stones: 30, sparks: 0 } })) }))).toEqual([]);
+    expect(lintMerge(packOf({ start: 299 }))).toEqual([]);
+    expect(lintMerge(packOf({ start: 0, min: 600 }))).toEqual([]);
+    expect(lintMerge(cardOf({ tiers: [] }))).toEqual([]);
+    // Only one free side needs to give something.
+    expect(lintMerge(cardOf({ tiers: shipped.shop.card.tiers.map((t, i) => ({ ...t, free: { stones: 0, sparks: i === 7 ? 1 : 0 } })) }))).toEqual([]);
+  });
+
+  /** One line of `lintMergeProducts`'s list: a block and a list of products it refuses, with the words of the refusal. */
+  const productLints: [string, [Block, Sold[], RegExp][]][] = [
+    [
+      'the kinds allowed are cosmetic, unlock, skipAds, starterPack, quoted, and gems only while no quoted product is sold',
+      [
+        [shipped, [...fourteen, { id: 'night_x2', kind: 'multiplier', value: 2 }], /product "night_x2" is of kind multiplier, which no merge rule reads/],
+        [shipped, [...fourteen, { id: 'night_noads', kind: 'noAds' }], /product "night_noads" is of kind noAds, which no merge rule reads/],
+        [shipped, [...fourteen, { id: 'night_hours', kind: 'hoursOfIncome', value: 2 }], /product "night_hours" is of kind hoursOfIncome, which no merge rule reads/],
+        [shipped, [...fourteen, { id: 'night_stones_old', kind: 'gems', value: 100, fallbackPrice: '$0.99' }], /product "night_stones_old" is of kind gems in a game that sells a quoted product/],
+      ],
+    ],
+    [
+      'a sold quoted product is named by `packs`, `moonPack` or `moonCard`, and a named one that is sold is quoted',
+      [
+        [shipped, [...fourteen, { id: 'night_stones_9000', kind: 'quoted', value: 9000, fallbackPrice: '$99.99' }], /product "night_stones_9000" \(quoted\) is named by no field of merge\.products \(packs, moonPack, moonCard\)/],
+        [shipped, sell(S.packs[2], { kind: 'gems' }), /product "night_stones_480" must be of kind quoted \(it is gems\)/],
+        [shipped, sell(S.moonPack, { kind: 'unlock' }), /product "night_moon_pack" must be of kind quoted \(it is unlock\)/],
+        [shipped, sell(S.moonCard, { kind: 'cosmetic' }), /product "night_moon_card" must be of kind quoted \(it is cosmetic\)/],
+      ],
+    ],
+    [
+      'the listed price of a quoted product can be read',
+      [
+        [shipped, sell(S.packs[3], { fallbackPrice: 'soon' }), /product "night_stones_1050" has no listed price to read/],
+        [shipped, sell(S.moonPack, { fallbackPrice: undefined }), /product "night_moon_pack" has no listed price to read/],
+        [shipped, sell(S.moonCard, { fallbackPrice: '' }), /product "night_moon_card" has no listed price to read/],
+      ],
+    ],
+    [
+      "a sold pack's `value` is whole and at least 2",
+      [
+        [shipped, sell(S.packs[0], { value: 1 }), /product "night_stones_80": a pack of Moonstones needs a whole positive "value" of at least 2 \(it is 1/],
+        [shipped, sell(S.packs[0], { value: 80.5 }), /product "night_stones_80": a pack of Moonstones needs a whole positive "value" of at least 2 \(it is 80\.5/],
+        [shipped, sell(S.packs[0], { value: undefined }), /product "night_stones_80": a pack of Moonstones needs a whole positive "value" of at least 2 \(it is undefined/],
+      ],
+    ],
+    [
+      'over the sold packs in the order of `packs`: value and price strictly rising, value / price never falling',
+      [
+        [namesOf({ packs: [S.packs[1], S.packs[0], ...S.packs.slice(2)] }), fourteen, /products\.packs: "night_stones_80" holds 80 Moonstones, not more than the pack before it \(260\): the packs come smallest first/],
+        [shipped, sell(S.packs[2], { fallbackPrice: '$2.99' }), /products\.packs: "night_stones_480" is listed at 2\.99, not more than the pack before it \(2\.99\): a larger pack costs more/],
+        [shipped, sell(S.packs[5], { value: 5700 }), /product "night_stones_6500" is 114\.0 Moonstones a dollar at the listed prices, fewer than the pack before it \(115\.1\)/],
+      ],
+    ],
+    ['no `timeWarp` beside a quoted product', [[shipped, [...fourteen, { id: 'night_warp', kind: 'timeWarp', value: 4 }], /product "night_warp" is of kind timeWarp in a game that sells a quoted product/]]],
+    [
+      'Moon Pack sold: min > price × R, R the best value / price of a pack that costs no more',
+      [
+        // $2.99 buys 260 as a pack (the Bowl): a Moon Pack for sale from 260 is no more than that.
+        [packOf({ min: 260 }), fourteen, /shop\.moonPack\.min = 260 is not more than the 260\.0 Moonstones its listed price buys as a pack/],
+        // At $9.99 the measure is the Lantern's 1,050.
+        [shipped, sell(S.moonPack, { fallbackPrice: '$9.99' }), /shop\.moonPack\.min = 300 is not more than the 1050\.0 Moonstones/],
+      ],
+    ],
+    [
+      'Moon Card sold: tiers not empty, every Moon side gives something, the Moon side in all >= price × R',
+      [
+        [cardOf({ tiers: [] }), fourteen, /product "night_moon_card" \(the Moon Card\) is sold but shop\.card\.tiers is empty/],
+        [tierOf(6, { moon: { stones: 0, sparks: 0 } }), fourteen, /shop\.card\.tiers\[6\]: the Moon side gives nothing/],
+        // $4.99 buys 480 as a pack (the Jar): a Moon side of 479 in all is fewer.
+        [cardOf({ tiers: shipped.shop.card.tiers.map((t, i) => ({ ...t, moon: { stones: i === 0 ? 479 : 0, sparks: 1 } })) }), fourteen, /the Moon side gives 479 Moonstones in all, fewer than the 480\.0 the Moon Card's listed price buys as a pack/],
+      ],
+    ],
+    [
+      "both sold with a pack: the largest pack's rate < cap / price(moonPack) < Moon Moonstones / price(moonCard)",
+      [
+        // 388 / 2.99 = 129.8 a dollar, under the Wagonload's 130.0.
+        [packOf({ cap: 388 }), fourteen, /the full Moon Pack \(shop\.moonPack\.cap\) is 129\.8 Moonstones a dollar at the listed prices, not more than the largest pack \("night_stones_6500"\) at 130\.0/],
+        // 720 / 2.99 = 240.8, over the Moon Card's 1,200 / 4.99 = 240.5.
+        [packOf({ cap: 720 }), fourteen, /a whole card's Moon side \(shop\.card\.tiers\) is 240\.5 Moonstones a dollar at the listed prices, not more than the full Moon Pack \(shop\.moonPack\.cap\) at 240\.8/],
+      ],
+    ],
+    [
+      'Moonstones cannot buy Moonstones: the two inequalities of 3.3',
+      [
+        // V = 1,300 / 1,650 = 0.788 a mark: a gold ticket is worth 3 × V + 3 = 5.4, a ticket V + 1 = 1.8.
+        [shopOf({ adStones: { ...shipped.shop.adStones, callDragon: 5 } }), fourteen, /"Call the dragon" costs 5 Moonstones \(shop\.adStones\.callDragon\) and its gold ticket is worth 5\.4 in marks and in the Moon Pack: Moonstones must not buy Moonstones/],
+        [shopOf({ adStones: { ...shipped.shop.adStones, fillLine: 1 } }), fourteen, /"Fill one line" costs 1 Moonstones \(shop\.adStones\.fillLine\) and the ticket it finishes is worth 1\.8 in marks and in the Moon Pack/],
+      ],
+    ],
+  ];
+
+  it.each(productLints)('lintMergeProducts: %s', (_name, refused) => {
+    for (const [block, sold, words] of refused) expect(lintMergeProducts(block, sold).join('\n'), String(words)).toMatch(words);
+  });
+
+  it('lintMergeProducts: a rule about a product applies only while that product is sold, and each is skipped as the list says', () => {
+    const packs = fourteen.filter((p) => S.packs.includes(p.id));
+    const forGood = fourteen.filter((p) => p.kind !== 'quoted');
+    // gems is still a kind while no quoted product is sold (the game as it shipped before this round).
+    expect(lintMergeProducts(defaults, [...forGood, { id: 'night_stones_80', kind: 'gems', value: 80, fallbackPrice: '$0.99' }])).toEqual([]);
+    // A named product need not be sold: a pack, the Moon Pack or the Moon Card left out is no error.
+    for (const id of [S.packs[1], S.moonPack, S.moonCard]) expect(lintMergeProducts(shipped, without(id)), id).toEqual([]);
+    // Moon Pack: `min` is measured only while it is sold, and skipped when no pack costs as little as it does.
+    expect(lintMergeProducts(packOf({ min: 260 }), without(S.moonPack))).toEqual([]);
+    expect(lintMergeProducts(packOf({ min: 201 }), without(S.packs[0], S.packs[1]))).toEqual([]);
+    // Moon Card: its three rules only while it is sold; the free card alone is clean.
+    expect(lintMergeProducts(tierOf(6, { moon: { stones: 0, sparks: 0 } }), without(S.moonCard))).toEqual([]);
+    expect(lintMergeProducts(cardOf({ tiers: [] }), without(S.moonCard))).toEqual([]);
+    // The ladder: only with the Moon Pack, the Moon Card and a pack all sold.
+    expect(lintMergeProducts(packOf({ cap: 388 }), without(S.moonCard)).join('\n')).not.toMatch(/the order that is meant/);
+    expect(lintMergeProducts(packOf({ cap: 720 }), without(S.moonPack))).toEqual([]);
+    expect(lintMergeProducts(packOf({ cap: 388 }), [...forGood, ...fourteen.filter((p) => p.id === S.moonPack || p.id === S.moonCard)]).join('\n')).not.toMatch(/the order that is meant/);
+    // The two inequalities: the Moon side counts in V only while the Moon Card is sold, the Moon Pack's share only while
+    // it is sold; with no tiers V is 0, and what is left is the Moon Pack's share alone (3 for a gold ticket, 1 for a ticket).
+    const cheap = shopOf({ adStones: { ...shipped.shop.adStones, callDragon: 5 } });
+    expect(lintMergeProducts(cheap, without(S.moonCard, S.moonPack))).toEqual([]);
+    expect(lintMergeProducts(cheap, [...forGood, ...packs])).toEqual([]);
+    const off = (callDragon: number, fillLine: number) => shopOf({ card: { ...shipped.shop.card, tiers: [] }, adStones: { ...shipped.shop.adStones, callDragon, fillLine } });
+    expect(lintMergeProducts(off(4, 2), without(S.moonCard))).toEqual([]);
+    expect(lintMergeProducts(off(3, 2), without(S.moonCard)).join('\n')).toMatch(/"Call the dragon" costs 3 Moonstones \(shop\.adStones\.callDragon\) and its gold ticket is worth 3\.0/);
+    expect(lintMergeProducts(off(4, 1), without(S.moonCard)).join('\n')).toMatch(/"Fill one line" costs 1 Moonstones \(shop\.adStones\.fillLine\) and the ticket it finishes is worth 1\.0/);
+    expect(lintMergeProducts(off(1, 1), without(S.moonCard, S.moonPack))).toEqual([]);
   });
 });
 

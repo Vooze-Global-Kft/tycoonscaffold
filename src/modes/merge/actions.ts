@@ -6,6 +6,13 @@
  * merge game, when the rules refuse (they return the same object) or throw (a bug: recorded with
  * `crash.record`), it plays `ui_denied` and returns false.
  *
+ * What is bought for money and used up (docs/design/market-round2.md 1.5, Decision M59: the six
+ * packs of Moonstones, the Moon Pack, the Moon Card) is sold here through the shared store's quote
+ * route (`buyQuoted`) with the rules' closures (src/engine/merge/paid.ts): the rules are asked
+ * before the store is, a purchase is granted once by its transaction's id, and an action answers
+ * with what ITS OWN purchase gave. The six products kept for good stay on the store's plain
+ * `purchase()`, which the screens call themselves.
+ *
  * Screens call `mergeActions.<name>(...)`; they never call the rules to change state.
  * Owned by the rules lead (it knows which result plays which key; the sound package may move keys).
  */
@@ -17,7 +24,7 @@ import { analytics, crash } from '../../services/firebase';
 import { fx } from '../../services/fx';
 import type { MergeFxName } from '../../services/fx/catalog.merge';
 import { modeEvents } from '../../state/modeEvents';
-import { useGame } from '../../state/store';
+import { useGame, type QuotedOutcome } from '../../state/store';
 
 /** The current merge config and game, or null outside a merge game. */
 export function mergeNow(): { cfg: R.MergeConfig; g: R.MergeGame } | null {
@@ -156,6 +163,136 @@ function spend(what: 'pouch' | 'sparks' | 'ad_reward', item: string | number, ru
   return ok;
 }
 
+// ----------------------------------------------------------------------------- what is bought by quote (docs/design/market-round2.md 1.5)
+
+/**
+ * What a Buy of a pack, the Moon Pack or the Moon Card came to (market-round2.md 1.5, 5.5).
+ * `outcome` is the shared store's word for it (src/state/store.ts `QuotedOutcome`):
+ * - `granted`: paid and given. `gave` is what THIS purchase gave, frozen at its grant (the rules'
+ *   `PaidGave`): the screen animates and names it; null only when the ledger holds no entry of this
+ *   Buy's quote, and the screen then says no more than that the purchase arrived.
+ * - `refused`: no sheet was shown. When the rules refused, `refusal` says why (their
+ *   `paidRefusal`), and nothing was asked of the store. `refusal` null: a Buy is already running,
+ *   or the player started the next card while the store was being asked for a Moon Card; nothing
+ *   is to be said. `ui_denied` has sounded either way.
+ * - `pending`, `unconfirmed`, `failed`: the shared store has queued its own notice.
+ * - `cancelled`: the player left the store's sheet; nothing is said.
+ * - `unsaved`: the game could not be saved, so no sheet was shown and nothing was charged; the
+ *   store says nothing, the screen does.
+ */
+export interface BuyResult {
+  outcome: QuotedOutcome;
+  gave: R.PaidGave | null;
+  refusal: R.PaidRefusal | null;
+}
+
+/** One reading of the rules that must not throw into an action: a bug is recorded and the fallback stands. */
+function asked<T>(where: string, read: () => T, fallback: T): T {
+  try {
+    return read();
+  } catch (e) {
+    crash.record(e, `merge.${where}`);
+    return fallback;
+  }
+}
+
+/** Why the rules would make no quote for `productId` now, or null. Rules that cannot be asked sell nothing: never a sheet they did not allow. */
+const whyNot = (cfg: R.MergeConfig, g: R.MergeGame, productId: string): R.PaidRefusal | null =>
+  asked<R.PaidRefusal | null>('paidRefusal', () => R.paidRefusal(cfg, g, productId, Date.now()), 'notOnSale');
+
+/**
+ * The analytics event of one granted purchase, read from its ledger entry's frozen figures (1.5):
+ * `stones_earn` { from: 'pack' | 'moonPack', stones } for Moonstones that were bought, and
+ * `moon_card` { card, at_once, banked } for a Moon Card (`card`: the card it went to, or the card
+ * it was bought on when it is kept for a next one; `at_once`: the card had been left, so its whole
+ * Moon side was paid at the grant). The Loyalty Card's Moonstones are read from `card_claim` and
+ * `moon_card`, never from `stones_earn`. `late`: the purchase arrived after its Buy had ended (an
+ * approval, a start after the app was closed at the sheet); logged when its receipt is closed.
+ */
+function logPaid(entry: R.PaidEntry, late: boolean): void {
+  const when = late ? { late: true } : {};
+  if (entry.what.kind === 'moonCard') {
+    analytics.log('moon_card', { card: entry.gave.card ?? entry.what.card, at_once: entry.gave.stones > 0 || entry.gave.sparks > 0, banked: entry.gave.banked, ...when });
+  } else {
+    analytics.log('stones_earn', { from: entry.what.kind, stones: entry.gave.stones, ...when });
+  }
+}
+
+/** `card_claim` { card, free, moon, stones, sparks } for each Claim among an action's events (the event's own figures; "Next card" claims what is left first). */
+function logClaims(card: number, events: readonly R.MergeEvent[]): void {
+  for (const e of events) if (e.type === 'cardClaimed') analytics.log('card_claim', { card, free: e.free, moon: e.moon, stones: e.stones, sparks: e.sparks });
+}
+
+/** A Buy that shows no sheet: the denied sound, and the rules' reason logged when there is one. */
+function refuseBuy(productId: string | null, refusal: R.PaidRefusal | null): BuyResult {
+  fx.play('ui_denied');
+  if (productId !== null && refusal !== null) analytics.log('paid_refused', { product: productId, reason: refusal });
+  return { outcome: 'refused', gave: null, refusal };
+}
+
+/**
+ * A Buy is running, from its press to the store's answer. One at a time, whatever the product: a
+ * phone shows one store sheet, and a second purchase started under it comes back as a store error
+ * that does not prove nothing was charged, which would leave that product waiting for a day.
+ */
+let buyRunning = false;
+
+/**
+ * One Buy of a consumable (1.5): `what` says which thing the button sells, `packId` which pack.
+ * 1. The rules are asked FIRST (`paidRefusal`): a Buy they refuse reads no listing of the store and
+ *    shows no sheet; the action answers at once with the reason and logs `paid_refused`.
+ * 2. The shared `buyQuoted` with the rules' closures of this Buy (`paidClosures`): the quote is
+ *    saved before the store's sheet, the transaction is granted once by its id (the mode's
+ *    `grantProduct`), and the store sounds the purchase and says what went wrong.
+ * 3. After `granted` the action reads what was given from the ledger entry of ITS OWN quote (the
+ *    closure kept the quote's id), never from the ledger's end: the store hands over the held
+ *    arrivals of the same product before this resumes, so the last entry can be another
+ *    purchase's. Then it saves and logs. A grant has no events: the screen animates from `gave`.
+ */
+async function buyByQuote(what: 'pack' | 'moonPack' | 'moonCard', packId?: string): Promise<BuyResult> {
+  const now = mergeNow();
+  if (!now) return refuseBuy(null, null);
+  const named = now.cfg.merge.products;
+  const productId = what === 'pack' ? (packId ?? '') : what === 'moonPack' ? named.moonPack : named.moonCard;
+  const product = now.cfg.monetization.iap.products.find((p) => p.id === productId);
+  // A pack's button sells packs only: any other id (another thing's, one kept for good, an unknown one) is not for sale here.
+  const isThat = asked('quotedKind', () => R.quotedKind(now.cfg, productId) === what, false);
+  const refusal = isThat && product ? whyNot(now.cfg, now.g, productId) : 'notOnSale';
+  if (refusal !== null || !product) return refuseBuy(productId, refusal);
+  if (buyRunning) return refuseBuy(productId, null);
+  buyRunning = true;
+  try {
+    const mine = R.paidClosures(productId);
+    // The Moon Card is bought for the card its sentence described (3.2). The store's list is read between the
+    // press and the quote (up to 8 s, with the game running): if the player has started the next card by then,
+    // no quote is made and no sheet is shown, and the button's sentence is the new card's from then on.
+    const pressedOn = now.g.merge.card?.n;
+    const quote: R.PaidClosures['quote'] =
+      what === 'moonCard' ? (cfg, game, at, known, askedMs) => ((game as Partial<R.MergeGame>).merge?.card?.n === pressedOn ? mine.quote(cfg, game, at, known, askedMs) : game) : mine.quote;
+    const outcome = await useGame.getState().buyQuoted(product, quote, mine.settle);
+    const after = mergeNow();
+    if (outcome === 'refused') {
+      // The store refused (it has sounded `ui_denied`): a purchase of this product is already running, or no
+      // quote was made after all, because the game changed while the store's list was being read.
+      const why = after ? whyNot(after.cfg, after.g, productId) : null;
+      if (why !== null) analytics.log('paid_refused', { product: productId, reason: why });
+      return { outcome, gave: null, refusal: why };
+    }
+    if (outcome !== 'granted') return { outcome, gave: null, refusal: null };
+    const entry = after ? asked('paidEntry', () => R.paidEntry(after.g, mine.quoteId()), null) : null;
+    // The store saved the grant before it answered; what it handed over since (held arrivals) is saved with this.
+    useGame.getState().save();
+    if (entry) logPaid(entry, false);
+    return { outcome, gave: entry ? entry.gave : null, refusal: null };
+  } catch (e) {
+    // The store's own call failed (a bug: the purchase service answers every sheet). The quote, if one was made, stays and is matched when its transaction arrives.
+    crash.record(e, 'merge.buyQuoted');
+    return { outcome: 'unconfirmed', gave: null, refusal: null };
+  } finally {
+    buyRunning = false;
+  }
+}
+
 export const mergeActions = {
   /**
    * A drag or a tap-tap ends: the good of `fromCell` dropped on the target the hit test found
@@ -284,6 +421,63 @@ export const mergeActions = {
     const held = stonesNow();
     const ok = saved(act('claimDaily', (cfg, g, ev) => R.claimDaily(cfg, g, Date.now(), withAd, ev), 'coins'));
     if (ok) analytics.log('stones_earn', { from: 'daily', stones: stonesNow() - held, doubled: withAd });
+    return ok;
+  },
+  /**
+   * docs/design/market-round2.md 1.5: what is bought for money and used up. Each Buy goes through
+   * the store's quote route (`buyByQuote` above) and resolves to a `BuyResult`; it never rejects.
+   */
+  /** A pack of Moonstones (an id of `merge.products.packs`): the Moonstones its product lists, given once by the transaction's id. */
+  buyPack: (productId: string): Promise<BuyResult> => buyByQuote('pack', productId),
+  /** The Moon Pack: everything in it at the price shown, never less than its button showed; the next one starts empty (4.1). */
+  buyMoonPack: (): Promise<BuyResult> => buyByQuote('moonPack'),
+  /**
+   * The Moon Card for the card the player is on (3.2). After `granted`, `gave.readyStones` and
+   * `gave.readySparks` say what it made ready: when either is above 0 the screen calls `claimCard`
+   * at once and shows that claim (5.3); with nothing ready it calls nothing (a Claim that gives
+   * nothing is refused, with the denied sound).
+   */
+  buyMoonCard: (): Promise<BuyResult> => buyByQuote('moonCard'),
+  /**
+   * The player closed the receipt of a purchase that arrived after its Buy had ended (5.6): its
+   * ledger entry is marked seen and the game saved at once, so the receipt never comes back. The
+   * purchase's analytics event is logged here, with `late: true` (its grant ran in the shared store,
+   * which logs nothing). False, with `ui_denied`, for an id the ledger has not or a receipt already closed.
+   */
+  markPaidSeen: (txId: string): boolean => {
+    const entry = mergeNow()?.g.merge.paid?.ledger.find((e) => e.txId === txId && !e.seen) ?? null;
+    const ok = saved(act('markPaidSeen', (cfg, g) => R.markPaidSeen(cfg, g, txId), null));
+    if (ok && entry) logPaid(entry, true);
+    return ok;
+  },
+  /** The player closed the one line "a purchase that was waiting has not arrived" of a product (5.6). Its quotes stay and are matched all the same. False, with `ui_denied`, when no line was showing. */
+  markLapsedTold: (productId: string): boolean => saved(act('markLapsedTold', (cfg, g) => R.markLapsedTold(cfg, g, productId), null)),
+  /**
+   * The Loyalty Card's Claim (3.1): every reward reached and not yet claimed, on the sides the
+   * player holds. The rules' events (`cardClaimed`, then one `stones` for each side that gave
+   * Moonstones) reach the screens like every action's; the game is saved at once. False, with
+   * `ui_denied`, when there is nothing to claim.
+   */
+  claimCard: (): boolean => {
+    const card = mergeNow()?.g.merge.card?.n ?? 1;
+    let events: readonly R.MergeEvent[] = [];
+    const ok = saved(act('claimCard', (cfg, g, ev) => ((events = ev), R.claimCard(cfg, g, ev)), 'stones'));
+    if (ok) logClaims(card, events);
+    return ok;
+  },
+  /**
+   * "Next card" (3.1): claims what is left to claim, then starts the next card (`cardNext`). It
+   * cannot be undone, so the screen arms its button first (5.3); the action itself takes one call.
+   * No sound beyond the press. False, with `ui_denied`, while the card is not full.
+   */
+  nextCard: (): boolean => {
+    const left = mergeNow()?.g.merge.card;
+    let events: readonly R.MergeEvent[] = [];
+    const ok = saved(act('nextCard', (cfg, g, ev) => ((events = ev), R.nextCard(cfg, g, ev)), null));
+    if (ok && left) {
+      logClaims(left.n, events);
+      analytics.log('card_next', { card: left.n, moon: left.moon });
+    }
     return ok;
   },
   /** The starter offer was shown by itself once: it lives in the shop from now on. Silent; false when it was marked already. */
