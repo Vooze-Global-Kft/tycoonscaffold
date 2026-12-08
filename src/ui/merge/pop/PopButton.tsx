@@ -13,7 +13,7 @@
  * Text is sized by hand from the font scale (never scaled by the system) and shrinks to fit.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, Pressable, StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import { useTarget } from '../../hints/targets';
 import { MergeIcon } from '../art/MergeIcon';
@@ -157,6 +157,13 @@ export function PopButton({ label, sub, icon, price, tone = 'gold', size = 'md',
   );
 }
 
+/** Sentences in a row, each with its own full stop ("Tap again. Next card. Next card begins card 2."). */
+export const sentences = (parts: readonly (string | undefined)[]): string =>
+  parts
+    .filter((p): p is string => !!p)
+    .map((p) => (/[.!?]$/.test(p) ? p : `${p}.`))
+    .join(' ');
+
 /**
  * A button for a step that cannot be undone and is not a spend of Moonstones (those have their own:
  * shop/parts.tsx StoneButton). It asks before it acts: the first press arms it (its label becomes
@@ -164,6 +171,11 @@ export function PopButton({ label, sub, icon, price, tone = 'gold', size = 'md',
  * within `hold` ms acts, and without one it goes back by itself. Arming changes this button only:
  * nothing else on the screen moves, and unless `breathe` is set the armed button does not pulse
  * (docs/design/market-round2.md 5.3: no control beside it may be made to look like the way out).
+ *
+ * To a screen reader the armed button says its armed label, its armed second line and then the
+ * caller's `accessibilityLabel` (what the step does: a sentence that stands in plain text beside
+ * the button need not be printed on it to be said), and arming is announced, because a label that
+ * changes under the finger is not read out by itself.
  */
 export function ArmButton({ label, sub, armedLabel, armedSub, tone = 'night', armedTone = 'jade', size = 'md', enabled = true, onConfirm, onDenied, hold = 4000, breathe = false, icon, target, style, accessibilityLabel }: {
   label: string;
@@ -186,11 +198,13 @@ export function ArmButton({ label, sub, armedLabel, armedSub, tone = 'night', ar
   const [armed, setArmed] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+  const armedSays = sentences([armedLabel, armedSub, accessibilityLabel]);
   const press = (at: PressPoint) => {
     if (timer.current) clearTimeout(timer.current);
     if (!armed) {
       setArmed(true);
       timer.current = setTimeout(() => setArmed(false), hold);
+      AccessibilityInfo.announceForAccessibility(armedSays);
       return;
     }
     setArmed(false);
@@ -210,7 +224,7 @@ export function ArmButton({ label, sub, armedLabel, armedSub, tone = 'night', ar
       pulse={on && breathe}
       target={target}
       style={style}
-      accessibilityLabel={on ? [armedLabel, armedSub].filter(Boolean).join('. ') : accessibilityLabel}
+      accessibilityLabel={on ? armedSays : accessibilityLabel}
     />
   );
 }

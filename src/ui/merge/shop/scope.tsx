@@ -19,16 +19,18 @@
  *   (../overlays/say.ts), a notice plate that wraps.
  */
 import { createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useWindowDimensions } from 'react-native';
 import { create } from 'zustand';
 import type { IapProduct } from '../../../config/schema';
 import * as R from '../../../engine/merge';
 import { mergeActions, type BuyResult } from '../../../modes/merge/actions';
 import { iap } from '../../../services/iap';
 import { useGame } from '../../../state/store';
+import { claimToasts } from '../card/views';
 import { say } from '../overlays/say';
 import { flyTo } from '../pop/FlyLayer';
 import { PopButton, usePopScale, type PressPoint } from '../pop/PopButton';
-import { Body } from '../pop/PopText';
+import { Body, displayWidth } from '../pop/PopText';
 import { POP, type PopSize } from '../pop/tokens';
 import { S } from '../strings';
 import { useMergeUi, type ShopTab } from '../uiState';
@@ -76,6 +78,18 @@ export function group(n: number): string {
 
 /** A size in points at the kit's text scale, to the half point. */
 export const sz = (n: number, k: number) => Math.round(n * k * 2) / 2;
+
+/** The toast over a selling screen is drawn at this size times the text scale. */
+export const TOAST_FONT = 17;
+/**
+ * Whether one line fits that toast on a screen `width` points wide: its picture, the words at the
+ * toast's size, its padding and edges. The toast does not wrap, so a longer line is told another
+ * way (an amount in two toasts, a sentence in a notice plate).
+ */
+export function toastFits(text: string, k: number, width: number): boolean {
+  const size = sz(TOAST_FONT, k);
+  return displayWidth(text, size) + Math.round(size * 1.4) + 6 + 44 <= width - 8;
+}
 
 let priceTick = 0;
 iap.onChange(() => {
@@ -156,6 +170,7 @@ const SHOP_STONES = ['shop:stones', 'stones'] as const;
 export function ShopScope({ children, toastTop, stonesTo = SHOP_STONES }: { children: ReactNode; toastTop: number; stonesTo?: readonly string[] }) {
   const cfg = useMergeCfg();
   const k = usePopScale();
+  const { width } = useWindowDimensions();
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const busy = useBuying((s) => s.product);
   const toast = useCallback((text: string, icon?: string) => setToasts((t) => [...t.slice(-2), { key: ++toastSeq, text, icon }]), []);
@@ -192,7 +207,8 @@ export function ShopScope({ children, toastTop, stonesTo = SHOP_STONES }: { chil
           else if (g.stones > 0 || g.sparks > 0) {
             // What entered the purse with this purchase: a pack, the Moon Pack, a Moon side paid at once.
             if (g.stones > 0) flyTo({ icon: 'art:moonstone', from: at, to: stonesTo, count: 10, pulse: 'stones' });
-            toast(S.card.claimed(S.card.amount(g.stones, group(g.stones), g.sparks)), 'art:moonstone');
+            // One line where the screen holds it, else one for each (a Moon side paid whole: "+1,200 Moonstones", "+15 Lucky Sparks").
+            for (const t of claimToasts(g.stones, g.sparks, (text) => toastFits(text, k, width))) toast(t.text, t.icon);
           } else if (g.banked) say(S.paid.gotMoonCardKept, 'art:mooncard');
           // A Moon Card put on the current card gives nothing at once here: the card's screen claims what it made ready (5.3).
         } else if (r.outcome === 'refused') {
@@ -204,7 +220,7 @@ export function ShopScope({ children, toastTop, stonesTo = SHOP_STONES }: { chil
         endBuying(p.id);
       }
     },
-    [cfg, toast, stonesTo],
+    [cfg, toast, stonesTo, k, width],
   );
   const ctx = useMemo(() => (cfg ? { cfg, k, toast, go, buy, buyQuoted, busy, stonesTo } : null), [cfg, k, toast, go, buy, buyQuoted, busy, stonesTo]);
   if (!ctx) return null;
@@ -212,7 +228,7 @@ export function ShopScope({ children, toastTop, stonesTo = SHOP_STONES }: { chil
     <ShopCtx.Provider value={ctx}>
       {children}
       {toasts.map((t, i) => (
-        <Toast key={t.key} item={t} top={toastTop + i * 40} onDone={done} size={sz(17, k)} />
+        <Toast key={t.key} item={t} top={toastTop + i * 40} onDone={done} size={sz(TOAST_FONT, k)} />
       ))}
     </ShopCtx.Provider>
   );

@@ -17,7 +17,7 @@ import { mergeSellingConfig, mergeState, type MergeDesc } from '../../../engine/
 import * as R from '../../../engine/merge';
 import { textWidth } from '../hud/barMetrics';
 import { S } from '../strings';
-import { CELL_PAD, COL_GAP, ROW_FONT, ROW_FONT_MIN, amountText, calmLine, cardChip, cardSummary, claimToasts, moonBlock, moonFigures, nextBegan, nextLabel, nextRows, nextSentence, rowMetrics, rowView } from './views';
+import { CELL_PAD, COL_GAP, ROW_FONT, ROW_FONT_MIN, amountText, calmLine, cardChip, cardSummary, claimGives, claimToasts, moonBlock, moonFigures, nextBegan, nextLabel, nextRows, nextSentence, rowMetrics, rowView } from './views';
 
 const cfg = mergeSellingConfig();
 const tiers = cfg.merge.shop.card.tiers;
@@ -157,6 +157,16 @@ describe("the Moon Card's block (3.2)", () => {
     expect(moonFigures(view(withCard({ marks: 510 })))).toBe('405 Moonstones and 4 Lucky Sparks now; 795 and 11 more as you fill this card (1,140 marks to go).');
   });
 
+  it('where what comes now is Moonstones alone, what follows names its own currencies ("1,130 and 15 more" would read as Moonstones)', () => {
+    expect(moonFigures(view(withCard({ marks: 34 })))).toBe('70 Moonstones now; 1,130 Moonstones and 15 Lucky Sparks more as you fill this card (1,616 marks to go).');
+    for (const marks of MARKS) {
+      const v = view(withCard({ marks }));
+      const text = moonFigures(v);
+      // The short form stands only behind a "now" that has named both currencies.
+      if (v.moonLaterStones > 0 && v.moonLaterSparks > 0 && !(v.moonNowStones > 0 && v.moonNowSparks > 0)) expect(text, `${marks} marks`).toContain(amountText(v.moonLaterStones, v.moonLaterSparks));
+    }
+  });
+
   it('before the first reward none of it yet; on a full card all of it at once', () => {
     expect(moonFigures(view(withCard({ marks: 0 })))).toBe('1,200 Moonstones and 15 Lucky Sparks as you fill this card (1,650 marks to go).');
     expect(moonFigures(view(withCard({ marks: 9 })))).toBe('1,200 Moonstones and 15 Lucky Sparks as you fill this card (1,641 marks to go).');
@@ -188,7 +198,7 @@ describe("the Moon Card's block (3.2)", () => {
     const sale = moonBlock(v, NO_PAID);
     expect(sale.form).toBe('sale');
     expect(`${sale.what} ${sale.figures} ${sale.only}`).toBe(
-      'The Moon Card adds a second reward at every step of this card. 70 Moonstones now; 1,130 and 15 more as you fill this card (1,616 marks to go). For this card only: a new card needs a new Moon Card. No clock.',
+      'The Moon Card adds a second reward beside each reward of this card. 70 Moonstones now; 1,130 Moonstones and 15 Lucky Sparks more as you fill this card (1,616 marks to go). For this card only: a new card needs a new Moon Card. No clock.',
     );
     expect(sale.standing).toBe(false);
     expect(moonBlock(v, { standing: 1, waiting: true }).form).toBe('waiting');
@@ -302,6 +312,30 @@ describe('what is said after a Claim (5.3)', () => {
     expect(claimToasts(0, 1, () => false)).toEqual([{ text: '+1 Lucky Spark', icon: 'art:spark' }]);
     expect(claimToasts(1, 0, () => false)[0].text).toBe('+1 Moonstone');
     expect(claimToasts(0, 0, () => true)).toEqual([]);
+  });
+
+  it('what a Claim gives, above its button: one line beside its picture where the plate holds it, else a line and a picture for each currency', () => {
+    expect(claimGives(405, 4, () => true)).toEqual([{ text: '405 Moonstones and 4 Lucky Sparks', icon: 'art:moonstone' }]);
+    expect(claimGives(1300, 21, () => false)).toEqual([
+      { text: '1,300 Moonstones', icon: 'art:moonstone' },
+      { text: '21 Lucky Sparks', icon: 'art:spark' },
+    ]);
+    // One currency is one line whatever the room; nothing for nothing.
+    expect(claimGives(8, 0, () => false)).toEqual([{ text: '8 Moonstones', icon: 'art:moonstone' }]);
+    expect(claimGives(0, 1, () => false)).toEqual([{ text: '1 Lucky Spark', icon: 'art:spark' }]);
+    expect(claimGives(0, 0, () => true)).toEqual([]);
+    // The lines are the summary's own amount, whole or in two: what Claim's label says, and what the rules pay.
+    for (const marks of MARKS) {
+      const v = view(withCard({ marks, moon: true }));
+      const whole = claimGives(v.claimStones, v.claimSparks, () => true);
+      expect(whole.map((l) => l.text).join('')).toBe(cardSummary(v).gives);
+      const split = claimGives(v.claimStones, v.claimSparks, () => false);
+      expect(split.length).toBe((v.claimStones > 0 ? 1 : 0) + (v.claimSparks > 0 ? 1 : 0));
+      // The line is measured as it will be drawn: the measure is asked about the whole amount, once.
+      const asked: string[] = [];
+      claimGives(v.claimStones, v.claimSparks, (text) => (asked.push(text), true));
+      expect(asked).toEqual(v.claimStones > 0 && v.claimSparks > 0 ? [cardSummary(v).gives] : []);
+    }
   });
 
   it('the calm line: no clock; on a full card also where the next rewards start', () => {

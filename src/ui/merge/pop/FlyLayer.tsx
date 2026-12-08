@@ -32,6 +32,8 @@ export interface PopFlight {
   count: number;
   /** The key bumped at each landing: one for the whole list, or one a landing place (a place the map lacks bumps nothing). */
   pulse?: PulseKey | Readonly<Record<string, PulseKey>>;
+  /** How long each piece flies, ms, for a flight that must land by a moment (a ticket's mark, before its coins leave). Without it each piece takes 520 to 690 ms, a little different each. */
+  duration?: number;
 }
 
 /** The key a flight bumps when it lands on `place` (null: nowhere on screen; a map then bumps its first key's control). */
@@ -155,7 +157,7 @@ export function PopFlyLayer() {
           cx: (sx + x1) / 2 + (r() - 0.5) * 130,
           cy: Math.min(sy, y1) - 30 - r() * 80,
           delay: i * 42,
-          duration: 520 + r() * 170,
+          duration: f.duration ?? 520 + r() * 170,
           pulse: pulseOf(f, hit.key),
           last: i === n - 1,
         });

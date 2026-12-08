@@ -387,8 +387,12 @@ export const S = {
     rowStates: { notReached: 'not reached', ready: 'ready', claimed: 'claimed', locked: 'locked' } as Record<string, string>,
     // --- the Moon Card (3.2): what it adds, said beside its price before the store's sheet ---
     moonTitle: 'Moon Card',
-    moonWhat: 'The Moon Card adds a second reward at every step of this card.',
-    /** "405 Moonstones and 4 Lucky Sparks now; 795 and 11 more as you fill this card (1,140 marks to go)." */
+    moonWhat: 'The Moon Card adds a second reward beside each reward of this card.',
+    /**
+     * "405 Moonstones and 4 Lucky Sparks now; 795 and 11 more as you fill this card (1,140 marks to
+     * go)." `later` is the short form only where `now` has named both currencies; else it names its
+     * own ("70 Moonstones now; 1,130 Moonstones and 15 Lucky Sparks more as you fill this card ...").
+     */
     moonNowLater: (now: string, later: string, marks: string) => `${now} now; ${later} more as you fill this card (${marks} marks to go).`,
     /** On a full card: all of it at once. Before the first reward: none of it yet. */
     moonAllNow: (all: string) => `${all} now.`,

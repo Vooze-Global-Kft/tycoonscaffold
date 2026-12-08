@@ -60,11 +60,13 @@ const NO_XF: { translateY: number }[] = [];
 const STREAK_MS = 2800;
 /**
  * A filled ticket's mark (5.2): it leaves the FILLED stamp once the stamp has landed, this long after
- * the drop, and its flight (the kit's: 0.52 to 0.69 s) has ended at the latest this long after it
- * left: on the chip as the coins leave the ticket, well before they reach the purse.
+ * the drop, flies this long, and so is on the chip 0.80 s after the drop: before the coins leave the
+ * ticket (0.86 s). The dragon's second and third marks follow at the kit's stagger. A landing nobody
+ * announced is taken as made this long after the mark left (0.86 s after the drop at the latest).
  */
 const MARK_LEAVES_MS = 300;
-const MARK_LANDED_MS = 760;
+const MARK_FLIGHT_MS = 500;
+const MARK_LANDED_MS = 560;
 /** The one line that introduces the card rises after the ticket's pay figure has gone, ms after the drop. */
 const CARD_BEGINS_MS = 1500;
 
@@ -277,7 +279,7 @@ export function PlayCanvas({ layout }: { layout: MergeLayout }) {
               return;
             }
             const key = to === 'loyalty' ? 'loyalty' : 'shop';
-            flyTo({ icon: 'art:mark', from, to: [to], count: to === 'loyalty' ? marks : 1, pulse: key });
+            flyTo({ icon: 'art:mark', from, to: [to], count: to === 'loyalty' ? marks : 1, pulse: key, duration: MARK_FLIGHT_MS });
             // As the first mark lands (the fly layer bumps the control then): the bars show the card as it
             // is now, and a mark that reached a reward chimes, with no haptic (it is not the finger's).
             let landed = false;

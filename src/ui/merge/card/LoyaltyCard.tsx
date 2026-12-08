@@ -25,8 +25,8 @@
  * ./views.ts), what a Claim gave is the rules' own event, the price is the store's string. State
  * changes only through the store's actions (mergeActions).
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
+import { memo, useCallback, useMemo, useState } from 'react';
+import { ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as R from '../../../engine/merge';
 import { mergeActions, type BuyResult } from '../../../modes/merge/actions';
@@ -37,17 +37,18 @@ import { textWidth } from '../hud/barMetrics';
 import { say } from '../overlays/say';
 import { PopBackdrop } from '../pop/Backdrop';
 import { flyTo } from '../pop/FlyLayer';
-import { PopButton, PopSquare, usePopScale, type PressPoint } from '../pop/PopButton';
+import { ArmButton, PopButton, PopSquare, usePopScale, type PressPoint } from '../pop/PopButton';
 import { Badge, Heading, Meter, Plate } from '../pop/PopPanel';
-import { Body, PopText, displayWidth } from '../pop/PopText';
+import { Body, PopText } from '../pop/PopText';
 import { EDGE, POP, fade } from '../pop/tokens';
 import { NO_SELECT } from '../sheets/parts';
 import { CountPill } from '../shop/parts';
-import { QuotedPrice, ShopScope, quotedProduct, sz, useShop, type QuotedThing } from '../shop/scope';
+import { QuotedPrice, ShopScope, quotedProduct, sz, toastFits, useShop, type QuotedThing } from '../shop/scope';
 import { closeSpoke } from '../spokes/SpokeFrame';
 import { S } from '../strings';
+import { SCROLL_TOUCH } from '../uiState';
 import { useCardRows, useCardView, useMerge, usePaid, useStones } from '../useMerge';
-import { CELL_PAD, COL_GAP, ICON_GAP, amountText, calmLine, cardSummary, claimToasts, moonBlock, nextBegan, nextLabel, nextRows, nextSentence, rowMetrics, rowView, type RowMetrics, type SideView } from './views';
+import { CELL_PAD, COL_GAP, ICON_GAP, amountText, calmLine, cardSummary, claimGives, claimToasts, moonBlock, nextBegan, nextLabel, nextRows, nextSentence, rowMetrics, rowView, type RowMetrics, type SideView } from './views';
 
 /** Where the Moonstones of a Claim fly to: this screen's own pill, then the top bar's. */
 const LOYALTY_STONES = ['loyalty:stones', 'stones'] as const;
@@ -55,8 +56,10 @@ const MOON_CARD: QuotedThing = { kind: 'moonCard' };
 /** The body's side padding and a plate's inner padding, in points (the rows' room is worked out from them). */
 const BODY_PAD = 12;
 const TABLE_PAD = 6;
-/** The Shop's toast is drawn at this size times the text scale (shop/scope.tsx): what a line may measure to fit the screen. */
-const TOAST_FONT = 17;
+/** The summary plate's inner padding (less on a short phone), and the gap between a line of what a Claim gives and its picture. */
+const SUMMARY_PAD = 10;
+const SUMMARY_PAD_DENSE = 8;
+const GIVES_GAP = 5;
 /** How long "Next card" stays armed for its second press, ms. */
 const NEXT_HOLD_MS = 8000;
 
@@ -95,9 +98,7 @@ function useTold(): { claimed(stones: number, sparks: number, at: PressPoint): v
   const { k, toast, stonesTo } = useShop();
   const { width } = useWindowDimensions();
   return useMemo(() => {
-    const size = sz(TOAST_FONT, k);
-    // The toast's plate: its picture, the words, its padding and edges.
-    const fits = (text: string) => displayWidth(text, size) + Math.round(size * 1.4) + 6 + 44 <= width - 8;
+    const fits = (text: string) => toastFits(text, k, width);
     return {
       claimed(stones: number, sparks: number, at: PressPoint) {
         if (stones > 0) flyTo({ icon: 'art:moonstone', from: at, to: stonesTo, count: Math.min(10, stones), pulse: 'stones' });
@@ -113,37 +114,11 @@ function useTold(): { claimed(stones: number, sparks: number, at: PressPoint): v
 }
 
 // ----------------------------------------------------------------------------- Next card
-
-/**
- * "Next card" cannot be undone, so it asks before it acts: the first press arms it ("Tap again",
- * for 8 s), the second acts, and without one it goes back by itself. Arming changes nothing but
- * this button (no pulse, nothing else moves), is said to a screen reader, and the button's label
- * holds what the step does in both states (`says`; the sentence itself stands in plain text above
- * the button, never on its second line: 5.3).
- *
- * Made from the kit's PopButton: the kit's ArmButton arms the same way, but it can say its
- * sentence to a screen reader only by printing it on the button, and it does not announce that it
- * armed. When it can, this is that button.
- */
-function NextCardButton({ says, onConfirm }: { says: string; onConfirm: (at: PressPoint) => void }) {
-  const [armed, setArmed] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
-  const armedSays = `${S.card.nextAgain}. ${says}`;
-  const press = (at: PressPoint) => {
-    if (timer.current) clearTimeout(timer.current);
-    if (!armed) {
-      setArmed(true);
-      timer.current = setTimeout(() => setArmed(false), NEXT_HOLD_MS);
-      // A label that changes under the finger is not read out by itself: say it.
-      AccessibilityInfo.announceForAccessibility(armedSays);
-      return;
-    }
-    setArmed(false);
-    onConfirm(at);
-  };
-  return <PopButton tone={armed ? 'jade' : 'gold'} size="md" label={armed ? S.card.nextAgain : S.card.next} onPress={press} accessibilityLabel={armed ? armedSays : says} />;
-}
+// "Next card" cannot be undone, so it is the kit's ArmButton: the first press arms it ("Tap again",
+// for 8 s), the second acts, and without one it goes back by itself. Arming changes nothing but this
+// button (no pulse, nothing else moves) and is said to a screen reader; its label holds what the step
+// does in both states (`nextLabel`), while the sentence itself stands in plain text above the button,
+// never on its second line (5.3).
 
 // ----------------------------------------------------------------------------- the summary plate
 
@@ -154,6 +129,12 @@ function Summary({ v }: { v: R.CardView }) {
   const sparks = useMerge((_c, g) => g.merge.luckySparks, 0);
   const kk = Math.min(1.1, k);
   const dense = useDense();
+  const { width } = useWindowDimensions();
+  // What a Claim gives: one line beside its picture where the plate holds it, else a line for each currency with its own picture.
+  const givesFont = sz(13, k);
+  const givesIcon = sz(18, kk);
+  const givesRoom = width - 2 * BODY_PAD - 2 * EDGE - 2 * (dense ? SUMMARY_PAD_DENSE : SUMMARY_PAD) - givesIcon - GIVES_GAP;
+  const gives = claimGives(v.claimStones, v.claimSparks, (text) => textWidth(text, givesFont, true) <= givesRoom);
   const claim = (at: PressPoint) => {
     const got = listen(() => mergeActions.claimCard());
     if (got.ok) told.claimed(got.stones, got.sparks, at);
@@ -201,11 +182,15 @@ function Summary({ v }: { v: R.CardView }) {
       </View>
       {s.button === 'claim' ? (
         <View style={styles.act}>
-          <View style={styles.gives}>
-            <MergeIcon icon={v.claimStones > 0 ? 'art:moonstone' : 'art:spark'} size={sz(18, kk)} />
-            <Body size={sz(13, k)} color={POP.white} strong center style={styles.shrink}>
-              {s.gives}
-            </Body>
+          <View>
+            {gives.map((line) => (
+              <View key={line.icon} style={styles.gives}>
+                <MergeIcon icon={line.icon} size={givesIcon} />
+                <Body size={givesFont} color={POP.white} strong center style={styles.shrink}>
+                  {line.text}
+                </Body>
+              </View>
+            ))}
           </View>
           <PopButton tone="jade" size="md" label={S.card.claim} onPress={claim} pulse accessibilityLabel={s.claimLabel} />
         </View>
@@ -214,7 +199,7 @@ function Summary({ v }: { v: R.CardView }) {
           <Body size={sz(12.5, k)} color={POP.paper} center>
             {nextSentence(v)}
           </Body>
-          <NextCardButton says={nextLabel(v)} onConfirm={next} />
+          <ArmButton tone="gold" armedTone="jade" size="md" label={S.card.next} armedLabel={S.card.nextAgain} hold={NEXT_HOLD_MS} onConfirm={next} accessibilityLabel={nextLabel(v)} />
         </View>
       ) : null}
     </Plate>
@@ -463,7 +448,7 @@ export function LoyaltyCard() {
         <CountPill icon="art:moonstone" value={stones} color={POP.moon} target="loyalty:stones" pulseKey="stones" font={font} label={amountText(stones, 0) || S.shop.stonesPrice(0)} />
       </View>
       <ShopScope toastTop={insets.top + 64} stonesTo={LOYALTY_STONES}>
-        <ScrollView style={styles.flex} contentContainerStyle={[styles.body, dense ? styles.bodyDense : null, { paddingBottom: insets.bottom + 28 }]} showsVerticalScrollIndicator={false} bounces={false}>
+        <ScrollView style={styles.flex} contentContainerStyle={[styles.body, dense ? styles.bodyDense : null, { paddingBottom: insets.bottom + 28 }]} showsVerticalScrollIndicator={false} bounces={false} {...SCROLL_TOUCH}>
           <CardBody />
         </ScrollView>
       </ShopScope>
@@ -480,15 +465,15 @@ const styles = StyleSheet.create({
   chevron: { width: 11, height: 11, borderLeftWidth: 3, borderBottomWidth: 3, borderColor: POP.white, transform: [{ translateX: 2 }, { rotate: '45deg' }] },
   body: { paddingHorizontal: BODY_PAD, paddingTop: 10, gap: 10 },
   bodyDense: { paddingTop: 8, gap: 8 },
-  summary: { padding: 10, gap: 7 },
-  summaryDense: { padding: 8, gap: 5 },
+  summary: { padding: SUMMARY_PAD, gap: 7 },
+  summaryDense: { padding: SUMMARY_PAD_DENSE, gap: 5 },
   sumTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   sumWords: { flex: 1, minWidth: 0, gap: 4 },
   sumHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   sparks: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingTop: 2 },
   meterRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   act: { gap: 6, paddingTop: 1 },
-  gives: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+  gives: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: GIVES_GAP },
   list: { gap: 5 },
   heads: { flexDirection: 'row', alignItems: 'flex-end', gap: COL_GAP, paddingHorizontal: TABLE_PAD + EDGE },
   head: { color: POP.paperSoft, fontWeight: '800', paddingHorizontal: CELL_PAD, minWidth: 0 },

@@ -239,7 +239,8 @@ const styles = StyleSheet.create({
   chipRows: { alignItems: 'center' },
   chipName: { color: POP.paperSoft, fontWeight: '700', textAlign: 'center' },
   badge: { position: 'absolute', right: -3, top: -3 },
-  // The card's chip: a face with its lip as the lower edge (as the pills' squares); its badge stands over its corner, clear of the count.
+  // The card's chip: a face with its lip as the lower edge (as the pills' squares); its badge stands over its corner, clear of the count
+  // (its right padding and edge are barMetrics.ts `CARD_CHIP_END`, how far the badge hangs out `CARD_BADGE_OUT`: change them together).
   card: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2, paddingLeft: 2, paddingRight: 3, borderWidth: 1.5, borderColor: POP.ink, borderBottomWidth: 3 },
   cardBadge: { position: 'absolute', right: -CARD_BADGE_OUT, top: -CARD_BADGE_OUT },
   // The arrow on the badge of a full, claimed card: two edges of a square, turned to point right (as the back square's chevron).

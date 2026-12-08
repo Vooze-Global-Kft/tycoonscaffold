@@ -138,7 +138,10 @@ export interface MoonBlock {
 export function moonFigures(v: R.CardView): string {
   const now = amountText(v.moonNowStones, v.moonNowSparks);
   const later = amountText(v.moonLaterStones, v.moonLaterSparks);
-  if (now && later) return S.card.moonNowLater(now, S.card.amountShort(v.moonLaterStones, grouped(v.moonLaterStones), v.moonLaterSparks), grouped(v.toLast));
+  // "795 and 11 more" reads right only after "405 Moonstones and 4 Lucky Sparks now": where `now` has not
+  // named both currencies, what follows names its own.
+  const short = v.moonNowStones > 0 && v.moonNowSparks > 0;
+  if (now && later) return S.card.moonNowLater(now, short ? S.card.amountShort(v.moonLaterStones, grouped(v.moonLaterStones), v.moonLaterSparks) : later, grouped(v.toLast));
   if (now) return S.card.moonAllNow(now);
   return S.card.moonAllLater(later, grouped(v.toLast));
 }
@@ -264,13 +267,22 @@ export function rowMetrics(inner: number, k: number, rows: readonly R.CardRow[],
  * Moonstones and a line for the Lucky Sparks (a toast is one short line and does not wrap).
  */
 export function claimToasts(stones: number, sparks: number, fits: (text: string) => boolean): { text: string; icon: string }[] {
+  return claimGives(stones, sparks, (text) => fits(S.card.claimed(text))).map((line) => ({ text: S.card.claimed(line.text), icon: line.icon }));
+}
+
+/**
+ * What a Claim gives, as the lines above its button, each beside its picture: one line ("405
+ * Moonstones and 4 Lucky Sparks") where the plate holds it (`fits` measures a line at its size);
+ * else a line for the Moonstones and a line for the Lucky Sparks, so a long amount never wraps away
+ * from its picture. Nothing for nothing.
+ */
+export function claimGives(stones: number, sparks: number, fits: (text: string) => boolean): { text: string; icon: string }[] {
   const all = amountText(stones, sparks);
   if (!all) return [];
-  const one = S.card.claimed(all);
-  if (!(stones > 0 && sparks > 0) || fits(one)) return [{ text: one, icon: stones > 0 ? 'art:moonstone' : 'art:spark' }];
+  if (!(stones > 0 && sparks > 0) || fits(all)) return [{ text: all, icon: stones > 0 ? 'art:moonstone' : 'art:spark' }];
   return [
-    { text: S.card.claimed(amountText(stones, 0)), icon: 'art:moonstone' },
-    { text: S.card.claimed(amountText(0, sparks)), icon: 'art:spark' },
+    { text: amountText(stones, 0), icon: 'art:moonstone' },
+    { text: amountText(0, sparks), icon: 'art:spark' },
   ];
 }
 

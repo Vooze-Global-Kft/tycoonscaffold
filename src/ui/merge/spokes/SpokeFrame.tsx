@@ -17,7 +17,7 @@ import { PopSquare, usePopScale } from '../pop/PopButton';
 import { PopText } from '../pop/PopText';
 import { EDGE, POP, fade } from '../pop/tokens';
 import { S } from '../strings';
-import { useMergeUi } from '../uiState';
+import { SCROLL_TOUCH, useMergeUi } from '../uiState';
 import { C, GUTTER, T } from './kit';
 
 /** On the web a drag over text must not select it (phones never select). */
@@ -54,7 +54,7 @@ export function SpokeFrame({ title, right, children, footer, scroll = true }: { 
         </View>
       </View>
       {scroll ? (
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingHorizontal: GUTTER, paddingTop: 8, paddingBottom: footer ? 16 : insets.bottom + 28 }} showsVerticalScrollIndicator={false} bounces={false}>
+        <ScrollView style={styles.body} contentContainerStyle={{ paddingHorizontal: GUTTER, paddingTop: 8, paddingBottom: footer ? 16 : insets.bottom + 28 }} showsVerticalScrollIndicator={false} bounces={false} {...SCROLL_TOUCH}>
           {children}
         </ScrollView>
       ) : (

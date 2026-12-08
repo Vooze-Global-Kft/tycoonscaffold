@@ -147,3 +147,11 @@ export const useMergeUi = create<MergeUi>((set, get) => ({
 export function busyHand(s: Pick<MergeUi, 'fingerDown' | 'armed' | 'chip'>): boolean {
   return s.fingerDown || s.armed !== null || s.chip !== null;
 }
+
+const touchNow = () => useMergeUi.getState().touched();
+/**
+ * A ScrollView's props that count a scroll as a touch (its start, its end and the end of its
+ * glide): what waits for a calm moment (a receipt, the firefly) does not come in under a finger
+ * that scrolls. Every full screen's list takes them.
+ */
+export const SCROLL_TOUCH = { onScrollBeginDrag: touchNow, onScrollEndDrag: touchNow, onMomentumScrollEnd: touchNow } as const;

@@ -39,7 +39,7 @@ import { NO_SELECT } from '../sheets/parts';
 import { coins } from '../sheets/views';
 import { closeSpoke } from '../spokes/SpokeFrame';
 import { S } from '../strings';
-import { useMergeUi, type ShopTab } from '../uiState';
+import { SCROLL_TOUCH, useMergeUi, type ShopTab } from '../uiState';
 import { useAdFree, useCardView, useMerge, useMergeShallow, usePurse, useStones } from '../useMerge';
 import { LoyaltyLine } from './CardLine';
 import { FreeStonesRow, NO_BOOSTS, wait } from './common';
@@ -421,9 +421,6 @@ function ForGoodTab() {
 
 // ----------------------------------------------------------------------------- the screen
 
-/** A finger scrolling the list is a touch too: nothing that waits for a calm moment (a receipt) lands under it. */
-const touched = () => useMergeUi.getState().touched();
-
 const TABS: ShopTab[] = ['offers', 'boosts', 'stones', 'forGood'];
 /** Under this room the title is left out, never cut (a long purse at a large font scale on a narrow phone: the tab row still says where this is). */
 const TITLE_MIN = 52;
@@ -467,7 +464,7 @@ export function Shop() {
       </View>
       <ShopScope toastTop={insets.top + 110}>
         {/* A new key per tab: the list scrolls back to its top and its cards rise in again. */}
-        <ScrollView key={tab} style={styles.flex} contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + 28 }]} showsVerticalScrollIndicator={false} bounces={false} onScrollBeginDrag={touched} onScrollEndDrag={touched} onMomentumScrollEnd={touched}>
+        <ScrollView key={tab} style={styles.flex} contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + 28 }]} showsVerticalScrollIndicator={false} bounces={false} {...SCROLL_TOUCH}>
           {tab === 'offers' ? <OffersTab /> : tab === 'boosts' ? <BoostsTab /> : tab === 'stones' ? <StonesTab /> : <ForGoodTab />}
         </ScrollView>
       </ShopScope>

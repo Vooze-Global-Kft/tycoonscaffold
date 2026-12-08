@@ -486,10 +486,12 @@ paid at once. Paid twice for one card, the second is kept for the next card (or 
 card when it has none: the four cases of section 1.4).
 
 What it gives is said beside its button before the sheet, leading with what the purchase gives now
-and naming the play that is left: "The Moon Card adds a second reward at every step of this card.
-405 Moonstones and 4 Lucky Sparks now; 795 and 11 more as you fill this card (1,140 marks to go).
-For this card only: a new card needs a new Moon Card. No clock." (every figure from the rules:
-`cardView`; on a full card it reads "1,200 Moonstones and 15 Lucky Sparks now."). Bought before
+and naming the play that is left: "The Moon Card adds a second reward beside each reward of this
+card. 405 Moonstones and 4 Lucky Sparks now; 795 and 11 more as you fill this card (1,140 marks to
+go). For this card only: a new card needs a new Moon Card. No clock." (every figure from the rules:
+`cardView`; on a full card it reads "1,200 Moonstones and 15 Lucky Sparks now."; where what comes
+now is Moonstones alone, what follows names its own currencies: "70 Moonstones now; 1,130
+Moonstones and 15 Lucky Sparks more as you fill this card (1,616 marks to go)."). Bought before
 reward 14 it gives less at once than the Jar at the same price; the sentence says so by its figures.
 The sentence and the price button look the same at every moment of a card: never larger, never
 pulsing, never shining (section 5.3 says how the foot of a full card is laid out). At the listed
