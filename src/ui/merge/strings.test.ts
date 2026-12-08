@@ -68,8 +68,7 @@ describe('the word rules of what is sold (market-round2.md 7.2)', () => {
     for (const s of all) expect(s, s).not.toMatch(ANYWHERE_BANNED);
   });
 
-  // SWITCHED OFF only while the artist renames the icons (the lead turns it on again before the build is done).
-  it.skip('no file of this game calls the Moon Pack by an earlier draft\'s names', () => {
+  it('no file of this game calls the Moon Pack by an earlier draft\'s names', () => {
     const root = path.resolve(__dirname, '../../..');
     const hits: string[] = [];
     const walk = (dir: string) => {

@@ -12,6 +12,12 @@ The idle part, in full: minders you hire put a house snack's price in the till e
 
 No energy. Orders never time out. Ads are optional, and gift box odds are shown before you open one. Gift boxes are earned by filling tickets; none are for sale, and nothing random is sold.
 
-Moonstones are a second currency. The game gives them as you play: a few each day you look in, 5 for each lantern you light, 10 for each season you close, and a few for an optional ad. They are also sold in packs. Moonstones buy pouches of coins and Lucky Sparks, or the reward of an optional ad without its video. Coins start again with each season; Moonstones stay.
+Moonstones are a second currency. The game gives them as you play: a few each day you look in, 5 for each lantern you light, 10 for each season you close, and a few for an optional ad. They are also sold in six packs. Moonstones buy pouches of coins and Lucky Sparks, or the reward of an optional ad without its video. Coins start again with each season; Moonstones stay.
+
+The Loyalty Card is part of the game and free: every ticket you fill marks it, and its 30 rewards are Moonstones and Lucky Sparks. It has no clock: a full card waits until you start the next one. The Moon Card is a purchase for one Loyalty Card: it adds a second reward beside each of that card's 30, those you have already reached included.
+
+The Moon Pack is a purchase too: a pack of Moonstones that grows as you fill tickets, for sale from 300 and holding up to 600. Its card shows the exact count, and that count is what you buy; until then what is in it is not yours.
+
+The game is saved on your device: Moonstones, the Moon Pack and the Loyalty Card do not move to a new phone. The purchases that last for good can be restored.
 
 Four purchases last for good: Blue Silk Awnings for every stall (looks only), Late Hours for 4 more hours away, Quiet Evening, which gives every ad reward without the video, and the Master's Seal, which makes every snack worth half as much again. The Night Owl Bundle holds all four. The Opening Night Pack, sold once, holds 250 Moonstones and 5 Lucky Sparks.

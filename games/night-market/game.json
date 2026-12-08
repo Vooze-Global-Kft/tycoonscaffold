@@ -967,7 +967,17 @@
       "quietEvening": "night_quiet_evening",
       "welcome": "night_welcome",
       "seal": "night_masters_seal",
-      "bundle": "night_owl_bundle"
+      "bundle": "night_owl_bundle",
+      "packs": [
+        "night_stones_80",
+        "night_stones_260",
+        "night_stones_480",
+        "night_stones_1050",
+        "night_stones_2300",
+        "night_stones_6500"
+      ],
+      "moonPack": "night_moon_pack",
+      "moonCard": "night_moon_card"
     },
     "shop": {
       "startStones": 10,
@@ -1036,7 +1046,353 @@
       "welcomeSparks": 5,
       "welcomeAfterTickets": 12,
       "sealPay": 1.5,
-      "adSkipHintAfter": 3
+      "adSkipHintAfter": 3,
+      "startAfterTickets": 30,
+      "card": {
+        "marks": {
+          "ticket": 1,
+          "gold": 3
+        },
+        "tiers": [
+          {
+            "at": 10,
+            "free": {
+              "stones": 2,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 30,
+            "free": {
+              "stones": 2,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 60,
+            "free": {
+              "stones": 3,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 100,
+            "free": {
+              "stones": 3,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 150,
+            "free": {
+              "stones": 0,
+              "sparks": 1
+            },
+            "moon": {
+              "stones": 45,
+              "sparks": 2
+            }
+          },
+          {
+            "at": 210,
+            "free": {
+              "stones": 4,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 270,
+            "free": {
+              "stones": 4,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 330,
+            "free": {
+              "stones": 4,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 390,
+            "free": {
+              "stones": 4,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 450,
+            "free": {
+              "stones": 0,
+              "sparks": 1
+            },
+            "moon": {
+              "stones": 45,
+              "sparks": 2
+            }
+          },
+          {
+            "at": 510,
+            "free": {
+              "stones": 4,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 570,
+            "free": {
+              "stones": 4,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 630,
+            "free": {
+              "stones": 4,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 690,
+            "free": {
+              "stones": 4,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 750,
+            "free": {
+              "stones": 0,
+              "sparks": 1
+            },
+            "moon": {
+              "stones": 45,
+              "sparks": 2
+            }
+          },
+          {
+            "at": 810,
+            "free": {
+              "stones": 4,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 870,
+            "free": {
+              "stones": 4,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 930,
+            "free": {
+              "stones": 4,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 990,
+            "free": {
+              "stones": 4,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 1050,
+            "free": {
+              "stones": 0,
+              "sparks": 1
+            },
+            "moon": {
+              "stones": 45,
+              "sparks": 2
+            }
+          },
+          {
+            "at": 1110,
+            "free": {
+              "stones": 4,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 1170,
+            "free": {
+              "stones": 4,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 1230,
+            "free": {
+              "stones": 4,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 1290,
+            "free": {
+              "stones": 4,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 1350,
+            "free": {
+              "stones": 0,
+              "sparks": 1
+            },
+            "moon": {
+              "stones": 45,
+              "sparks": 2
+            }
+          },
+          {
+            "at": 1410,
+            "free": {
+              "stones": 4,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 1470,
+            "free": {
+              "stones": 4,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 1530,
+            "free": {
+              "stones": 4,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 1590,
+            "free": {
+              "stones": 4,
+              "sparks": 0
+            },
+            "moon": {
+              "stones": 35,
+              "sparks": 0
+            }
+          },
+          {
+            "at": 1650,
+            "free": {
+              "stones": 10,
+              "sparks": 1
+            },
+            "moon": {
+              "stones": 135,
+              "sparks": 5
+            }
+          }
+        ]
+      },
+      "moonPack": {
+        "ticket": 1,
+        "gold": 3,
+        "start": 200,
+        "min": 300,
+        "cap": 600
+      }
     },
     "meta": {
       "giftSooner": 0.2,
@@ -1140,7 +1496,7 @@
         },
         {
           "id": "night_stones_80",
-          "kind": "gems",
+          "kind": "quoted",
           "title": "Handful of Moonstones",
           "description": "A handful: 80 Moonstones.",
           "value": 80,
@@ -1148,7 +1504,7 @@
         },
         {
           "id": "night_stones_260",
-          "kind": "gems",
+          "kind": "quoted",
           "title": "Bowl of Moonstones",
           "description": "A bowl: 260 Moonstones.",
           "value": 260,
@@ -1156,7 +1512,7 @@
         },
         {
           "id": "night_stones_480",
-          "kind": "gems",
+          "kind": "quoted",
           "title": "Jar of Moonstones",
           "description": "A jar: 480 Moonstones.",
           "value": 480,
@@ -1164,7 +1520,7 @@
         },
         {
           "id": "night_stones_1050",
-          "kind": "gems",
+          "kind": "quoted",
           "title": "Lantern of Moonstones",
           "description": "A lantern full: 1,050 Moonstones.",
           "value": 1050,
@@ -1172,11 +1528,33 @@
         },
         {
           "id": "night_stones_2300",
-          "kind": "gems",
+          "kind": "quoted",
           "title": "Cartful of Moonstones",
           "description": "A cartful: 2,300 Moonstones.",
           "value": 2300,
           "fallbackPrice": "$19.99"
+        },
+        {
+          "id": "night_stones_6500",
+          "kind": "quoted",
+          "title": "Wagonload of Moonstones",
+          "description": "A wagonload: 6,500 Moonstones.",
+          "value": 6500,
+          "fallbackPrice": "$49.99"
+        },
+        {
+          "id": "night_moon_pack",
+          "kind": "quoted",
+          "title": "Moon Pack",
+          "description": "A pack of 300 to 600 Moonstones, as shown.",
+          "fallbackPrice": "$2.99"
+        },
+        {
+          "id": "night_moon_card",
+          "kind": "quoted",
+          "title": "Moon Card",
+          "description": "A second reward for each reward of one card.",
+          "fallbackPrice": "$4.99"
         }
       ]
     }
@@ -1199,7 +1577,7 @@
       "cozy"
     ],
     "shortDescription": "Merge street snacks at dusk and fill each paper order, one line at a time.",
-    "description": "Drag a snack onto its twin and the two become one finer snack. A Pepper Skewer turns into a Twin Skewer, then a Glazed Skewer, and eight steps up into a Dragon Grill Board. Each stall's gear drops a fresh snack onto the board below the street every 4 seconds.\n\nCustomers step up to the counters holding paper tickets: a fox, a hedgehog, a badger, an otter. Each ticket asks for one to three snacks, and you drag each snack onto its line. A ticket pays its printed price only once every line is filled; then it is stamped and folds into a paper lantern. Who is waiting decides what you merge next.\n\nCoins open new stalls and more of the board, and make each stall's gear finer: higher levels drop better snacks, never faster ones. Six stalls light up in turn: grill, tea, steamer, sweets, noodles, and puffs from the second season.\n\nEach season ends with a Festival ticket on the street banner. Fill it, and close the season when you choose: coins, stalls and levels start again, while board space, lanterns, the Ladder Book and seasoned gear stay. Seasons change the street: a moon gate one season, braziers in the corners another, fireflies over the stalls.\n\nTwenty lanterns hang on the Lantern Gate, each lit once by something you did. The Ladder Book keeps every snack you have made. Now and then a paper dragon comes down the street with a gold ticket that pays double.\n\nThe idle part, in full: minders you hire put a house snack's price in the till every 15 seconds, while you play and while the app is closed, for up to 4 hours at a time; in those hours away your gear fills its shelf with up to 6 snacks. Some lanterns and seasons raise these numbers: one lantern adds 2 more hours away. Look in a few times a day and most of your coins will come from the till. What the till cannot do is merge, fill a ticket, light a lantern or close a season: every merge, and the last line of every ticket, is yours to place.\n\nNo energy. Orders never time out. Ads are optional, and gift box odds are shown before you open one. Gift boxes are earned by filling tickets; none are for sale, and nothing random is sold.\n\nMoonstones are a second currency. The game gives them as you play: a few each day you look in, 5 for each lantern you light, 10 for each season you close, and a few for an optional ad. They are also sold in packs. Moonstones buy pouches of coins and Lucky Sparks, or the reward of an optional ad without its video. Coins start again with each season; Moonstones stay.\n\nFour purchases last for good: Blue Silk Awnings for every stall (looks only), Late Hours for 4 more hours away, Quiet Evening, which gives every ad reward without the video, and the Master's Seal, which makes every snack worth half as much again. The Night Owl Bundle holds all four. The Opening Night Pack, sold once, holds 250 Moonstones and 5 Lucky Sparks.",
+    "description": "Drag a snack onto its twin and the two become one finer snack. A Pepper Skewer turns into a Twin Skewer, then a Glazed Skewer, and eight steps up into a Dragon Grill Board. Each stall's gear drops a fresh snack onto the board below the street every 4 seconds.\n\nCustomers step up to the counters holding paper tickets: a fox, a hedgehog, a badger, an otter. Each ticket asks for one to three snacks, and you drag each snack onto its line. A ticket pays its printed price only once every line is filled; then it is stamped and folds into a paper lantern. Who is waiting decides what you merge next.\n\nCoins open new stalls and more of the board, and make each stall's gear finer: higher levels drop better snacks, never faster ones. Six stalls light up in turn: grill, tea, steamer, sweets, noodles, and puffs from the second season.\n\nEach season ends with a Festival ticket on the street banner. Fill it, and close the season when you choose: coins, stalls and levels start again, while board space, lanterns, the Ladder Book and seasoned gear stay. Seasons change the street: a moon gate one season, braziers in the corners another, fireflies over the stalls.\n\nTwenty lanterns hang on the Lantern Gate, each lit once by something you did. The Ladder Book keeps every snack you have made. Now and then a paper dragon comes down the street with a gold ticket that pays double.\n\nThe idle part, in full: minders you hire put a house snack's price in the till every 15 seconds, while you play and while the app is closed, for up to 4 hours at a time; in those hours away your gear fills its shelf with up to 6 snacks. Some lanterns and seasons raise these numbers: one lantern adds 2 more hours away. Look in a few times a day and most of your coins will come from the till. What the till cannot do is merge, fill a ticket, light a lantern or close a season: every merge, and the last line of every ticket, is yours to place.\n\nNo energy. Orders never time out. Ads are optional, and gift box odds are shown before you open one. Gift boxes are earned by filling tickets; none are for sale, and nothing random is sold.\n\nMoonstones are a second currency. The game gives them as you play: a few each day you look in, 5 for each lantern you light, 10 for each season you close, and a few for an optional ad. They are also sold in six packs. Moonstones buy pouches of coins and Lucky Sparks, or the reward of an optional ad without its video. Coins start again with each season; Moonstones stay.\n\nThe Loyalty Card is part of the game and free: every ticket you fill marks it, and its 30 rewards are Moonstones and Lucky Sparks. It has no clock: a full card waits until you start the next one. The Moon Card is a purchase for one Loyalty Card: it adds a second reward beside each of that card's 30, those you have already reached included.\n\nThe Moon Pack is a purchase too: a pack of Moonstones that grows as you fill tickets, for sale from 300 and holding up to 600. Its card shows the exact count, and that count is what you buy; until then what is in it is not yours.\n\nThe game is saved on your device: Moonstones, the Moon Pack and the Loyalty Card do not move to a new phone. The purchases that last for good can be restored.\n\nFour purchases last for good: Blue Silk Awnings for every stall (looks only), Late Hours for 4 more hours away, Quiet Evening, which gives every ad reward without the video, and the Master's Seal, which makes every snack worth half as much again. The Night Owl Bundle holds all four. The Opening Night Pack, sold once, holds 250 Moonstones and 5 Lucky Sparks.",
     "primaryCategory": "GAMES",
     "subcategories": [
       "GAMES_PUZZLE",

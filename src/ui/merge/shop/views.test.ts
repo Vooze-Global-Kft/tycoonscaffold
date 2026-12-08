@@ -35,8 +35,10 @@ describe('products and prices', () => {
   it('every product of the shipped game plays a part the Shop knows', () => {
     const roles = cfg.monetization.iap.products.map((p) => productRole(cfg, p));
     expect(roles).not.toContain('other');
-    for (const role of ['welcome', 'bundle', 'seal', 'lateHours', 'quietEvening', 'awnings'] as const) expect(productOf(cfg, role), role).not.toBeNull();
-    expect(roles.filter((r) => r === 'stones')).toHaveLength(5);
+    for (const role of ['welcome', 'bundle', 'seal', 'lateHours', 'quietEvening', 'awnings', 'moonPack', 'moonCard'] as const) expect(productOf(cfg, role), role).not.toBeNull();
+    expect(roles.filter((r) => r === 'stones')).toHaveLength(6);
+    // A pack is told by the ids the merge block names, never by its kind (M59).
+    expect(cfg.monetization.iap.products.filter((p) => productRole(cfg, p) === 'stones').map((p) => p.id)).toEqual(cfg.merge.products.packs);
   });
 
   it('a reference price is read as a number, whatever the store wrote around it', () => {
@@ -53,14 +55,14 @@ describe('Moonstone packs', () => {
   const packs = stonePacks(cfg);
 
   it('come smallest first, each with its own heap, and a larger pack is never the worse buy', () => {
-    expect(packs.map((p) => p.stones)).toEqual([80, 260, 480, 1050, 2300]);
-    expect(packs.map((p) => p.heap)).toEqual([1, 2, 3, 4, 5]);
+    expect(packs.map((p) => p.stones)).toEqual([80, 260, 480, 1050, 2300, 6500]);
+    expect(packs.map((p) => p.heap)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(packs[0].bonusPct).toBe(0);
     for (let i = 1; i < packs.length; i++) expect(packs[i].bonusPct).toBeGreaterThanOrEqual(packs[i - 1].bonusPct);
   });
 
   it('the bonus is the pack\'s Moonstones a dollar over the smallest pack\'s, rounded down (never up)', () => {
-    expect(packs.map((p) => p.bonusPct)).toEqual([0, 7, 19, 30, 42]);
+    expect(packs.map((p) => p.bonusPct)).toEqual([0, 7, 19, 30, 42, 60]);
     const rate = (i: number) => packs[i].stones / refPrice(packs[i].product)!;
     for (let i = 1; i < packs.length; i++) {
       const exact = (rate(i) / rate(0) - 1) * 100;
@@ -69,9 +71,14 @@ describe('Moonstone packs', () => {
     }
   });
 
-  it('fewer than five packs still end on the largest heap', () => {
-    const three: R.MergeConfig = { ...cfg, monetization: { ...cfg.monetization, iap: { ...cfg.monetization.iap, products: cfg.monetization.iap.products.filter((p) => p.kind !== 'gems' || p.value <= 480) } } };
-    expect(stonePacks(three).map((p) => p.heap)).toEqual([3, 4, 5]);
+  it('fewer than six packs still end on the largest heap', () => {
+    const small = cfg.merge.products.packs.slice(0, 3);
+    const three: R.MergeConfig = { ...cfg, merge: { ...cfg.merge, products: { ...cfg.merge.products, packs: small } } };
+    expect(stonePacks(three).map((p) => p.stones)).toEqual([80, 260, 480]);
+    expect(stonePacks(three).map((p) => p.heap)).toEqual([4, 5, 6]);
+    // A pack the merge block names but the game does not list is not shown.
+    const gone: R.MergeConfig = { ...cfg, monetization: { ...cfg.monetization, iap: { ...cfg.monetization.iap, products: cfg.monetization.iap.products.filter((p) => p.id !== small[1]) } } };
+    expect(stonePacks(gone).map((p) => p.stones)).toEqual([80, 480, 1050, 2300, 6500]);
   });
 });
 

@@ -14,9 +14,9 @@ import type { IapProduct } from '../../../config/schema';
 import * as R from '../../../engine/merge';
 import { coins } from '../sheets/views';
 
-export type ProductRole = 'welcome' | 'bundle' | 'seal' | 'lateHours' | 'quietEvening' | 'awnings' | 'stones' | 'other';
+export type ProductRole = 'welcome' | 'bundle' | 'seal' | 'lateHours' | 'quietEvening' | 'awnings' | 'stones' | 'moonPack' | 'moonCard' | 'other';
 
-/** The part a product plays in this game (by the ids the merge block names, and the shared kind `gems`). */
+/** The part a product plays in this game, by the ids the merge block names (a pack is an id of `merge.products.packs`, never a kind: M59). */
 export function productRole(cfg: R.MergeConfig, p: IapProduct): ProductRole {
   const ids = cfg.merge.products;
   if (p.id === ids.welcome) return 'welcome';
@@ -25,7 +25,9 @@ export function productRole(cfg: R.MergeConfig, p: IapProduct): ProductRole {
   if (p.id === ids.lateHours) return 'lateHours';
   if (p.id === ids.quietEvening) return 'quietEvening';
   if (p.id === ids.awnings) return 'awnings';
-  if (p.kind === 'gems') return 'stones';
+  if (p.id === ids.moonPack) return 'moonPack';
+  if (p.id === ids.moonCard) return 'moonCard';
+  if (ids.packs.includes(p.id)) return 'stones';
   return 'other';
 }
 
@@ -47,20 +49,24 @@ export interface StonePack {
   stones: number;
   /** Whole per cent more Moonstones per unit of price than the smallest pack gives (0: none to speak of). */
   bonusPct: number;
-  /** 1 to 5: which heap the card draws (art:stones-<n>), by the pack's rank. */
+  /** 1 to 6: which heap the card draws (art:stones-<n>), by the pack's rank; the largest pack always wears the last. */
   heap: number;
 }
 
-/** The Moonstone packs, smallest first. */
+/** The pictures of the packs (art:stones-1 to -6). */
+export const PACK_HEAPS = 6;
+
+/** The Moonstone packs the game sells, in the order the merge block names them (smallest first). */
 export function stonePacks(cfg: R.MergeConfig): StonePack[] {
-  const packs = cfg.monetization.iap.products.filter((p) => p.kind === 'gems').sort((a, b) => a.value - b.value);
+  const listed = new Map(cfg.monetization.iap.products.map((p) => [p.id, p] as const));
+  const packs = cfg.merge.products.packs.map((id) => listed.get(id)).filter((p): p is IapProduct => !!p);
   const base = packs[0];
   const baseRate = base ? base.value / (refPrice(base) ?? NaN) : NaN;
   return packs.map((p, i) => {
     const price = refPrice(p);
     const rate = price ? p.value / price : NaN;
     const more = Number.isFinite(rate) && Number.isFinite(baseRate) && baseRate > 0 ? Math.floor((rate / baseRate - 1) * 100 + 1e-6) : 0;
-    return { product: p, stones: Math.round(p.value), bonusPct: Math.max(0, more), heap: Math.min(5, i + 1 + Math.max(0, 5 - packs.length)) };
+    return { product: p, stones: Math.round(p.value), bonusPct: Math.max(0, more), heap: Math.min(PACK_HEAPS, i + 1 + Math.max(0, PACK_HEAPS - packs.length)) };
   });
 }
 
