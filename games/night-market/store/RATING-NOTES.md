@@ -107,6 +107,10 @@ disclosure page before you submit; they change.
      product, so an unmarked one could be bought, and charged, a second time.
    - Play Console: multi-quantity checkout off for every product (several units in one checkout are one
      transaction, and a consumable is given once a transaction).
+   - Both consoles: no offer code, no promo code and no other purchase begun outside the game's own Buy for
+     the 8 products granted by transaction id (the table's store type says which). The game gives such a product
+     only against the request its own Buy made on that device: one that reaches the account any other way is not
+     given, and whoever redeemed the code holds nothing.
    - One App Review screenshot a product, attached with it (games/night-market/store/iap/<productId>.png).
    - A product id can never be changed or reused once a console holds it, on either store.
 5. Privacy policy page live at the URL above, listing AdMob, Firebase and RevenueCat.
