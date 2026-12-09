@@ -7,7 +7,9 @@
  * - stall: "Pays ×1.1 → ×1.2";
  * - minder: hire or level; "Puts a Twin Skewer, 12, in the till every 15 s · held back by: gear
  *   level"; keeps selling while away, up to the away cap;
- * - "Gear waiting: the shelf is full" when it is, and the "Gear rush" ad;
+ * - "Gear waiting: the shelf is full" when it is, and the "Gear rush" ad with its price in
+ *   Moonstones beside it, under the gear's picture and sentences, the card's whole width (so that
+ *   the ad button's words are read whole on a 360 pt phone: ./metrics.ts);
  * - a closed stall: "Open the Tea stall" with its cost (or why it cannot open yet).
  * Every figure from the rules (./views.ts `stallView`); purchases through mergeActions (they play
  * their own sounds). Owned by the bars package (BARS, 7a).
@@ -22,6 +24,7 @@ import { S } from '../strings';
 import { useMergeUi } from '../uiState';
 import { StoneButton } from '../shop/parts';
 import { useAdFree, useMerge, useMergeCfg, useStallView, useStones } from '../useMerge';
+import { AD_GAP, AD_STONES_W } from './metrics';
 import { Btn, Card, INK, MergeSheet, Txt, useLastParam, useType } from './parts';
 import { coins, cooldownParts } from './views';
 
@@ -79,9 +82,31 @@ function StallBody({ c }: { c: number }) {
   const step = v.stepLevel === 0 ? '' : v.stepLevel === v.gearLevel + 1 ? S.sheets.gearBaseNext(v.stepDrops, v.stepAsks) : S.sheets.gearBaseStep(v.stepLevel, v.stepDrops, v.stepAsks);
   const rush = cooldownParts(v.rushAfter);
   const hired = v.minderLevel > 0;
+  // The ad and its price in Moonstones stand under the picture and the sentences, the card's whole width: beside the
+  // picture the ad button is 145 pt wide on a 360 pt phone, too narrow for its label and its second line (./metrics.ts).
+  const rushRow = (
+    <View style={styles.adRow}>
+      <View style={styles.adMain}>
+        <Btn
+          kind="ad"
+          label={free ? S.sheets.adGearRush : S.sheets.gearRush}
+          sub={v.rushAfter > 0 ? S.sheets.adReadyAfter(rush.unit === 'min' ? S.sheets.minutes(rush.n) : S.sheets.seconds(rush.n)) : !adReady ? S.sheets.adNotLoaded : S.sheets.gearRushWhat(v.rushGoods)}
+          enabled={v.rushReady && adReady}
+          noVideo={free}
+          onPress={() => void mergeActions.watchAd('gearRush')}
+        />
+      </View>
+      {/* The same reward at once for Moonstones, whatever the video's wait says (market-monetization.md 2.4): the rules say when it would do something. */}
+      {rushStones !== null ? (
+        <View style={styles.adStones}>
+          <StoneButton size="md" stones={rushStones} can={stones >= rushStones} enabled={canTakeRush} onSpend={() => void mergeActions.takeAdWithStones('gearRush')} onShort={() => useMergeUi.getState().openShop('stones')} />
+        </View>
+      ) : null}
+    </View>
+  );
   return (
     <>
-      <Card icon={icon} iconSize={52}>
+      <Card icon={icon} iconSize={52} below={rushRow}>
         <Txt size={ty.body} bold>
           {v.gearTop ? S.sheets.gearTop(ch.gear, v.gearLevel) : S.sheets.gearHead(ch.gear, v.gearLevel)}
         </Txt>
@@ -109,24 +134,6 @@ function StallBody({ c }: { c: number }) {
           </Txt>
         ) : null}
         {!v.gearTop ? <Btn label={S.sheets.levelUp} price={cost(v.gearCost)} enabled={v.cash >= v.gearCost} short={v.cash < v.gearCost && cost(v.gearCost - v.cash)} target="sheet:gear" onPress={() => mergeActions.levelGear(c)} /> : null}
-        <View style={styles.adRow}>
-          <View style={styles.adMain}>
-            <Btn
-              kind="ad"
-              label={free ? S.sheets.adGearRush : S.sheets.gearRush}
-              sub={v.rushAfter > 0 ? S.sheets.adReadyAfter(rush.unit === 'min' ? S.sheets.minutes(rush.n) : S.sheets.seconds(rush.n)) : !adReady ? S.sheets.adNotLoaded : S.sheets.gearRushWhat(v.rushGoods)}
-              enabled={v.rushReady && adReady}
-              noVideo={free}
-              onPress={() => void mergeActions.watchAd('gearRush')}
-            />
-          </View>
-          {/* The same reward at once for Moonstones, whatever the video's wait says (market-monetization.md 2.4): the rules say when it would do something. */}
-          {rushStones !== null ? (
-            <View style={styles.adStones}>
-              <StoneButton size="md" stones={rushStones} can={stones >= rushStones} enabled={canTakeRush} onSpend={() => void mergeActions.takeAdWithStones('gearRush')} onShort={() => useMergeUi.getState().openShop('stones')} />
-            </View>
-          ) : null}
-        </View>
       </Card>
       <Card icon={`art:stall-${CHAIN_IDS[c]}`} iconSize={52}>
         <Txt size={ty.body} bold>
@@ -176,7 +183,7 @@ function StallBody({ c }: { c: number }) {
 
 const styles = StyleSheet.create({
   pad: { height: 2 },
-  adRow: { flexDirection: 'row', gap: 8, alignItems: 'flex-start' },
+  adRow: { flexDirection: 'row', gap: AD_GAP, alignItems: 'flex-start' },
   adMain: { flex: 1 },
-  adStones: { width: 92 },
+  adStones: { width: AD_STONES_W },
 });

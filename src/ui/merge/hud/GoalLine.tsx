@@ -1,8 +1,10 @@
 /**
  * The goal line (spec 2.10, 4.2, M56), 20 pt on a compact phone and 26 on a roomy one: the one goal
  * the rules' `advice` names, as a pill of the tactile kit: the goal's own icon, its words, its price
- * beside a coin and the estimate ("about 20 s"), cut by a computed width (barMetrics.ts
- * `goalMetrics`), never wrapped. When the purse covers the price the pill turns green and breathes:
+ * beside a coin and the estimate ("about 20 s"), in one row fitted before it is drawn (barMetrics.ts
+ * `goalMetrics`), never wrapped: the goal is read whole at a smaller size, the estimate goes first,
+ * and only under the smallest size do the words end, after a whole word (a screen reader is always
+ * told the whole goal with its estimate). When the purse covers the price the pill turns green and breathes:
  * "you can buy this now" is read without reading. A tap opens the sheet that buys it, or the place
  * it names (the Lantern Gate, the Season scroll, the ticket); a Basket goal arms the good to sell
  * (tap-tap, 2.5). Nothing is shown when the rules name nothing. Owned by the bars package (BARS, 7a).
@@ -138,7 +140,8 @@ export function GoalLine({ layout }: { layout: MergeLayout }) {
       onPressIn={pressIn}
       onPress={() => openGoal(v)}
       accessibilityRole="button"
-      accessibilityLabel={[words, v.costText, can ? S.hud.affordable : m.showEst ? est : ''].filter(Boolean).join(', ')}
+      // The whole goal, whatever the line had room for: its words, its price, and "ready" or the estimate.
+      accessibilityLabel={[words, v.costText, can ? S.hud.affordable : est].filter(Boolean).join(', ')}
       // Upward only: the stall fronts start right under the goal line and keep every point of their own
       // (on a phone native hit testing would hand a downward slop the top of every awning).
       hitSlop={{ top: 6, bottom: 0 }}
@@ -149,7 +152,7 @@ export function GoalLine({ layout }: { layout: MergeLayout }) {
         <View {...ref} style={styles.row}>
           <MergeIcon icon={goalIcon(v)} size={m.icon} style={styles.icon} />
           <Text allowFontScaling={false} numberOfLines={1} ellipsizeMode="tail" style={[styles.words, { fontSize: m.font, maxWidth: m.wordsW, color: tone ? tone.textEdge : POP.paper }]}>
-            {words}
+            {m.words}
           </Text>
           {v.costText ? (
             <View style={styles.price}>

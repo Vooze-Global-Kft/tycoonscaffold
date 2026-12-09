@@ -6,10 +6,13 @@
  * soft crumple and `onDenied` (where a caller offers the way out: the shop, say).
  *
  * - `price`: an icon and a figure after the label (coins, Moonstones, or the store's price string);
- * - `sub`: a second, smaller line (what it gives, when it is ready);
+ * - `sub`: a second, smaller line (what it gives, when it is ready): two lines as a rule, and a
+ *   third or a fourth before a word of it is lost (./buttonMetrics.ts `SUB_LINES`);
  * - `pulse`: a slow breath, for the one thing to do on a screen; `shine`: a light crossing the face
  *   now and then. Both stop with the component (nothing invisible animates).
  * At least 44 pt tall with its lip (`md`); `sm` is for rows inside cards and keeps a 44 pt hit slop.
+ * A button that hugs its content (`hug`) is never under 44 pt wide, whatever its label. The sizes
+ * are the plain numbers of ./buttonMetrics.ts, with their tests.
  * Text is sized by hand from the font scale (never scaled by the system) and shrinks to fit.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -20,6 +23,7 @@ import { MergeIcon } from '../art/MergeIcon';
 import { barScale } from '../hud/barMetrics';
 import { useFontScale } from '../hud/fontScale';
 import { appeared, armPress, disarmed, type ArmState } from './arm';
+import { FACE_PAD, HIT_SLOP, SUB_LINES, TOUCH_MIN, buttonFont, faceHeight, iconSize as iconSizeOf, labelRoom, subFont } from './buttonMetrics';
 import { denied, pressIn } from './feel';
 import { Body, PopText, displayWidth } from './PopText';
 import { DEPTH, EDGE, POP, RADIUS, TONES, fade, type PopSize, type Tone } from './tokens';
@@ -28,10 +32,6 @@ import { DEPTH, EDGE, POP, RADIUS, TONES, fade, type PopSize, type Tone } from '
 export function usePopScale(): number {
   return barScale(useFontScale());
 }
-
-const FACE_H: Record<PopSize, number> = { lg: 50, md: 41, sm: 31 };
-const FONT: Record<PopSize, number> = { lg: 20, md: 16.5, sm: 13.5 };
-const ICON: Record<PopSize, number> = { lg: 28, md: 22, sm: 18 };
 
 /** Where a press landed, in window points. */
 export interface PressPoint {
@@ -54,7 +54,7 @@ export interface PopButtonProps {
   target?: string | null;
   pulse?: boolean;
   shine?: boolean;
-  /** Hug its content instead of filling the row. */
+  /** Hug its content instead of filling the row (never under 44 pt wide). */
   hug?: boolean;
   style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
@@ -93,12 +93,13 @@ export function PopButton({ label, sub, icon, price, tone = 'gold', size = 'md',
   const faceStyle = useAnimatedStyle(() => ({ transform: [{ translateY: p.value * depth }] }));
   const wrapStyle = useAnimatedStyle(() => ({ transform: [{ scale: breath.value * (1 - 0.025 * p.value) }] }));
 
-  const font = Math.round(FONT[size] * k * 2) / 2;
-  const iconSize = Math.round(ICON[size] * Math.min(1.15, k));
-  const pad = size === 'sm' ? 10 : 14;
+  const font = buttonFont(size, k);
+  const iconSize = iconSizeOf(size, k);
+  const pad = FACE_PAD[size];
+  const slop = HIT_SLOP[size];
   // The room the label may take: the face's width less its padding, the icon and the price.
   const priceW = price ? (price.icon ? iconSize * 0.9 + 3 : 0) + displayWidth(price.text, font) + 12 : 0;
-  const room = w > 0 ? Math.max(40, w - 2 * pad - 2 * EDGE - (icon ? iconSize + 6 : 0) - priceW - 6) : undefined;
+  const room = w > 0 ? labelRoom(w, size, k, !!icon, priceW) : undefined;
   const onLayout = (e: LayoutChangeEvent) => {
     const next = Math.round(e.nativeEvent.layout.width);
     if (next !== w) setW(next);
@@ -122,14 +123,14 @@ export function PopButton({ label, sub, icon, price, tone = 'gold', size = 'md',
             onDenied?.();
           }
         }}
-        hitSlop={size === 'sm' ? { top: 6, bottom: 6 } : undefined}
+        hitSlop={slop > 0 ? { top: slop, bottom: slop } : undefined}
         accessibilityRole="button"
         accessibilityState={{ disabled: !enabled }}
         accessibilityLabel={accessibilityLabel ?? [label, price?.text, sub].filter(Boolean).join(', ')}
         style={{ paddingBottom: depth }}
       >
         <View pointerEvents="none" style={[styles.lip, { top: depth, borderRadius: r, backgroundColor: t.lip }]} />
-        <Animated.View style={[styles.face, { minHeight: Math.round(FACE_H[size] * Math.max(1, k * 0.96)), borderRadius: r, backgroundColor: t.face, paddingHorizontal: pad }, faceStyle]}>
+        <Animated.View style={[styles.face, { minHeight: faceHeight(size, k), borderRadius: r, backgroundColor: t.face, paddingHorizontal: pad }, faceStyle]}>
           <View pointerEvents="none" style={[styles.gloss, { backgroundColor: fade(t.lift, 0.7) }]} />
           <View pointerEvents="none" style={styles.glint} />
           <View style={styles.row}>
@@ -147,7 +148,7 @@ export function PopButton({ label, sub, icon, price, tone = 'gold', size = 'md',
             ) : null}
           </View>
           {sub ? (
-            <Body size={Math.round(11 * k * 2) / 2} color={enabled && tone !== 'night' ? t.textEdge : POP.paperSoft} strong center lines={2} style={styles.sub}>
+            <Body size={subFont(k)} color={enabled && tone !== 'night' ? t.textEdge : POP.paperSoft} strong center lines={SUB_LINES} style={styles.sub}>
               {sub}
             </Body>
           ) : null}
@@ -297,7 +298,7 @@ export function PopSquare({ children, icon, tone = 'night', size = 40, onPress, 
 
 const styles = StyleSheet.create({
   fill: { alignSelf: 'stretch' },
-  hug: { alignSelf: 'center' },
+  hug: { alignSelf: 'center', minWidth: TOUCH_MIN },
   lip: { position: 'absolute', left: 0, right: 0, bottom: 0, borderWidth: EDGE, borderColor: POP.ink },
   face: { borderWidth: EDGE, borderColor: POP.ink, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', paddingVertical: 3 },
   square: { paddingVertical: 0 },

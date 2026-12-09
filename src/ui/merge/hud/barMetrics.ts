@@ -11,7 +11,8 @@
  * bar is narrow, in this order: the season chip shortens to its count ("2/5"), then hides; then the
  * Loyalty Card's chip shortens to its picture, then hides; the purse never does
  * (docs/design/market-round2.md 5.1: room goes to the pills, the menu, the gift bag, the card's
- * chip, and the season chip takes what is left).
+ * chip, and the season chip takes what is left). The goal line gives way in an order of its own
+ * (`goalMetrics`): a smaller size, then its estimate, and only under 9 pt its last words, whole.
  *
  * Pure: no React, no react-native. Owned by the bars package (BARS, 7a). Tested in barMetrics.test.ts.
  */
@@ -52,6 +53,33 @@ export function textWidth(text: string, font: number, bold = false): number {
 export type Measure = (text: string, font: number) => number;
 /** A display-face width when no font metrics are at hand (tests, a game without the font): generous. */
 export const guessDisplay: Measure = (text, font) => Math.ceil(textWidth(text, font, true) * 1.16);
+
+/**
+ * The width of `text` at `size` pt in a display face whose own advances are known (`advances`: em
+ * a glyph, read from the font file into src/generated/activeGame.ts), with `spacing` pt between
+ * glyphs: what the kit measures with (pop/PopText.tsx `displayWidth`) and so what the bars are laid
+ * out by on a phone. A glyph the table lacks ("/", a symbol), and every glyph without a table, is a
+ * generous guess.
+ */
+export function advanceWidth(advances: Readonly<Record<string, number>> | null | undefined, text: string, size: number, spacing = 0): number {
+  let em = 0;
+  let n = 0;
+  for (const ch of text) {
+    em += advances?.[ch] ?? (ch === ' ' ? 0.26 : /[A-Z0-9]/.test(ch) ? 0.72 : 0.66);
+    n++;
+  }
+  return Math.ceil(em * size + Math.max(0, n - 1) * spacing);
+}
+
+/**
+ * The kit's fit (pop/PopText.tsx `fitDisplay`): the largest size up to `size`, in half points and
+ * never under `min`, at which a text that is `w` wide at `size` is at most `room` wide. At `min` a
+ * text may still be too wide: then it is the caller that gave it too little room.
+ */
+export function fitSize(w: number, room: number, size: number, min = 8): number {
+  if (w <= room || w <= 0) return size;
+  return Math.max(min, Math.floor(((size * room) / w) * 2) / 2);
+}
 
 // ----------------------------------------------------------------------------- the top bar
 
@@ -224,41 +252,115 @@ export function topBarMetrics(w: number, h: number, fontScale: number, purseText
 // ----------------------------------------------------------------------------- the goal line
 
 export interface GoalMetrics {
+  /** The one size of the line's three texts: the size the font scale asks for, or the largest under it that holds them. */
   font: number;
   /** The pill the goal sits in: its height and top inside the line. */
   pillH: number;
   pillTop: number;
-  /** The icon before the words. */
+  /** The icon before the words (1.35 of the font: a fitted line is drawn as a line of a smaller font scale is, picture and all). */
   icon: number;
-  /** The words' width (cut with an ellipsis past it), the price's and the estimate's. */
+  /** The words as drawn: whole, or (only under the smallest size) cut after a whole word, with an ellipsis. */
+  words: string;
+  /** False only when `words` is that cut form. */
+  whole: boolean;
+  /** The words' width, the price's and the estimate's. */
   wordsW: number;
   priceW: number;
   estW: number;
-  /** Whether the estimate is shown (dropped first when the line is too narrow for words of 80 pt). */
+  /** Whether the estimate is shown (it goes before the words are drawn much smaller, and before a word is lost). */
   showEst: boolean;
   /** The whole pill's width, centred in the line. */
   w: number;
 }
 
-/** The goal line's parts at width `w` and height `h`: an icon, the words, then the price, then "about 20 s"; the words shrink first (2.10). */
+/** The goal's words are never drawn under this size (pt): where they are still too long there, they end after a whole word. */
+export const GOAL_FONT_MIN = 9;
+/** The estimate stays while the line keeps this share of the size the font scale asks for; a line that would be smaller gives the estimate up first. */
+export const GOAL_EST_KEEP = 0.8;
+/**
+ * The goal line's three texts are the system face at three weights (words 800, the price 900, the
+ * estimate 600). Measured in the web preview's face over every goal, price and estimate the content
+ * can produce, the per-glyph estimate `textWidth` is up to 1.4 %, 11 % and 5 % short of them, so the
+ * goal line measures each with a margin of its own.
+ */
+const GOAL_WORDS_EM = 1.03;
+const GOAL_PRICE_EM = 1.12;
+const GOAL_EST_EM = 1.06;
+/** The pill's side: its padding and its edge (GoalLine.tsx `styles.pill`). */
+const GOAL_PAD = 11;
+
+/** The mark a cut form ends on (the one the system draws when it cuts a line itself). */
+const ELLIPSIS = '…';
+
+/** The words' width at the goal line's weight; an ellipsis (a full em in a heavy face, 0.7 in `textWidth`) counts whole. */
+const goalWordsWidth = (text: string, font: number) => Math.ceil(textWidth(text, font, true) * GOAL_WORDS_EM) + (text.endsWith(ELLIPSIS) ? Math.ceil(font * 0.3) : 0) + 2;
+
+/**
+ * `words` ended after a whole word so that, with an ellipsis, they are at most `room` wide by
+ * `width`: never in the middle of a word, and never ending on a colon, a comma or a dot between
+ * words. The first word alone when not even two fit.
+ */
+export function cutAtWord(words: string, room: number, width: (text: string) => number): string {
+  const parts = words.split(' ').filter(Boolean);
+  const form = (n: number) => {
+    let kept = parts.slice(0, n);
+    // A mark standing alone between words ("·", a dash) is not a word to end on.
+    while (kept.length > 1 && /^[:;,.·|\/–—-]+$/.test(kept[kept.length - 1])) kept = kept.slice(0, -1);
+    return `${kept.join(' ').replace(/[:;,.·]+$/, '')}${ELLIPSIS}`;
+  };
+  for (let n = parts.length - 1; n > 1; n--) {
+    const cut = form(n);
+    if (width(cut) <= room) return cut;
+  }
+  return parts.length > 1 ? form(1) : words;
+}
+
+/**
+ * The goal line's parts at width `w` and height `h`: an icon, the words, then the price, then
+ * "about 20 s", in one row of one font size, fitted before anything is drawn (2.10; the lead's
+ * ruling S8 on the review of round two: a goal is read whole, never ended in the middle of a word):
+ *  1. everything at the size the font scale asks for;
+ *  2. else everything at the largest smaller size, down to GOAL_EST_KEEP of the asked size;
+ *  3. else without the estimate, at the largest size that holds the words and the price, down to
+ *     GOAL_FONT_MIN;
+ *  4. else, at GOAL_FONT_MIN and without the estimate, the words end after a whole word (`cutAtWord`).
+ * At 360 pt and wider every goal Lantern Row's content can produce stops at 1 to 3 (barMetrics.test.ts).
+ */
 export function goalMetrics(w: number, h: number, fontScale: number, words: string, price: string, est: string, chevron: number): GoalMetrics {
   const scale = barScale(fontScale);
   const pillH = h - 2;
   const pillTop = 1;
-  const font = Math.min(Math.round(12 * scale * 10) / 10, Math.floor(((pillH - 2) / LINE_EM) * 10) / 10);
-  const icon = Math.min(pillH - 2, Math.round(font * 1.35));
-  const sep = 10;
-  const priceW = price ? textWidth(price, font, true) + icon + sep + 2 : 0;
-  let estW = est ? textWidth(est, font) + sep : 0;
-  const pad = 10;
-  const room = w - 2 * BAR_GUTTER - 2 * pad - icon - 4 - chevron;
+  const want = Math.min(Math.round(12 * scale * 10) / 10, Math.floor(((pillH - 2) / LINE_EM) * 10) / 10);
+  const iconAt = (f: number) => Math.min(pillH - 2, Math.round(f * 1.35));
+  // The row inside the pill: the icon and its gap, the words, the price, the estimate, the chevron and its gap.
+  const roomAt = (f: number) => w - 2 * BAR_GUTTER - 2 * GOAL_PAD - iconAt(f) - 4 - chevron - 2;
+  // The price: its gap, the coin (0.8 of the icon), the figure. The estimate: " · " and its words.
+  const priceAt = (f: number) => (price ? Math.ceil(textWidth(price, f, true) * GOAL_PRICE_EM) + iconAt(f) + 12 : 0);
+  const estAt = (f: number) => (est ? Math.ceil(textWidth(est, f) * GOAL_EST_EM) + Math.ceil(f * 0.85) : 0);
+  const fits = (f: number, withEst: boolean) => goalWordsWidth(words, f) + priceAt(f) + (withEst ? estAt(f) : 0) <= roomAt(f);
+  /** The largest size from `want` down to `min` (in half points under `want`) that fits, or 0. */
+  const largest = (min: number, withEst: boolean) => {
+    if (fits(want, withEst)) return want;
+    for (let f = Math.ceil(want * 2 - 1) / 2; f >= min - 1e-9; f -= 0.5) if (fits(f, withEst)) return f;
+    return 0;
+  };
+  const floor = Math.min(want, GOAL_FONT_MIN);
   let showEst = !!est;
-  if (showEst && room - priceW - estW < 80) {
+  let font = showEst ? largest(Math.max(floor, want * GOAL_EST_KEEP), true) : 0;
+  if (!font) {
     showEst = false;
-    estW = 0;
+    font = largest(floor, false);
   }
-  const wordsW = Math.max(0, Math.min(textWidth(words, font, true) + 2, room - priceW - estW));
-  return { font, pillH, pillTop, icon, wordsW, priceW, estW, showEst, w: Math.min(w - 2 * BAR_GUTTER, 2 * pad + icon + 4 + wordsW + priceW + estW + chevron) };
+  let shown = words;
+  if (!font) {
+    font = floor;
+    shown = cutAtWord(words, roomAt(font) - priceAt(font), (t) => goalWordsWidth(t, font));
+  }
+  const icon = iconAt(font);
+  const priceW = priceAt(font);
+  const estW = showEst ? estAt(font) : 0;
+  const wordsW = Math.max(0, Math.min(goalWordsWidth(shown, font), roomAt(font) - priceW - estW));
+  return { font, pillH, pillTop, icon, words: shown, whole: shown === words, wordsW, priceW, estW, showEst, w: Math.min(w - 2 * BAR_GUTTER, 2 * GOAL_PAD + icon + 4 + wordsW + priceW + estW + chevron + 2) };
 }
 
 // ----------------------------------------------------------------------------- the bottom row

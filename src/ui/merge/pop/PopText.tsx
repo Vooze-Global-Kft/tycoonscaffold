@@ -17,6 +17,7 @@ import { memo, type ReactNode } from 'react';
 import { Platform, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { baseGame, displayFontMetrics, gameAssets } from '../../../config/game';
 import { DISPLAY_FONT } from '../../theme';
+import { advanceWidth, fitSize } from '../hud/barMetrics';
 import { POP } from './tokens';
 
 const HAS_FONT = Boolean(baseGame.theme.displayFont && gameAssets[baseGame.theme.displayFont]);
@@ -27,23 +28,14 @@ export const DISPLAY_LINE = Math.max(1.1, Math.min(1.3, displayFontMetrics?.line
 
 const NO_SELECT = (Platform.OS === 'web' ? { userSelect: 'none' } : {}) as TextStyle;
 
-/** The width of `text` at `size` pt in the display face (the font's advances; a generous guess for an unknown glyph). */
+/** The width of `text` at `size` pt in the display face (the font's advances; a generous guess for an unknown glyph): the pure rule of hud/barMetrics.ts with this game's font. */
 export function displayWidth(text: string, size: number, spacing = 0): number {
-  const adv = displayFontMetrics?.advances;
-  let em = 0;
-  let n = 0;
-  for (const ch of text) {
-    em += adv?.[ch] ?? (ch === ' ' ? 0.26 : /[A-Z0-9]/.test(ch) ? 0.72 : 0.66);
-    n++;
-  }
-  return Math.ceil(em * size + Math.max(0, n - 1) * spacing);
+  return advanceWidth(displayFontMetrics?.advances, text, size, spacing);
 }
 
-/** The largest size up to `size` (never under `min`) at which `text` is at most `width` wide. */
+/** The largest size up to `size` (never under `min`) at which `text` is at most `width` wide: the pure rule `fitSize` of hud/barMetrics.ts with this game's font. */
 export function fitDisplay(text: string, width: number, size: number, min = 8, spacing = 0): number {
-  const w = displayWidth(text, size, spacing);
-  if (w <= width || w <= 0) return size;
-  return Math.max(min, Math.floor(((size * width) / w) * 2) / 2);
+  return fitSize(displayWidth(text, size, spacing), width, size, min);
 }
 
 export interface PopTextProps {

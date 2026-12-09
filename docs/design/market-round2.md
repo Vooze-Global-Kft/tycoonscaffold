@@ -805,12 +805,36 @@ like the shared store's, for the sentences above).
   started or when the card is off. A tap opens the card's screen. Flight key `loyalty`.
 - Room is given in this order (M35's rule, extended): the purse and the Moonstones never give way;
   then the menu; then the gift bag while boxes wait; then the card's chip; the season chip takes
-  what is left. Once the card has started the season chip shows only on bars of 412 pt and more,
-  without the gift bag; under that, the Festival's count is on the banner in the street and the
-  Season tile opens the scroll. Measured: with a seven-character purse or four-digit Moonstones the
+  what is left. Once the card has started the season chip shows only where both chips fit, without
+  the gift bag. Measured with the game's own font, with the shortest purse and Moonstones, at font
+  scale 1 (`barMetrics.test.ts` pins these widths): on the roomy bar (46 pt: every tall phone) from
+  417 pt (414 to 418 by the figures of the Festival's count), so a tall 412 pt phone never shows
+  it once the card has started; on the compact bar (40 pt: a short, wide phone such as 412 x 732)
+  from 395 pt (392 to 396). At font scale 1.15 the roomy bar needs 438 pt and at 1.3 459 pt;
+  a five-character purse with three-digit Moonstones needs 432 pt; beside the gift bag, 461 pt.
+  Under those widths the Festival's count is on the banner in the street and the Season tile opens
+  the scroll. Also measured: with a seven-character purse or four-digit Moonstones the
   chip is short at 360 to 390 pt and, beside the bag, short or absent; at font scale 1.3 the full
   form never fits. That is why two things always say "rewards wait" whatever the chip does: the
   Shop tile's badge (5.6) and the card's own line in the Shop's Offers.
+- **The goal line under the bar is read whole** (`hud/GoalLine.tsx`, laid out by `goalMetrics` of
+  `hud/barMetrics.ts`; it restates `market-design.md` 4.1's "truncated by a computed width": still
+  one row, never wrapped). Its picture, words, price and estimate ("about 3 min") are one row of
+  one size, fitted before anything is drawn, in this order: everything at the size the font scale
+  asks for (12 pt at font scale 1; at 1.3, 12.8 pt on the compact bar and 15.6 pt on the roomy
+  one); else everything at the largest smaller size, down to 80 % of the size asked for; else
+  without the estimate, at the largest size that holds the words and the price, never under 9 pt;
+  and only where the words are too long even there do they end after a whole word, with an
+  ellipsis (never inside a word, never on a colon). The picture is 1.35 of the size drawn. At
+  360 pt and wider every goal the content can produce is whole, on both bars and at every font
+  scale: the longest, "The board is full: sell a Thousand-Thread Board in the Basket" (61 letters;
+  on a board that is stuck the rules name a tier 8 first), stands at 9 pt at 360 pt, 9.5 at 375
+  and 10 at 390; "Noodles gear level 16", 1.49M and "about 4 min", which stood as "Noodles gear
+  le…" at 390 x 844 and font scale 1.3, stand whole at 13 pt. `barMetrics.test.ts` makes all 153
+  goals from the game's own names and limits and pins this. The widths are the bars' estimate with
+  a margin for each weight (3 % for the words, 12 % for the price, 6 % for the estimate), measured
+  against the web preview's face. A screen reader is told the whole goal with its price and its
+  estimate, whatever the line had room for.
 
 ### 5.2 A filled ticket, and how the card is first met
 
@@ -844,14 +868,22 @@ pill of its own for what is claimed to fly to (`loyalty:stones`).
    times. No purchase marks it."
 2. The summary plate: "Card n", the marks, the meter to the next reward and how many marks it needs,
    "You hold n." Lucky Sparks, and its ONE button: a jade **Claim** that says what it gives, while
-   `waiting` is above 0; on a full card with nothing left to claim, **Next card**.
+   `waiting` is above 0; on a full card with nothing left to claim, **Next card**, in the same
+   place. On a full card the line under the meter reads "This card is full." and, in the same
+   paragraph, what Next card does (below), whichever of the two buttons stands under it.
 3. Under the heading "Next": the next three rewards as rows (none on a full card).
 4. The Moon Card's block (while this card has none and the product is sold): the sentence of 3.2
    (the rules' figures), the price button, and the small line "Kept with this game on this phone.
    It cannot be restored after a reinstall or on a new phone."; while a purchase waits, "Waiting for
    the store's answer. Nothing is added until it confirms. Keep the game on this phone until it
-   arrives." instead of the button. With its Moon Card: "This card has its Moon Card." (and a banked
-   one: "One Moon Card is kept for your next card.").
+   arrives." instead of the button. The rules refuse a Buy per product, so a purchase made for an
+   EARLIER card holds this card's button back too: where the purchase that waits is an earlier
+   card's and none was made for this card (`paidView.waiting`, `cardView.standing` 0,
+   `cardView.standingEarlier` above 0), the sentence in the button's place is "A Moon Card bought
+   for an earlier card is waiting for the store's answer. When it arrives it pays that card's whole
+   Moon side. This card's own can be bought later." (no clock; once the wait is over the block is
+   the ordinary sale form with the quiet line of 5.5). With its Moon Card: "This card has its Moon
+   Card." (and a banked one: "One Moon Card is kept for your next card.").
 5. Under the heading "The whole card": the thirty rewards as rows under two column heads, "Free"
    and "With the Moon Card": the marks it stands at and each side's amounts. A side the player holds
    says nothing until it is reached, then "Ready", then "Claimed". The Moon side does so only on a
@@ -865,21 +897,44 @@ pill of its own for what is claimed to fly to (`loyalty:stones`).
 
 On the small phones Claim, the next three rewards and the Moon Card's price are on the first screen.
 
-**Next card** cannot be undone, so what it does is said in a line of plain text above the button
-whenever the card is full, before any press: without the Moon Card, "Next card closes this card's
-Moon side. Card 4 has its own."; with a Moon Card on its way (`cardView.standing > 0`), "A Moon Card
-bought for this card is on its way. When it arrives it pays this card's whole Moon side." The button
-is as wide as the screen (the Moon Card's price button stands in its own block, at the same size:
-neither is the larger, and neither pulses or shines). It arms on the first press ("Tap again", for
-8 s) and acts on the second; arming changes nothing but that button and is announced to a screen
-reader; its accessibility label holds the sentence in both states.
+**Next card** cannot be undone, and it stands in the very place where Claim stood a moment before
+(the plate has one button). So three things hold:
+- **Its sentence is on the screen before any press.** What Next card does is said in plain text in
+  the summary, under the meter, from the moment the card is full: already while rewards wait and
+  the button under it is still Claim, and unchanged above Next card. Without the Moon Card, "Next
+  card closes this card's Moon side. Card 4 has its own."; with a Moon Card bought for THIS card
+  on its way (`cardView.standing > 0`: the standing purchases of the Moon Card made on this card),
+  "A Moon Card bought for this card is on its way. When it arrives it pays this card's whole Moon
+  side."; else "Next card begins card 4." A purchase made for an EARLIER card that still stands
+  (`cardView.standingEarlier`) is not this card's: this sentence never reads it (the step still
+  closes this card's Moon side), and the Moon Card's block says whose purchase waits (4 above). On
+  the short phones the paragraph is set half a point smaller, so that at 360 x 640 and font scale
+  1.3 the sentence, Claim and the Moon Card's price are all on the first screen.
+- **It is quiet for 700 ms.** The button arms on the first press ("Tap again", for 8 s, counted
+  from that press) and acts on the second. A press less than 700 ms after the button appeared (it
+  took Claim's place, or the screen came up) or after it armed does nothing: the taps meant for
+  Claim never arm it, and a double tap never takes the step (three taps 120 ms apart on a full
+  card's Claim take the claim and leave the game on its card). The press rule is the kit's, a pure
+  function with its tests (`pop/arm.ts`; `ArmButton`'s `quiet`).
+- **Armed, it keeps its own gold.** The kit's armed face is jade elsewhere (5.0: jade is free,
+  collect, confirm), but jade is Claim's tone in this very place: a jade "Tap again" where the
+  jade Claim stood a moment before would read as the same button. The label "Tap again" and what
+  a screen reader is told say that it is armed.
+
+The button is as wide as the screen (the Moon Card's price button stands in its own block, at the
+same size: neither is the larger, and neither pulses or shines). Arming changes nothing but that
+button and is announced to a screen reader; its accessibility label holds the sentence in both
+states.
 
 **The moment the Moon Card is bought.** Its sentence says "405 Moonstones and 4 Lucky Sparks now",
 so after `granted` the screen calls `claimCard()` at once and shows that claim: its Moonstones fly
 to `loyalty:stones` and the toast names them ("+405 Moonstones and 4 Lucky Sparks"): the store's
 sheet closes on what the sentence promised. Bought before the first reward the toast is "This card
 has its Moon Card.", and the sentence had no "now" in it. An app killed between the two steps loses
-nothing: the Claim button holds them.
+nothing: the Claim button holds them. Only a screen that still stands does this: when the card's
+screen has gone by the time the Buy answers (5.5), nothing is claimed for the player and nothing is
+shown; the purchase's receipt says what it made ready ("It made 405 Moonstones and 4 Lucky Sparks
+ready to claim.", 5.6) and the Claim button holds it.
 
 A claim's Lucky Sparks are named in its toast; nothing flies for them. Every amount of the card
 goes through one formatter that knows one Lucky Spark from two (`S.card.amount`). Nothing about the
@@ -927,16 +982,28 @@ A pack's button calls `buyPack`. The states of a Buy, for every thing sold by qu
 - `pending`, `unconfirmed`, `failed`: the shared store's own notice is already queued.
 - While `paidView.waiting`: that product's button is slate and the line under it reads "Waiting".
 - While a purchase stands and is no longer `waiting` (after a day): the button works, and one quiet
-  line says "An earlier purchase has no answer yet. Buying again is a second purchase."
+  line says "An earlier purchase has no answer yet. Buying again is a second purchase." The line
+  stands only where the rules would take that Buy (`paidView.refusal` is null; one rule,
+  `standsQuietly`, for the Stones tab and for the card's screen): with three standing the button
+  still answers a press with the refusal's words below, and no line promises a purchase that
+  cannot be made.
 - `refused`: `notOnSale` "Not for sale right now."; `threeStand` and `waiting` "An earlier purchase
   of this is still waiting." (in a notice plate); the other reasons have no words, their button
   being slate or absent; refused with no reason: the kit's denied sound only.
 - `cancelled`: nothing. `unsaved`: "Could not save. Nothing was charged." (a notice plate).
+- **A screen that has gone.** Back works from the press until the store's sheet is up, and the
+  sheet then stands over whatever screen is there. Each screen that sells by quote knows whether
+  it still stands when its Buy answers (`shop/scope.tsx`; what it then does is one pure function,
+  `buyTold`). Gone and `granted`: no toast, no flight and no claim; it hands the purchase to its
+  receipt (`tellPaidLater(txId)`), which tells it at the next calm moment (5.6). Gone and any
+  other outcome: nothing more (the shared store's own notices still show).
 
 ### 5.6 What arrived, where to turn, the Shop tile's badge, Restore
 
 **A receipt.** A purchase answered at once shows what it gave where it was bought. One that arrives
-later (an approval, a start after the app was closed at the sheet) is told by a receipt: a plate of
+later (an approval, a start after the app was closed at the sheet), and one granted when the screen
+it was bought on had gone (5.5), is told by a receipt, so that no purchase is told by nobody. The
+receipt is a plate of
 its own at the top of the screen (`overlays/`, beside the shared store's notices): the title "Your
 purchase arrived" in the display face, the rest in the plain face (up to four lines), and under it
 "Tap to close". One plate at a time: the store's timed notices go first; a receipt shows when none
@@ -955,7 +1022,9 @@ answer) is said in a row of its own across the Stones tab, above the packs (for 
 the card's screen, above the Moon Card's block), that names the product: "Jar of Moonstones: a
 purchase that was waiting has not arrived. Nothing was added. If the store charged you, it is added
 here when the store delivers it." The row has the kit's button "OK" (`markLapsedTold`). One row a
-product.
+product. The button hugs its two letters, and a button of the kit that hugs its label is never
+under 44 pt wide, at any font scale (`pop/buttonMetrics.ts`, tested: without the rule "OK" is
+43 pt wide at the smallest font scale and 46 at font scale 1; with its hit slop it is 46 pt tall).
 
 **Settings** gains two rows. "Purchases on this phone" opens a list (a kit sheet) from `paidList`:
 every granted purchase with its date (the store's; none printed when unknown), what was bought and
@@ -984,6 +1053,10 @@ restored."
 is not listed among what the player keeps (what is in it is not the player's); `merge.paid` is
 bookkeeping. A season close moves none of them.
 
+Found while the sheets were checked (older than this round): a Festival line's good and its note
+take a second line before a word is lost. On one line each, at 360 and 375 pt and font scale 1.3,
+they stood cut ("Lantern Noodle…", "Once the Noodles sta…").
+
 ### 5.8 A price in Moonstones says what it is in money
 
 Moonstones can be bought, so with every price in Moonstones (the pouches, the Lucky Sparks, a
@@ -999,10 +1072,37 @@ the store's currency code (it knows currencies without cents); where the device 
 figure is not shown; never a hand-placed symbol or a fixed number of decimals. It stands on a line
 of its own under the Moonstone button, across the tile or the row (never inside the button: a
 small button has 63 pt), also while the button is slate, and it ends the button's accessibility
-label ("30 Moonstones, about $0.37"). `views.test.ts` holds the eight figures below at the listed
+label ("30 Moonstones, about $0.37"). The line is fitted to the button's measured width and is
+never cut (`moneyLine` in `shop/views.ts`, tested): the amount does not wrap (the platform writes
+it with a no-break space), so one wider than its room is set smaller, down to 8.5 pt, and one that
+does not fit even there takes a third row, broken at its own space. A twelve-character amount
+("TZS 9,900.00") is whole in a three-tile row at 360 pt and font scale 1.3.
+`views.test.ts` holds the eight figures below at the listed
 prices, and nothing with no price. At the listed prices: 30 is about $0.37, 100 $1.24, 320 $3.96,
 15 $0.19, 60 $0.74, 4 $0.05, 6 $0.07, 10 $0.12. To check on a phone before a submission: that the
 store build's JavaScript engine has the currency formatter.
+
+**On a sheet, the video's button beside that price is read whole** (the stall's and the ticket's
+sheets; the buttons are older than this round). The two stand in one row: the Moonstone button
+92 pt wide, the video's button the rest. In the stall's sheet the row stands under the gear's
+picture and sentences, the card's whole width (`Card`'s `below` in `sheets/parts.tsx`): beside the
+picture the video's button was 145 pt wide on a 360 pt phone, where "Watch ad: gear rush" was cut
+even at the kit's smallest size (8 pt) and its second line after two lines. Now the label is
+fitted whole, at 12 pt and more from 360 pt up, and a kit button's second line takes a third line
+where two cannot hold it, with a fourth in reserve (`SUB_LINES` in `pop/buttonMetrics.ts`): the
+ticket's "Fills the cheapest open line; the last line is yours to bring." takes three at 360 pt
+and font scale 1.3 (it was cut after two), and no second line of the two buttons needs more than
+three from 360 pt up. (The first rule of this section stands for the screens of this round: a
+new sentence is still written as plain text beside its button. These two are round one's, kept
+where they were and made whole.) A sheet's title is fitted to the room its header has on this
+phone (it was fitted to 280 pt whatever the phone: "The badger's tic…" at 360 pt and font scale
+1.3). The sums are plain numbers with their tests (`sheets/metrics.ts`, `sheets/metrics.test.ts`):
+every label and every second line of the two buttons and every sheet's title, at 320 to 430 pt and
+font scale 0.85 to 2. A label is measured with the game's own font; a second line, set in the
+phone's face, is counted a fifth wider than the bars' width guess, which is itself pinned against
+the web preview's face. Found on the way, in the same kit sheet: the Ladder Book's odds sheet now
+stands over the whole screen (it was laid out inside the book's scrolling page and stood at that
+page's bottom: below the screen's edge on a small phone).
 
 ### 5.9 What a screen reader is told (all in `strings.ts`)
 
@@ -1010,7 +1110,10 @@ The chip: "Loyalty Card: 34 of 60 marks to the next reward. Opens the card." / "
 rewards wait. Opens the card." / "Loyalty Card: this card is full. Opens the card." A row: "Reward
 7, at 270 marks. Free: 4 Moonstones, claimed. With the Moon Card: 35 Moonstones, locked." (the
 states: not reached, ready, claimed; locked). Claim: "Claim 8 Moonstones and 1 Lucky Spark." The
-summary reads its meter's figures. A receipt is an alert whose label ends "Tap to close". A
+summary reads its meter's figures; on a full card the paragraph under the meter is read as Next
+card's sentence alone (the plate's top has said that the card is full). Next card: "Next card. Next
+card closes this card's Moon side. Card 2 has its own."; armed, "Tap again. Next card. ..." with
+its sentence, and arming is announced. A receipt is an alert whose label ends "Tap to close". A
 Moonstone price: "30 Moonstones, about $0.37".
 
 ### 5.10 Preview switches (web only)
@@ -1021,10 +1124,15 @@ Moonstone price: "30 Moonstones, about $0.37".
 `&moonpack=<n>` (its contents, 0 to the cap; it starts it), `&paid=waiting[:<productId>]` (a waiting
 quote made now; default the Moon Pack), `&paid=late[:pack|moonPack|moonCard|moonCardLeft|
 moonCardKept]` (an unseen receipt; default the largest pack), `&paid=old[:<productId>]` (a quote
-that turned old), `&currency=EUR` (the simulated store's prices in that code), `&sheet=purchases`,
-and `&sheet=shop:stones` as before, so every state can be looked at without playing to it (the
-simulated store can only grant at once). `&offer=0` keeps the starter offer away as before; nothing
-of this round opens by itself.
+that turned old), `&paid=standing[:<productId>]` (one that waits since 30 hours: its button works
+again; three of one product: a fourth Buy is refused), `&paid=earlier[:standing]` (a Moon Card
+bought on this card whose answer is still out, and the card then left with Next card: the card
+that began says whose purchase waits), `&currency=EUR` (the simulated store's prices in that
+code; `&currency=TZS:2500` for a long amount), `&sheet=purchases`, and `&sheet=shop:stones` as
+before, so every state can be looked at without playing to it. The simulated store grants at once
+unless `&buy=` says how it answers: `&buy=slow` reads its list for 4 s first (time to leave the
+screen a Buy was pressed on, 5.5); the other answers are listed in the head of `sheets/dev.web.ts`.
+`&offer=0` keeps the starter offer away as before; nothing of this round opens by itself.
 
 ---
 

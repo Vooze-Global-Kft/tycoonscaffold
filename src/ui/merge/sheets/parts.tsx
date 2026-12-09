@@ -6,7 +6,8 @@
  *   because uiState holds one `sheet`. Nothing animates once it is closed: it unmounts.
  * - `useType`: font sizes by hand from the font scale (text has allowFontScaling={false}, so the
  *   1.3 check of 10.1 is what the phone shows).
- * - `Txt` (running text), `Card` (a plate with a lip, an icon on its left), `Btn` (the kit's button:
+ * - `Txt` (running text), `Card` (a plate with a lip, an icon on its left, and `below` it what
+ *   needs the card's whole width), `Btn` (the kit's button:
  *   gold with a coin and its price for a purchase, sky with the video mark for a rewarded ad, night
  *   for a plain one; slate when it cannot be done, and when coins are what is missing a press leads
  *   to the Shop's coin pouches), `Pill` (a small ribbon).
@@ -25,9 +26,10 @@ import { useFontScale } from '../hud/fontScale';
 import { PopButton, PopSquare, type PressPoint } from '../pop/PopButton';
 import { Flag, Plate } from '../pop/PopPanel';
 import { PopText } from '../pop/PopText';
-import { EDGE, POP, fade, type Tone } from '../pop/tokens';
+import { POP, fade, type Tone } from '../pop/tokens';
 import { S } from '../strings';
 import { useMergeUi } from '../uiState';
+import { CARD_GAP, CARD_PAD, COMPACT_UNDER, HEADER_GAP, HEADER_PAD, HEAD_CLOSE, HEAD_ICON, PANEL_EDGE, SHEET_PAD, sheetType, titleRoom } from './metrics';
 
 /** On the web a drag that starts over sheet text must not select it (phones never select). */
 export const NO_SELECT = (Platform.OS === 'web' ? { userSelect: 'none' } : {}) as ViewStyle;
@@ -56,9 +58,8 @@ export function useType() {
   const fs = useFontScale();
   const { height } = useWindowDimensions();
   const k = barScale(fs);
-  const compact = height < 740;
-  const s = (n: number) => Math.round(n * k * (compact ? 0.95 : 1) * 2) / 2;
-  return { k, compact, title: s(18), body: s(14), small: s(12), tiny: s(11), big: s(17) };
+  const compact = height < COMPACT_UNDER;
+  return { k, compact, ...sheetType(k, compact) };
 }
 
 /** Text of the sheets: never scaled by the system (sized by `useType`), ink of the palette. */
@@ -70,16 +71,34 @@ export function Txt({ children, size, color = INK.text, bold, lines, style, cent
   );
 }
 
-/** A block of a sheet: a plate of the kit with its lip, an optional icon on the left. */
-export function Card({ children, icon, iconSize = 44, style }: { children: ReactNode; icon?: string; iconSize?: number; style?: StyleProp<ViewStyle> }) {
-  return (
-    <Plate color={POP.card} lip={POP.cardDeep} depth={4} radius={15} style={style} inner={styles.card}>
+/**
+ * A block of a sheet: a plate of the kit with its lip, an optional icon on the left with the
+ * card's sentences and buttons beside it. `below`: what stands under both, the card's whole width
+ * (a row of two buttons needs it: beside the picture an ad button is too narrow for its words on a
+ * 360 pt phone, ./metrics.ts).
+ */
+export function Card({ children, icon, iconSize = 44, style, below }: { children: ReactNode; icon?: string; iconSize?: number; style?: StyleProp<ViewStyle>; below?: ReactNode }) {
+  const row = (
+    <>
       {icon ? (
         <View style={[styles.cardIcon, { width: iconSize }]}>
           <MergeIcon icon={icon} size={iconSize} />
         </View>
       ) : null}
       <View style={styles.cardBody}>{children}</View>
+    </>
+  );
+  if (!below) {
+    return (
+      <Plate color={POP.card} lip={POP.cardDeep} depth={4} radius={15} style={style} inner={styles.card}>
+        {row}
+      </Plate>
+    );
+  }
+  return (
+    <Plate color={POP.card} lip={POP.cardDeep} depth={4} radius={15} style={style} inner={styles.cardStack}>
+      <View style={styles.cardRow}>{row}</View>
+      {below}
     </Plate>
   );
 }
@@ -144,7 +163,7 @@ interface SheetProps {
  */
 export function MergeSheet({ visible, onClose, title, icon, children, footer }: SheetProps) {
   const ty = useType();
-  const { height } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   useOverlay(visible);
   const [mounted, setMounted] = useState(visible);
@@ -174,7 +193,7 @@ export function MergeSheet({ visible, onClose, title, icon, children, footer }: 
   const panelStyle = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }] }));
   const dimStyle = useAnimatedStyle(() => ({ opacity: dim.value }));
   if (!mounted) return null;
-  const iconSize = 46;
+  const iconSize = HEAD_ICON;
   return (
     <View style={[StyleSheet.absoluteFill, NO_SELECT]} pointerEvents={visible ? 'box-none' : 'none'}>
       <Animated.View style={[StyleSheet.absoluteFill, styles.dim, dimStyle]}>
@@ -189,10 +208,11 @@ export function MergeSheet({ visible, onClose, title, icon, children, footer }: 
                 <MergeIcon icon={icon} size={iconSize} />
               </View>
             ) : null}
-            <PopText size={ty.title} align="left" style={styles.title} fit={280}>
+            {/* Fitted to the room this phone's header has (it was fitted to 280 pt: "The badger's tic…" on a 360 pt phone at a large font scale). */}
+            <PopText size={ty.title} align="left" style={styles.title} fit={titleRoom(width, !!icon)}>
               {title}
             </PopText>
-            <PopSquare label={S.sheets.close} tone="ember" size={36} onPress={onClose}>
+            <PopSquare label={S.sheets.close} tone="ember" size={HEAD_CLOSE} onPress={onClose}>
               <View style={styles.cross}>
                 <View style={[styles.crossBar, { transform: [{ rotate: '45deg' }] }]} />
                 <View style={[styles.crossBar, { transform: [{ rotate: '-45deg' }] }]} />
@@ -228,21 +248,24 @@ const styles = StyleSheet.create({
     backgroundColor: POP.panel,
     borderTopLeftRadius: 22,
     borderTopRightRadius: 22,
-    borderWidth: EDGE + 0.5,
+    borderWidth: PANEL_EDGE,
     borderBottomWidth: 0,
     borderColor: POP.ink,
     overflow: 'hidden',
   },
   panelLight: { position: 'absolute', left: 18, right: 18, top: 2, height: 3, borderRadius: 2, backgroundColor: fade(POP.panelEdge, 0.9) },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 8, minHeight: 60 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: HEADER_GAP, paddingHorizontal: HEADER_PAD, paddingTop: 12, paddingBottom: 8, minHeight: 60 },
   headIcon: { alignItems: 'center', justifyContent: 'center' },
   title: { flex: 1 },
   cross: { width: 16, height: 16, alignItems: 'center', justifyContent: 'center' },
   crossBar: { position: 'absolute', width: 17, height: 3.5, borderRadius: 2, backgroundColor: POP.white },
   body: { flexGrow: 0, flexShrink: 1, minHeight: 0 },
-  bodyContent: { paddingHorizontal: 12, paddingBottom: 10, gap: 10 },
-  footer: { paddingHorizontal: 12, paddingTop: 8, gap: 8 },
-  card: { flexDirection: 'row', gap: 10, padding: 10 },
+  bodyContent: { paddingHorizontal: SHEET_PAD, paddingBottom: 10, gap: 10 },
+  footer: { paddingHorizontal: SHEET_PAD, paddingTop: 8, gap: 8 },
+  card: { flexDirection: 'row', gap: CARD_GAP, padding: CARD_PAD },
+  // With a part below: the row of the picture and the body, then that part, as far apart as the body's own lines.
+  cardStack: { padding: CARD_PAD, gap: 5 },
+  cardRow: { flexDirection: 'row', gap: CARD_GAP },
   cardIcon: { alignItems: 'center', paddingTop: 2 },
   cardBody: { flex: 1, gap: 5, minWidth: 0 },
 });

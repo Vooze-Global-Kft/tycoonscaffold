@@ -77,7 +77,7 @@ export function LadderBook() {
   const all = R.CHAINS * R.TIERS;
   const tabW = Math.floor((width - 2 * GUTTER - 5 * 6) / 6);
   const toGo = R.TIERS - ladder.found;
-  return (
+  const book = (
     <SpokeFrame title={W.bookTitle} right={<PaperButton small tone="paper" label={W.oddsOpen} onPress={() => useSpokeLocal.getState().setOdds(true)} />}>
       <Subtitle>{W.bookFound(found, all)}</Subtitle>
       <View style={styles.tabs}>
@@ -150,8 +150,16 @@ export function LadderBook() {
       <T size={13} color={C.dim} style={{ marginTop: 6 }}>
         {W.bookNote}
       </T>
-      <OddsPage odds={view.odds} />
     </SpokeFrame>
+  );
+  // The odds sheet stands beside the frame, over the whole screen. As a child of the frame it was laid out in the
+  // frame's scrolling page and stood at that page's bottom: below the screen on a small phone (at 360 x 640 and a
+  // large font scale only its title showed, and its "Close" lay 260 pt under the screen's edge).
+  return (
+    <>
+      {book}
+      <OddsPage odds={view.odds} />
+    </>
   );
 }
 

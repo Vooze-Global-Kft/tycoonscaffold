@@ -21,6 +21,7 @@ import { StoneButton } from '../shop/parts';
 import { S } from '../strings';
 import { useMergeUi } from '../uiState';
 import { useAdFree, useMerge, useMergeCfg, useStones, useTicketView } from '../useMerge';
+import { AD_GAP, AD_STONES_W } from './metrics';
 import { Btn, Card, INK, MergeSheet, Pill, Txt, useLastParam, useType } from './parts';
 import { cooldownParts, parseLines } from './views';
 
@@ -152,9 +153,9 @@ function TicketBody({ counter, onDone }: { counter: number; onDone: () => void }
 
 const styles = StyleSheet.create({
   line: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 13, backgroundColor: INK.card, borderWidth: 2, borderColor: INK.cardEdge },
-  adRow: { flexDirection: 'row', gap: 8, alignItems: 'flex-start' },
+  adRow: { flexDirection: 'row', gap: AD_GAP, alignItems: 'flex-start' },
   adMain: { flex: 1 },
-  adStones: { width: 92 },
+  adStones: { width: AD_STONES_W },
   filled: { opacity: 0.6 },
   lineBody: { flex: 1, minWidth: 0 },
   price: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

@@ -181,11 +181,12 @@ function Line({ l }: { l: FestivalLineView }) {
   return (
     <View style={[styles.line, ready && styles.lineReady, l.state === 'filled' && styles.lineFilled]}>
       <MergeIcon icon={goodIcon(l.c, l.k)} size={36} />
+      {/* Two lines each before a word is lost: at a large font scale on a 360 pt phone one line cut the good's name ("Lantern Noodle…") and the note ("Once the Noodles sta…"). */}
       <View style={{ flex: 1 }}>
-        <T size={15} weight="700" color={INK} lines={1}>
+        <T size={15} weight="700" color={INK} lines={2}>
           {l.name}
         </T>
-        <T size={12} weight={ready ? '700' : '400'} color={ready ? NIGHT.amberDeep : INK_SOFT} lines={1}>
+        <T size={12} weight={ready ? '700' : '400'} color={ready ? NIGHT.amberDeep : INK_SOFT} lines={2}>
           {l.note}
         </T>
       </View>
