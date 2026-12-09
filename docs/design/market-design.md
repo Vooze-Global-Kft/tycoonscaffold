@@ -410,7 +410,7 @@ The layout rule:
 
 Street width at 375: gutter 10 + Festival banner 52 + gap 4 + 4 counters of 68 with 3 gaps of 4 + gutter 10 = 360 ≤ 375. At 390 the counters grow to 72 (376 ≤ 390). Two or three counters centre at the same width.
 
-Text: the bars are sized by hand from `fontScale` (`allowFontScaling={false}`) in rows whose heights add up (`barMetrics.ts`, like haul's `bayMetrics.ts`; no negative margins); the purse is a `RollingNumber` with no `lineHeight`; the goal line is truncated by a computed width, never wrapped; ticket text is Skia in fixed boxes sized by hand; all checked at fontScale 1.3 on 375 × 667.
+Text: the bars are sized by hand from `fontScale` (`allowFontScaling={false}`) in rows whose heights add up (`barMetrics.ts`, like haul's `bayMetrics.ts`; no negative margins); the purse is a `RollingNumber` with no `lineHeight`; the goal line is one row fitted by a computed width, never wrapped (set smaller before anything is left out, and only then ended after a whole word: `goalMetrics` in `barMetrics.ts`, `market-round2.md` 5.1); ticket text is Skia in fixed boxes sized by hand; all checked at fontScale 1.3 on 375 × 667.
 
 ### 4.2 The main screen: what is drawn, what responds
 

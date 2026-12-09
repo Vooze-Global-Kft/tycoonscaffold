@@ -1330,9 +1330,12 @@ and Lantern Row's store screenshots. (`npx expo lint` is NOT run:
 the repository has no lint setup and the command installs one and rewrites `package.json`.)
 
 **Where each rule's test lives.** `src/engine/merge/paid.test.ts`: each refusal of the quote in its
-order; settle (a cancelled quote stays matchable and unseen); the grant's choice (own, oldest,
-`known`, the date rule at one hour either side and with a null date, amendment 3 with the ledger
-emptied); old at 72 store hours and never by the device's clock; the fourth old quote of each
+order; settle (a cancelled quote stays matchable and unseen); the grant's choice (the sheet's own
+quote; for a later arrival the newest that waits or waited, then the newest left or cancelled one;
+the largest frozen amount given and the two figures exchanged; `known`, the date rule at one hour
+either side and with a null date, amendment 3 with the ledger emptied; ruling A's cases and the
+property that late deliveries are given in sum never less than their buttons showed); old at 72
+store hours and never by the device's clock; the fourth old quote of each
 group; the 24 hours with the clock set back; `told`; the views. `card.test.ts`: tickets 30 and 31;
 gold 3; carried marks; full at once; a second Claim; Next refused, claiming first, using a banked
 card; `giveMoonCard`'s four cases. `moonPack.test.ts`: tickets 30 and 31; 599 + 3; nothing at the
