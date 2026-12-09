@@ -278,7 +278,12 @@ for $13.21, and a player who wants more than play has filled buys packs. The lin
 Two habits fill more tickets without moving the game on (sending customers away whenever "Not
 tonight" is ready; never closing a season): `merge-bot.ts --tickets` measures them, and
 `build-night.py` reports their median over five seeds as an aim (at most 1.20; measured 1.11 and
-1.14).
+1.14). The aim is on the median, and single games go further: over the five seeds, 1.06 to 1.25
+times the plain player's filled tickets at hour 12 for the first habit and 1.11 to 1.64 for the
+second. A single game of a player who never closes a season reached 1.64 times the tickets, and a
+ticket is what marks the Loyalty Card and fills the Moon Pack, so that player's card and Moon Pack
+moved that much faster. Both habits are accepted as measured (the lead's ruling of 9 December
+2026); nothing in the rules holds them back.
 
 ## 3. What was deliberately not done
 
@@ -319,7 +324,9 @@ that fills as the player plays) were ordered on 2 December 2026 and are built: s
   `npm run validate:release`); the game has no support address yet (`store.supportUrl`); it reads
   no age; a reinstall loses the Moon Pack's contents, an unfinished card and a purchase still
   waiting for its answer, because saves are on the device only (on an iPhone they are not even in
-  the phone's own backup unless the shared app config says so); a refund takes nothing back.
+  the phone's own backup unless the shared app config says so); a refund takes nothing back; no
+  offer code or promo code may be issued for the eight consumables (section 5); and a single game
+  of a player who never closes a season filled 1.64 times the tickets (2.5).
 
 ## 5. Before a release, in the consoles
 
@@ -329,13 +336,21 @@ product's console name, description and review note from `games/night-market/sto
 into `RATING-NOTES.md`):
 - consumable (can be bought again; given once by the store's transaction id): `night_stones_80`,
   `night_stones_260`, `night_stones_480`, `night_stones_1050`, `night_stones_2300`,
-  `night_stones_6500`, `night_moon_pack`, `night_moon_card`. In RevenueCat, multi-quantity checkout
-  off;
+  `night_stones_6500`, `night_moon_pack`, `night_moon_card`. In the Play Console, multi-quantity
+  checkout off for each of the eight (several units in one checkout are one transaction id, and
+  the game gives one);
 - non-consumable (bought once, restorable): `night_awnings`, `night_late_hours`,
   `night_quiet_evening`, `night_welcome`, `night_masters_seal`, `night_owl_bundle` (in RevenueCat,
   marked non-consumable for Google Play).
 An id can never be changed or reused once a console holds it, and a consumable is taken off sale
 in the consoles, never removed from the game's list.
+
+**No codes for the eight consumables.** No offer code, promo code or other purchase begun outside
+the game's own Buy (a code redeemed in the store's app, a purchase started on the product's page
+in the store) may be issued for the eight consumables, in either console: the game gives a
+consumable only against a quote this save made when its Buy was pressed, so a consumable that
+reaches the account without a quote of this save is not given, and whoever redeemed the code
+holds nothing. `RATING-NOTES.md` carries the same line in its by-hand steps.
 
 **The store-build run** (`market-round2.md` 7.1). The quote route has never met a real store, so
 before any submission, on a store build of that version, on each store, with a sandbox account:
@@ -348,8 +363,15 @@ before any submission, on a store build of that version, on each store, with a s
 5. the app killed at the store's sheet after paying: given at the next start;
 6. an interrupted purchase (the sheet ends, the player finishes it in the phone's settings): given
    exactly once, at the latest at the next start, with the receipt;
-7. a pack bought, the game deleted and installed again, Buy pressed and the app killed at the
-   sheet, then Restore: nothing is given; Restore brings back the six that last and no consumable;
+7. a pack bought, the game deleted and installed again, then, more than an hour after the pack was
+   bought, Buy pressed and the app killed at the sheet, then Restore: nothing is given; Restore
+   brings back the six that last and no consumable, and says "<n> purchases restored." for what
+   it brought back ("1 purchase restored." for one; "Nothing to restore." when it brought back
+   none: the account holds none of the six, or the start had already brought them back and their
+   rows said Yours before the press). The hour is the date rule's (`market-round2.md` 1.4,
+   amendment 2): it lets a purchase of the last hour before the Buy through, so with the Buy
+   pressed sooner that pack is given once, with the receipt "Your purchase arrived", and that is
+   no failure of this point;
 8. Buy and a start with no network, and on a network that never answers, both timed: the start is
    not held beyond 2.5 s, Buy says "Store not reachable" within 8 s;
 9. what the shared quote route's own documents still owe (`yard-stage2.md` 9.1,
@@ -357,7 +379,9 @@ before any submission, on a store build of that version, on each store, with a s
    the listener; no answer from a cache offline; the listing's request time is the store server's,
    with the phone's clock three days ahead; offline, the listing fails or carries the old time.
 The day it is done, a line goes into `games/night-market/store/releases.json` `storeRuns` for each
-store; `npm run validate:release` refuses the game without them, and without a support address.
+store, dated that day the ISO way ("2026-12-20"): a line dated after the day of the check is
+refused. `npm run validate:release` refuses the game without the two lines, and without a support
+address (`store.supportUrl`: an https page on a real host, not a mail address).
 
 The rating questionnaires' answers are written by `npm run sync` into
 `games/night-market/store/RATING-NOTES.md`: a premium currency is sold, there is a daily reward,
@@ -366,7 +390,8 @@ pack that grows by play; nothing has a clock or a stock, and the loot-box answer
 `REVIEW-NOTES.md` tells the reviewer what is sold and what Moonstones buy (its pasted part is held
 to App Store Connect's 4,000 bytes; what explains one product is that product's review note in
 `console.json`); its checklist names the fields to compare with the build. Each product needs one
-App Review screenshot (`games/night-market/store/iap/<productId>.png`).
+App Review screenshot (`games/night-market/store/iap/<productId>.png`): `npm run validate` warns
+while one is missing and `npm run validate:release` refuses the game.
 
 ## 6. What to measure after launch, and the knobs
 
@@ -375,8 +400,12 @@ with the placement (`merge_<kind>`, `merge_daily`) and `iap_begin`, `iap_success
 `iap_fail` with the product id; the merge store actions log `stones_spend` { what: pouch, sparks or
 ad_reward; item; stones }, `stones_earn` { from: daily or ad; stones; doubled } and
 `welcome_offer_shown` { tickets }. The second round adds `stones_earn` { from: pack or moonPack;
-stones; late }, `moon_card` { card; at_once; banked; late }, `card_claim` { card; free; moon; stones;
-sparks }, `card_next` { card; moon } and `paid_refused` { product; reason }.
+stones; late }, `moon_card` { card; at_once; banked; stones; sparks; late } (`stones` and `sparks`:
+what entered the purse at once with that purchase, the whole Moon side of a card that had been
+left when `at_once`, else 0; they are in no `stones_earn` and no `card_claim`, so the Loyalty
+Card's Moonstones and Lucky Sparks are the sum of `card_claim` and `moon_card`), `card_claim` {
+card; free; moon; stones; sparks }, `card_next` { card; moon } and `paid_refused` { product;
+reason }.
 
 | Question | Read | If it is low |
 |---|---|---|
@@ -384,7 +413,7 @@ sparks }, `card_next` { card; moon } and `paid_refused` { product; reason }.
 | Are the ads watched? | ad views a daily player, by placement | shorten a wait (`ads.*Cooldown`); the Moonstone ad's 2 can become 3 |
 | Do Moonstones get spent? | share of Moonstone spend that is pouches, Sparks, ad rewards | a share near all-pouches says Sparks and ad rewards are dear (`shop.sparks`, `shop.adStones`) |
 | Are pouches worth it? | pouches bought per payer per season, and at which minute | move the paces (`shop.pouches[i].pace`); the lint keeps a larger pouch the better buy |
-| Is the free income too much or too little? | Moonstones held by non-payers at day 7 | `shop.daily`, `shop.lanternStones`, `shop.seasonStones` |
+| Is the free income too much or too little? | Moonstones held by non-payers at day 7 | `shop.daily`, `shop.lanternStones`, `shop.seasonStones`, `shop.card.tiers[].free` (a promise once shipped: it may only rise) |
 | Does the Seal sell? | buyers of the Seal and of the bundle / payers | the price; never the 1.5 after launch (it is a promise to those who bought) |
 | Does the ad skip sell where ads are? | buyers of Quiet Evening after the hint / players who saw it | `shop.adSkipHintAfter` |
 | Do cards get finished? | `card_next` a player a week; `card_claim` by reward | the first rewards come sooner or the later ones closer (`shop.card.tiers[].at`: a promise once shipped, it may only be made easier) |

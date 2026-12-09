@@ -88,11 +88,13 @@ interface Store {
   /**
    * The app came back to the foreground: pay offline earnings for the time away, measured from
    * the in-memory state (never re-read from disk), repair timers, count a new session if the
-   * player was away long enough, refresh the time-based meta systems.
+   * player was away long enough, refresh the time-based meta systems. On the grant route a new
+   * session also reads the store's listing once (not waited for), handed over as the listener's.
    */
   resume(): void;
   tick(dt: number): void;
-  save(): Promise<void>;
+  /** Writes the save. True once it is on disk; false when the write failed (recorded), and before boot has loaded the save (nothing is written then). */
+  save(): Promise<boolean>;
   setBuyAmount(a: BuyAmount): void;
   setTab(t: Tab): void;
   openModal(m: Modal): void;
@@ -167,6 +169,12 @@ interface Store {
    * over when it comes. The mode's shop calls this from its Buy; nothing else does.
    */
   buyQuoted(product: IapProduct, quote: QuoteFn, settle: SettleFn): Promise<QuotedOutcome>;
+  /**
+   * Asks the store for the account's purchases and applies the non-consumables the game does not own yet.
+   * Answers how many non-consumables came back: those the store names that the game did not own when this
+   * was called, whether applied here or, on the grant route, by the listener while the store was asked.
+   * Never a consumable. 0 while another restore runs.
+   */
   restorePurchases(): Promise<number>;
   /** Dev only: wipe the save. */
   reset(): Promise<void>;
@@ -876,6 +884,15 @@ export const useGame = create<Store>((set, get, api) => {
       set({ game: { ...game, lastSavedAt: now }, offline, combo: { taps: 0, lastTapAt: 0 } });
       if (newSession) analytics.log('session_resume', { prestige: game.prestigeCount, mode: cfg.mode, session: game.stats.sessions });
       get().save();
+      // The grant route: a new session reads the store's listing once, as the start does after subscribing,
+      // by the listener's path. The listener's own reports are never fresh, so in a game that is never closed
+      // nothing else would let the mode age its quotes (market-round2.md 1.2). Not at every return to the
+      // foreground (a video, the app switcher). A game without the route never asks.
+      if (newSession && M.grantsHoursOfIncome(cfg)) {
+        ask(() => iap.listing())
+          .then((l) => l && routeListing(l))
+          .catch((e) => crash.record(e, 'iap.listing'));
+      }
     },
 
     tick(dt) {
@@ -909,7 +926,7 @@ export const useGame = create<Store>((set, get, api) => {
     },
 
     async save() {
-      await writeSave();
+      return writeSave();
     },
 
     setBuyAmount(buyAmount) {
@@ -1520,14 +1537,22 @@ export const useGame = create<Store>((set, get, api) => {
       if (inFlight.has('restore')) return 0;
       inFlight.add('restore');
       try {
+        // The game as it was when Restore was pressed. On the grant route the store may report the restored
+        // account to the listener before restore() answers, and routeListing applies it: those purchases
+        // came back through this Restore as well, so the answer counts them (a screen says how many were
+        // restored from this number). Without the listener nothing is applied meanwhile: the count of before.
+        const was = get().game;
         const ids = await iap.restore();
         let count = 0;
+        const back = new Set<string>();
         for (const id of ids) {
           const p = get().cfg.monetization.iap.products.find((x) => x.id === id);
-          if (p && M.isNonConsumable(p) && !M.productOwned(get().game, p)) {
+          if (!p || !M.isNonConsumable(p)) continue;
+          if (!M.productOwned(get().game, p)) {
             update((s, cfg) => safe('meta.applyProduct', () => applyProductNow(cfg, s, p, Date.now()).state, s));
             count++;
-          }
+          } else if (!M.productOwned(was, p) && !back.has(id)) count++;
+          back.add(id);
         }
         get().save();
         return count;

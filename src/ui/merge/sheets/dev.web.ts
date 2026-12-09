@@ -29,6 +29,11 @@
  *                              line says that buying again is a second purchase (default: the Moon Pack);
  *                              three of one product: the rules refuse a fourth Buy, and a press says why
  *       old[:<product>]        one that waited four days and "has not arrived" (default: the Moon Pack)
+ *       earlier[:standing]     a Moon Card bought on this card whose answer is still out, and the card
+ *                              then left with "Next card" (it is filled first where it is not full): on
+ *                              the card that began, the Moon Card's block says that the purchase that
+ *                              waits is an earlier card's (`earlier:standing`: it waits since 30 hours,
+ *                              so the new card's button works again, with the quiet line)
  *       late[:pack|moonPack|moonCard|moonCardLeft|moonCardKept]
  *                              one that arrived after its sheet: an unseen receipt (default `pack`, the
  *                              largest pack; `moonCardLeft`: the card was full and left before it arrived;
@@ -162,10 +167,17 @@ function unanswered(cfg: R.MergeConfig, g: R.MergeGame, product: string, at: num
   return quoted === ready ? null : R.settlePaid(cfg, quoted, 'pending', { product, atMs: at });
 }
 
-/** The store delivers a transaction of `product`, dated `at`, while no sheet is up: the rules grant it to the oldest quote that can take it. */
+/** The store delivers a transaction of `product`, dated `at`, while no sheet is up: the rules grant it to the newest quote that waits or waited for the store and can take it (market-round2.md 1.4, "Grant"). */
 function arrive(cfg: R.MergeConfig, g: R.MergeGame, product: string, at: number): { g: R.MergeGame; txId: string } {
   const txId = `dev:${product}:${++txSeq}`;
   return { g: R.grantPaid(cfg, g, { productId: product, txId, purchasedMs: at, own: null }), txId };
+}
+
+/** The game with its card full (filled to its last reward where it is not), so that "Next card" can leave it. */
+function withFullCard(cfg: R.MergeConfig, g: R.MergeGame): R.MergeGame {
+  const tiers = cfg.merge.shop.card.tiers;
+  const lastAt = tiers.length ? tiers[tiers.length - 1].at : 0;
+  return g.merge.card.marks >= lastAt ? g : started(cfg, { ...g, merge: { ...g.merge, card: R.readCard(cfg, { ...g.merge.card, marks: lastAt }, g.merge.paid) } });
 }
 
 /** One item of &paid= applied to the game (`left`: how many items follow it); the same game when the rules would not have it. */
@@ -191,6 +203,14 @@ function paidItem(cfg: R.MergeConfig, g: R.MergeGame, item: string, left: number
     // A fresh listing with the store's own time, more than 72 hours after the quote was asked: it turns old.
     return R.afterListingPaid(cfg, waited, { txs: [], fresh: true, requestMs: now }, now);
   }
+  if (kind === 'earlier') {
+    // A Moon Card bought on a full card whose answer is still out, and the card left meanwhile: the purchase is the earlier card's, not the new one's.
+    const asked = arg === 'standing' ? now - 30 * HOUR_MS : now;
+    const waited = unanswered(cfg, withFullCard(cfg, g), P.moonCard, asked);
+    const moved = waited ? R.nextCard(cfg, waited) : null;
+    if (!waited || !moved || moved === waited) return skip(item, 'the rules refuse a Moon Card here, or the card cannot be left'), g;
+    return moved;
+  }
   if (kind === 'done') {
     const product = productOf(cfg, arg, P.packs[P.packs.length - 1] ?? '');
     // Days ago, an earlier item longer ago than a later one (the ledger is in the order of the grants).
@@ -201,7 +221,7 @@ function paidItem(cfg: R.MergeConfig, g: R.MergeGame, item: string, left: number
     // The sheet's own result: granted at once, and told where it was bought (no receipt).
     return R.grantPaid(cfg, quoted, { productId: product, txId: `dev:${product}:${++txSeq}`, purchasedMs: at + 20_000, own: { atMs: at } });
   }
-  if (kind !== 'late') return skip(item, 'not one of waiting, standing, old, late, done'), g;
+  if (kind !== 'late') return skip(item, 'not one of waiting, standing, old, earlier, late, done'), g;
   const asked = now - 2 * HOUR_MS;
   const which = arg ?? 'pack';
   const product = productOf(cfg, which, '');
@@ -216,10 +236,7 @@ function paidItem(cfg: R.MergeConfig, g: R.MergeGame, item: string, left: number
   }
   if (which === 'moonCardLeft') {
     // Bought on a full card, which was left ("Next card") before the purchase arrived: its whole Moon side is paid at once.
-    const tiers = cfg.merge.shop.card.tiers;
-    const lastAt = tiers.length ? tiers[tiers.length - 1].at : 0;
-    const full = g.merge.card.marks >= lastAt ? g : started(cfg, { ...g, merge: { ...g.merge, card: R.readCard(cfg, { ...g.merge.card, marks: lastAt }, g.merge.paid) } });
-    const waited = unanswered(cfg, full, product, asked);
+    const waited = unanswered(cfg, withFullCard(cfg, g), product, asked);
     const moved = waited ? R.nextCard(cfg, waited) : null;
     if (!waited || !moved || moved === waited) return skip(item, 'the rules refuse a Moon Card here, or the card cannot be left'), g;
     return arrive(cfg, moved, product, asked + 60_000).g;

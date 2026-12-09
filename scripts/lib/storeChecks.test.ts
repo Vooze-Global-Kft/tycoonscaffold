@@ -3,13 +3,15 @@
  * 6 and 7.1, 7.2): each rule clean and refused once on built data, then the files of the games that
  * have them (Lantern Row's console.json with the lengths and the exact console texts of section 6, its
  * listing against the word rules, every game's review notes and support address as validate says them).
+ * What only a release refuses is one list (`releaseOnlyProblems`): its tests hold what is in it, and
+ * that scripts/validate.ts sorts it with one line.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { GameConfigSchema, type IapProduct } from '../../src/config/schema';
 import { CARD_BANNED, MOON_PACK_BANNED } from '../../src/ui/merge/strings.rules';
-import type { ReleasesFile } from './fingerprint';
+import { promotionalTextOf, type ReleasesFile } from './fingerprint';
 import {
   CONSOLE_DESCRIPTION_MAX,
   CONSOLE_NAME_MAX,
@@ -24,9 +26,13 @@ import {
   consoleScreenshotPath,
   declaredSystemProblems,
   isPlaceholderAddress,
+  isoDayOf,
+  latestDayAnywhere,
   listingNeverPrints,
   mergeSells,
+  noCodesStep,
   paragraphsOf,
+  releaseOnlyProblems,
   reviewNotesBody,
   reviewNotesProblems,
   storeRunProblems,
@@ -87,10 +93,14 @@ describe('console.json against the product list', () => {
     expect(consoleProblems(null, products, 'g')).toHaveLength(1);
   });
 
-  it('a picture that is not taken yet is one line naming the products, for the caller to warn with', () => {
+  it('a picture that is not taken yet is one line naming the products, for the caller to warn with on an ordinary run and to refuse a release with', () => {
     expect(consolePicturesMissing(clean, () => true)).toEqual([]);
     expect(consolePicturesMissing(clean, (p) => p.endsWith('g_one.png'))).toEqual(['store/console.json: 1 App Review picture(s) not taken yet (one a product, attached in App Store Connect): g_two']);
     expect(consolePicturesMissing(null, () => false)).toEqual([]);
+    // The picture asked for is the one place a product's picture has: games/<id>/store/iap/<productId>.png.
+    const asked: string[] = [];
+    consolePicturesMissing(clean, (p) => (asked.push(p), true));
+    expect(asked).toEqual(['games/g/store/iap/g_one.png', 'games/g/store/iap/g_two.png']);
   });
 });
 
@@ -113,46 +123,174 @@ describe('the app\'s review notes: at most 4,000 bytes between the two rules', (
   });
 });
 
+/** The day these checks are run on, for the store-build run's date: the lines of the built data are dated 2026-12-20. */
+const TODAY = '2026-12-31';
+
 describe('the store-build run of a game that sells by transaction id (7.1)', () => {
   const run = (store: 'apple' | 'google', version = '1.0.0') => ({ version, store, date: '2026-12-20', build: '1.0.0 (7)', by: 'A Person', notes: 'all nine points held' });
   const quoted = [product('g_pack', 'quoted'), product('g_seal')];
 
   it('a game that lists no such product needs no run', () => {
-    expect(storeRunProblems({}, [product('g_seal'), product('g_gems', 'gems')], '1.0.0')).toEqual([]);
-    expect(storeRunProblems(null, [], '1.0.0')).toEqual([]);
+    expect(storeRunProblems({}, [product('g_seal'), product('g_gems', 'gems')], '1.0.0', TODAY)).toEqual([]);
+    expect(storeRunProblems(null, [], '1.0.0', TODAY)).toEqual([]);
   });
 
   it('a game that lists one needs a line for the version on each store', () => {
-    expect(storeRunProblems({ storeRuns: [run('apple'), run('google')] }, quoted, '1.0.0')).toEqual([]);
-    expect(storeRunProblems({ storeRuns: [] }, quoted, '1.0.0')).toEqual([expect.stringMatching(/"storeRuns" has no line for version 1\.0\.0 on apple and on google: the game sells 1 product\(s\) granted by the store's transaction id \(g_pack\)/)]);
-    expect(storeRunProblems(null, quoted, '1.0.0')).toHaveLength(1);
-    expect(storeRunProblems({ storeRuns: [run('apple')] }, quoted, '1.0.0')).toEqual([expect.stringMatching(/has no line for version 1\.0\.0 on google:/)]);
+    expect(storeRunProblems({ storeRuns: [run('apple'), run('google')] }, quoted, '1.0.0', TODAY)).toEqual([]);
+    expect(storeRunProblems({ storeRuns: [] }, quoted, '1.0.0', TODAY)).toEqual([expect.stringMatching(/"storeRuns" has no line for version 1\.0\.0 on apple and on google: the game sells 1 product\(s\) granted by the store's transaction id \(g_pack\)/)]);
+    expect(storeRunProblems(null, quoted, '1.0.0', TODAY)).toHaveLength(1);
+    expect(storeRunProblems({ storeRuns: [run('apple')] }, quoted, '1.0.0', TODAY)).toEqual([expect.stringMatching(/has no line for version 1\.0\.0 on google:/)]);
     // Another version's run does not count; the first kind of the family is held the same way.
-    expect(storeRunProblems({ storeRuns: [run('apple', '0.9.0'), run('google', '0.9.0')] }, quoted, '1.0.0')).toEqual([expect.stringMatching(/on apple and on google/)]);
-    expect(storeRunProblems({ storeRuns: [] }, [product('y_pack', 'hoursOfIncome')], '2.1.0')).toEqual([expect.stringMatching(/version 2\.1\.0 on apple and on google/)]);
+    expect(storeRunProblems({ storeRuns: [run('apple', '0.9.0'), run('google', '0.9.0')] }, quoted, '1.0.0', TODAY)).toEqual([expect.stringMatching(/on apple and on google/)]);
+    expect(storeRunProblems({ storeRuns: [] }, [product('y_pack', 'hoursOfIncome')], '2.1.0', TODAY)).toEqual([expect.stringMatching(/version 2\.1\.0 on apple and on google/)]);
   });
 
   it('a line that cannot be read is said, and does not count', () => {
     const bad = { storeRuns: [{ ...run('apple'), by: '' }, { ...run('google'), date: 'soon' }, { ...run('google'), store: 'amazon' }] } as unknown as ReleasesFile;
-    const out = storeRunProblems(bad, quoted, '1.0.0');
+    const out = storeRunProblems(bad, quoted, '1.0.0', TODAY);
     expect(out).toEqual([
       'store/releases.json storeRuns[0]: no "by" (who did the run)',
       'store/releases.json storeRuns[1]: "date" is not a date (ISO, the day of the run)',
       'store/releases.json storeRuns[2]: "store" is not "apple" or "google"',
       expect.stringMatching(/has no line for version 1\.0\.0 on apple and on google/),
     ]);
-    expect(storeRunProblems({ storeRuns: 'none' } as unknown as ReleasesFile, [], '1.0.0')).toEqual([expect.stringMatching(/"storeRuns" must be a list/)]);
+    expect(storeRunProblems({ storeRuns: 'none' } as unknown as ReleasesFile, [], '1.0.0', TODAY)).toEqual([expect.stringMatching(/"storeRuns" must be a list/)]);
+  });
+
+  it('a line dated after today is refused and does not count: a line says what was done', () => {
+    const dated = (date: string) => ({ storeRuns: [{ ...run('apple'), date }, { ...run('google'), date }] });
+    // The day itself and any day before it count; the day after does not.
+    expect(storeRunProblems(dated('2026-12-20'), quoted, '1.0.0', '2026-12-20')).toEqual([]);
+    expect(storeRunProblems(dated('2026-12-19'), quoted, '1.0.0', '2026-12-20')).toEqual([]);
+    expect(storeRunProblems(dated('2026-12-21'), quoted, '1.0.0', '2026-12-20')).toEqual([
+      'store/releases.json storeRuns[0]: "date" 2026-12-21 is after today (2026-12-20): a line is written the day the run was done, never ahead of it',
+      'store/releases.json storeRuns[1]: "date" 2026-12-21 is after today (2026-12-20): a line is written the day the run was done, never ahead of it',
+      expect.stringMatching(/has no line for version 1\.0\.0 on apple and on google/),
+    ]);
+    expect(storeRunProblems(dated('2099-01-01'), quoted, '1.0.0', TODAY)).toHaveLength(3);
+    // One store's line ahead of the day: that store's run is the one that is missing.
+    expect(storeRunProblems({ storeRuns: [run('apple'), { ...run('google'), date: '2027-01-01' }] }, quoted, '1.0.0', TODAY)).toEqual([expect.stringMatching(/storeRuns\[1\]: "date" 2027-01-01 is after today \(2026-12-31\)/), expect.stringMatching(/has no line for version 1\.0\.0 on google:/)]);
+    // A full ISO time counts by its day, as the person who did the run wrote it.
+    expect(storeRunProblems(dated('2026-12-20T21:40:00+13:00'), quoted, '1.0.0', '2026-12-20')).toEqual([]);
+    expect(storeRunProblems(dated('2026-12-21T00:10:00+13:00'), quoted, '1.0.0', '2026-12-20')).toHaveLength(3);
+    // A line that is refused is refused for a game that needs no run too (every line of the list is read).
+    expect(storeRunProblems(dated('2099-01-01'), [product('g_seal')], '1.0.0', TODAY)).toHaveLength(2);
+  });
+
+  it('the date is an ISO day: a date two readers read as two days, or a day no calendar has, is no date', () => {
+    expect(isoDayOf('2026-12-09')).toBe('2026-12-09');
+    expect(isoDayOf(' 2026-12-09 ')).toBe('2026-12-09');
+    expect(isoDayOf('2026-12-09T18:30:00Z')).toBe('2026-12-09');
+    expect(isoDayOf('2028-02-29')).toBe('2028-02-29');
+    for (const bad of ['12/31/2030', '31.12.2026', '2026-12-9', '20261209', 'December 9, 2026', '2026-02-30', '2026-13-01', '2026-12-09Tsoon', '2026-12-09 18:30', 'soon', '']) expect(isoDayOf(bad), bad).toBeNull();
+    const line = (date: unknown) => ({ storeRuns: [{ ...run('apple'), date }] }) as unknown as ReleasesFile;
+    for (const bad of ['12/31/2030', '2026-02-30', 20261220, null]) {
+      expect(storeRunProblems(line(bad), quoted, '1.0.0', TODAY), String(bad)).toEqual(['store/releases.json storeRuns[0]: "date" is not a date (ISO, the day of the run)', expect.stringMatching(/on apple and on google/)]);
+    }
+    // The caller's own day is held to the same form: a day the check cannot compare with is a fault of the caller.
+    expect(() => storeRunProblems({ storeRuns: [] }, quoted, '1.0.0', '12/31/2026')).toThrow(/today must be an ISO day/);
+    expect(() => storeRunProblems({ storeRuns: [] }, quoted, '1.0.0', '2026-12-31T10:00:00Z')).toThrow(/today must be an ISO day/);
+  });
+
+  it('today is the latest day it is anywhere: a run done this evening far east of the machine is not ahead of it', () => {
+    // 9 December, 09:00 UTC: it is 23:00 of the 9th fourteen hours ahead; an hour later the 10th has begun there.
+    expect(latestDayAnywhere(Date.UTC(2026, 11, 9, 9, 0))).toBe('2026-12-09');
+    expect(latestDayAnywhere(Date.UTC(2026, 11, 9, 10, 0))).toBe('2026-12-10');
+    expect(latestDayAnywhere(Date.UTC(2026, 11, 31, 23, 59))).toBe('2027-01-01');
+    expect(isoDayOf(latestDayAnywhere(Date.UTC(2026, 11, 9, 9, 0)))).toBe('2026-12-09');
   });
 });
 
 describe('the support address', () => {
   it('a game that sells needs one, and not a placeholder; a game that sells nothing is not asked', () => {
     expect(supportProblems({}, [])).toEqual([]);
-    expect(supportProblems({ supportUrl: 'https://studio.test/help' }, [product('g_one')])).toEqual([]);
+    expect(supportProblems({ supportUrl: 'https://help.smallstudio.games/purchases' }, [product('g_one')])).toEqual([]);
     expect(supportProblems({}, [product('g_one'), product('g_two')])).toEqual([expect.stringMatching(/^no store\.supportUrl: the game sells 2 product\(s\)/)]);
     expect(supportProblems({ supportUrl: 'https://example.com/help' }, [product('g_one')])).toEqual([expect.stringMatching(/is a placeholder/)]);
     expect(isPlaceholderAddress('https://www.example.org')).toBe(true);
     expect(isPlaceholderAddress('https://examplegames.com/help')).toBe(false);
+  });
+
+  it('it is an https address on a real host: not a mail address, not http, not this machine, not a name kept for tests', () => {
+    const of = (supportUrl: string) => supportProblems({ supportUrl }, [product('g_one')]);
+    for (const good of ['https://smallstudio.games', 'https://smallstudio.games/help?game=1#purchases', 'https://help.smallstudio.co.uk:8443/x', ' https://smallstudio.games/help ', 'https://xn--bcher-kva.de/hilfe', 'https://example-games.com/help', 'https://examples.com']) expect(of(good), good).toEqual([]);
+    // A mail address is no page, whoever it belongs to.
+    expect(of('mailto:help@smallstudio.games')).toEqual([expect.stringMatching(/^store\.supportUrl mailto:help@smallstudio\.games is a mail address: .* the stores ask for a web page \(https\)/)]);
+    expect(of('mailto:help@example.com')).toEqual([expect.stringMatching(/is a placeholder/)]);
+    expect(of('mailto:help@example.com?subject=Help')).toEqual([expect.stringMatching(/is a placeholder/)]);
+    // Not https.
+    expect(of('http://smallstudio.games/help')).toEqual([expect.stringMatching(/^store\.supportUrl http:\/\/smallstudio\.games\/help is not an https address/)]);
+    expect(of('ftp://smallstudio.games/help')).toEqual([expect.stringMatching(/is not an https address/)]);
+    expect(of('smallstudio.games/help')).toEqual([expect.stringMatching(/is not an address/)]);
+    expect(of('tel:+15550100')).toEqual([expect.stringMatching(/is not an https address/)]);
+    // This machine, an address in numbers, a name without a dot.
+    expect(of('https://localhost/help')).toEqual([expect.stringMatching(/is on no real host \(this machine\)/)]);
+    expect(of('https://localhost:8302/help')).toEqual([expect.stringMatching(/is on no real host \(this machine\)/)]);
+    expect(of('https://LOCALHOST./help')).toEqual([expect.stringMatching(/this machine/)]);
+    expect(of('https://help.localhost/x')).toEqual([expect.stringMatching(/this machine/)]);
+    expect(of('http://localhost:8302')).toEqual([expect.stringMatching(/is not an https address/)]);
+    expect(of('https://127.0.0.1/help')).toEqual([expect.stringMatching(/an address in numbers, not a name/)]);
+    expect(of('https://2130706433/help')).toEqual([expect.stringMatching(/an address in numbers/)]);
+    expect(of('https://[::1]/help')).toEqual([expect.stringMatching(/an address in numbers/)]);
+    expect(of('https://intranet/help')).toEqual([expect.stringMatching(/a name without a dot/)]);
+    // The names kept for tests and examples (RFC 2606, 6761, 6762): no buyer reaches them.
+    for (const ending of ['test', 'invalid', 'example', 'local']) expect(of(`https://studio.${ending}/help`), ending).toEqual([expect.stringMatching(new RegExp(`is on no real host \\("\\.${ending}" is kept for tests and examples\\)`))]);
+    // example.* under any ending, with or without a name before it; a real host whose name only begins like it is one.
+    for (const placeholder of ['https://example.com', 'https://example.org/help', 'https://www.example.net/a?b', 'https://example.io/help', 'https://EXAMPLE.com/help', 'http://example.com/help', 'https://user@example.com/help', 'https://example.com:8443/help']) {
+      expect(of(placeholder), placeholder).toEqual([expect.stringMatching(/is a placeholder: a game that sells needs a support address with real contact details$/)]);
+    }
+    expect(isPlaceholderAddress('https://example.com.smallstudio.games/help')).toBe(false);
+    expect(isPlaceholderAddress('https://smallstudio.games/example.com')).toBe(false);
+    expect(isPlaceholderAddress('mailto:help@smallstudio.games')).toBe(false);
+    expect(isPlaceholderAddress('not an address')).toBe(false);
+    // Each fault is one line, and a game that sells nothing is asked nothing whatever it holds.
+    expect(of('http://localhost')).toHaveLength(1);
+    expect(supportProblems({ supportUrl: 'mailto:help@example.com' }, [])).toEqual([]);
+  });
+});
+
+describe('what an ordinary run warns with and a release refuses, in one list', () => {
+  const quoted = [product('g_pack', 'quoted'), product('g_seal')];
+  const file = { g_pack: entry('g', 'g_pack'), g_seal: entry('g', 'g_seal') };
+  const notes = (body: string) => `# Notes\n\n---\n\n${body}\n\n---\n`;
+  const run = (store: 'apple' | 'google') => ({ version: '1.0.0', store, date: '2026-12-20', build: '1.0.0 (7)', by: 'A Person', notes: '' });
+  const ready = { store: { supportUrl: 'https://help.smallstudio.games/purchases' }, products: quoted, version: '1.0.0', releases: { storeRuns: [run('apple'), run('google')] }, consoleFile: file as unknown, reviewNotes: notes('What a reviewer must know.') as string | null, exists: () => true, today: TODAY };
+
+  it('a game with its pictures, its notes, its support address and its runs has nothing against it', () => {
+    expect(releaseOnlyProblems(ready)).toEqual([]);
+    // A game that sells nothing and has none of the files is asked nothing.
+    expect(releaseOnlyProblems({ store: {}, products: [], version: '1.0.0', releases: null, consoleFile: null, reviewNotes: null, exists: () => false, today: TODAY })).toEqual([]);
+  });
+
+  it('an App Review picture of a product that is not taken is in the list: a release is refused without it', () => {
+    expect(releaseOnlyProblems({ ...ready, exists: (p) => p !== 'games/g/store/iap/g_seal.png' })).toEqual(['store/console.json: 1 App Review picture(s) not taken yet (one a product, attached in App Store Connect): g_seal']);
+    expect(releaseOnlyProblems({ ...ready, exists: () => false })).toEqual([expect.stringMatching(/2 App Review picture\(s\) not taken yet .*: g_pack, g_seal$/)]);
+    // Only a file that is there counts: the path is the product's own, whatever else the folder holds.
+    expect(releaseOnlyProblems({ ...ready, exists: (p) => p === 'games/g/store/iap/g_pack.png' })).toEqual([expect.stringMatching(/1 App Review picture\(s\) not taken yet .*: g_seal$/)]);
+  });
+
+  it('each of the other three is in the same list, and each fault is said once', () => {
+    expect(releaseOnlyProblems({ ...ready, reviewNotes: notes('a'.repeat(4001)) })).toEqual([expect.stringMatching(/are 4001 bytes/)]);
+    expect(releaseOnlyProblems({ ...ready, store: {} })).toEqual([expect.stringMatching(/^no store\.supportUrl/)]);
+    expect(releaseOnlyProblems({ ...ready, store: { supportUrl: 'mailto:help@smallstudio.games' } })).toEqual([expect.stringMatching(/is a mail address/)]);
+    expect(releaseOnlyProblems({ ...ready, releases: { storeRuns: [run('apple')] } })).toEqual([expect.stringMatching(/has no line for version 1\.0\.0 on google:/)]);
+    expect(releaseOnlyProblems({ ...ready, today: '2026-12-19' })).toEqual([expect.stringMatching(/storeRuns\[0\]: "date" 2026-12-20 is after today \(2026-12-19\)/), expect.stringMatching(/storeRuns\[1\]: "date" 2026-12-20 is after today/), expect.stringMatching(/on apple and on google/)]);
+    // All four at once: the pictures first, then the notes, the address and the run.
+    expect(releaseOnlyProblems({ ...ready, exists: () => false, reviewNotes: 'no rules', store: { supportUrl: 'http://localhost:8302' }, releases: null })).toEqual([
+      expect.stringMatching(/App Review picture\(s\) not taken yet/),
+      expect.stringMatching(/has no two rules/),
+      expect.stringMatching(/is not an https address/),
+      expect.stringMatching(/"storeRuns" has no line for version 1\.0\.0 on apple and on google/),
+    ]);
+  });
+
+  it('scripts/validate.ts sorts the whole list with one line (a warning on an ordinary run, an error at a release) and calls none of the four by itself', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'scripts', 'validate.ts'), 'utf8');
+    expect(src.match(/\(release \? problems : warnings\)\s*\.push\(\s*\.\.\.releaseOnlyProblems\(/g)).toHaveLength(1);
+    expect(src.match(/\breleaseOnlyProblems\(/g)).toHaveLength(1);
+    for (const fn of ['consolePicturesMissing', 'reviewNotesProblems', 'supportProblems', 'storeRunProblems']) expect(src, fn).not.toMatch(new RegExp(`\\b${fn}\\b`));
+    // The day it gives is the latest day anywhere, taken when the script runs.
+    expect(src).toMatch(/today: latestDayAnywhere\(Date\.now\(\)\)/);
   });
 });
 
@@ -268,6 +406,28 @@ describe('the word rules over the store texts (7.2), with the screens\' own list
     expect(others({ 'release notes': 'New: the Moon Pack, free with every ticket.' })).toEqual([expect.stringMatching(/^the listing's release notes .* says "free" in a text about the Moon Pack/)]);
     expect(others({ 'promotional text': 'The Loyalty Card: a new season of rewards.' })).toEqual([expect.stringMatching(/^the listing's promotional text .* says "season" in a text about the Loyalty Card or the Moon Card/)]);
   });
+
+  it('a paragraph holds a name in the plural too, and in any letter case', () => {
+    expect(say('Moon Packs are yours to open, and free.')).toEqual([expect.stringMatching(/says "yours" in a text about the Moon Pack/)]);
+    expect(say('THE MOON PACK IS YOURS. OPEN IT FREE.')).toEqual([expect.stringMatching(/says "YOURS" in a text about the Moon Pack/)]);
+    expect(say('A moon pack you have earned.')).toEqual([expect.stringMatching(/says "earned" in a text about the Moon Pack/)]);
+    expect(say("The Moon Packs' counts are saved.")).toEqual([expect.stringMatching(/says "saved" in a text about the Moon Pack/)]);
+    expect(say('Loyalty Cards end with the season: hurry.')).toEqual([expect.stringMatching(/says "end" in a text about the Loyalty Card or the Moon Card/)]);
+    expect(say('Moon Cards are a monthly subscription.')).toEqual([expect.stringMatching(/in a text about the Loyalty Card or the Moon Card/)]);
+    expect(say('EVERY LOYALTY CARD ENDS ON SUNDAY.')).toEqual([expect.stringMatching(/says "ENDS" in a text about the Loyalty Card or the Moon Card/)]);
+    expect(say('A moon card is a membership.')).toEqual([expect.stringMatching(/says "member/)]);
+    // The name over a line break or a hyphen is the name; the control: the singular as it was.
+    expect(say('Here is the Moon\nPack: claim it.')).toEqual([expect.stringMatching(/says "claim" in a text about the Moon Pack/)]);
+    expect(say('A Moon-Pack you have won.')).toEqual([expect.stringMatching(/says "won" in a text about the Moon Pack/)]);
+    expect(say('The Loyalty-Card expires.')).toEqual([expect.stringMatching(/says "expires" in a text about the Loyalty Card or the Moon Card/)]);
+    expect(say('The Moon Pack is yours to open, and free.')).toEqual([expect.stringMatching(/says "yours" in a text about the Moon Pack/)]);
+    expect(say('The Loyalty Card ends with the season.')).toEqual([expect.stringMatching(/in a text about the Loyalty Card or the Moon Card/)]);
+    // The other texts are held the same way.
+    expect(wordRuleProblems({ description: 'Fine.', otherTexts: { 'promotional text': 'NEW: MOON PACKS, FREE WITH EVERY TICKET.' }, ...ids })).toEqual([expect.stringMatching(/^the listing's promotional text .* says "FREE" in a text about the Moon Pack/)]);
+    // A text that holds none of the names is held to neither list, plural words or not.
+    expect(say('Packs of snacks are yours; cards are earned each season.')).toEqual([]);
+    expect(say('Under the moon, pack your snacks; a loyal card player claims a free season.')).toEqual([]);
+  });
 });
 
 describe('what a listing never prints (section 6)', () => {
@@ -310,6 +470,90 @@ describe('what a listing never prints (section 6)', () => {
     // "free" in another sentence of the same paragraph says it of the Loyalty Card, as the listing does.
     expect(listingNeverPrints('The Loyalty Card is part of the game and free. The Moon Card is a purchase.')).toEqual([]);
   });
+
+  it('beside the names in the plural or in another letter case: the same three', () => {
+    expect(listingNeverPrints('Moon Packs fill in 3 days and Loyalty Cards in 14 days.', 200)).toEqual([expect.stringContaining('a length of time beside the Loyalty Card or the Moon Pack ("3 days")')]);
+    expect(listingNeverPrints('Loyalty Cards take about 8 hours each.')).toEqual([expect.stringContaining('("8 hours")')]);
+    expect(listingNeverPrints('MOON CARDS LAST 14 DAYS.')).toEqual([expect.stringContaining('("14 DAYS")')]);
+    expect(listingNeverPrints('Moon Packs: the first one starts with 200 in it.', 200)).toEqual([expect.stringContaining("the first Moon Pack's own count (\"200\")")]);
+    expect(listingNeverPrints('the moon pack starts at 200.', 200)).toEqual([expect.stringContaining("the first Moon Pack's own count (\"200\")")]);
+    expect(listingNeverPrints('Moon Packs are free to earn.', 200)).toEqual([expect.stringContaining('"free" or "earn" beside the Moon Pack or the Moon side ("free")')]);
+    expect(listingNeverPrints('EARN BOTH MOON SIDES.')).toEqual([expect.stringContaining('("EARN")')]);
+    expect(listingNeverPrints('Moon Cards are free.')).toEqual([expect.stringContaining('("free")')]);
+    // The control: the singular as it was.
+    expect(listingNeverPrints('The Moon Pack fills in 3 days.', 200)).toEqual([expect.stringContaining('("3 days")')]);
+  });
+
+  it('a price in words is a price: a figure with the money\'s name, or one unit of it', () => {
+    const refused: [string, string][] = [
+      ['The Wagonload costs 49.99 dollars.', '49.99 dollars'],
+      ['Only 5 dollars.', '5 dollars'],
+      ['Yours for 1 dollar.', '1 dollar'],
+      ['From 0,99 euros.', '0,99 euros'],
+      ['For 99 cents.', '99 cents'],
+      ['It costs 99 Cents today.', '99 Cents'],
+      ['The Wagonload gives twice as many Moonstones a dollar.', 'a dollar'],
+      ['More Moonstones per euro.', 'per euro'],
+      ['Worth every cent.', 'every cent'],
+      ['Not one dollar more.', 'one dollar'],
+      ['Forty-nine dollars and no more.', 'dollars'],
+      ['It costs ninety-nine cents.', 'cents'],
+      ['Priced in euros.', 'euros'],
+    ];
+    for (const [text, found] of refused) expect(listingNeverPrints(text, 200), text).toEqual([expect.stringContaining(`the listing prints a price in words ("${found}") in paragraph 1`)]);
+    // A figure, a sign and a code were refused before and still are; "per cent" is a percentage, said once.
+    expect(listingNeverPrints('Only $4.99.')).toEqual([expect.stringContaining('the listing prints a price ("$4")')]);
+    expect(listingNeverPrints('Only 4.99 USD.')).toEqual([expect.stringContaining('the listing prints a price ("USD")')]);
+    expect(listingNeverPrints('Sixty per cent more.')).toEqual([expect.stringContaining('the listing prints a percentage ("per cent")')]);
+    // Words that only look like money: the game's own numbers and its own coins.
+    for (const fine of ['Sell 200 snacks for coins.', 'A century of lanterns, 3 centimetres apart.', 'The recent orders, 5 of them.', 'Coins open new stalls.']) expect(listingNeverPrints(fine, 200), fine).toEqual([]);
+  });
+
+  it('a rate in words ("twice", "double") is refused in a text that names a pack, by the word or by a sold pack\'s title', () => {
+    const packNames = ['Wagonload of Moonstones', 'Cartful of Moonstones'];
+    const rate = (found: string) => [expect.stringContaining(`the listing prints a rate in words beside a pack ("${found}")`)];
+    expect(listingNeverPrints('The largest pack holds twice as many.')).toEqual(rate('twice'));
+    expect(listingNeverPrints('Six packs. The last one holds double.')).toEqual(rate('double'));
+    expect(listingNeverPrints('SIX PACKS: THE BIG ONE DOUBLES YOUR MOONSTONES.')).toEqual(rate('DOUBLES'));
+    expect(listingNeverPrints('The Moon Pack is doubled this week.')).toEqual(rate('doubled'));
+    expect(listingNeverPrints('The Opening Night Pack: doubling what a pack holds.')).toEqual(rate('doubling'));
+    expect(listingNeverPrints('Six packs: the last holds three times the first.')).toEqual(rate('three times'));
+    expect(listingNeverPrints('A pack that triples your Moonstones.')).toEqual(rate('triples'));
+    expect(listingNeverPrints('The big pack: thrice the small one.')).toEqual(rate('thrice'));
+    // A sold pack by its title, without the word, in any letter case and over a line break.
+    expect(listingNeverPrints('The Wagonload of Moonstones holds twice the Cartful.', 200, { packNames })).toEqual(rate('twice'));
+    expect(listingNeverPrints('A WAGONLOAD OF\nMOONSTONES: DOUBLE.', 200, { packNames })).toEqual(rate('DOUBLE'));
+    expect(listingNeverPrints('The Wagonload of Moonstones holds twice the Cartful.', 200)).toEqual([]);
+    expect(listingNeverPrints('The Wagonload of Moonstones holds twice the Cartful.', 200, { packNames: ['', '  '] })).toEqual([]);
+    // Without a pack in the text the words are the game's own: the dragon's ticket pays double, as the listing says.
+    expect(listingNeverPrints('Now and then a paper dragon comes down the street with a gold ticket that pays double.', 200, { packNames })).toEqual([]);
+    expect(listingNeverPrints('Look in twice a day.', 200, { packNames })).toEqual([]);
+    expect(listingNeverPrints('Look in three times a day, or a few times.', 200, { packNames })).toEqual([]);
+    // "Half as much again" is what a purchase that lasts does (section 6 gives the sentence), also beside a pack.
+    expect(listingNeverPrints("The Master's Seal makes every snack worth half as much again. The Opening Night Pack is sold once.", 200, { packNames })).toEqual([]);
+    // A title is matched whole: a snack that is packed, or a longer word, names no pack.
+    expect(listingNeverPrints('Packed stalls pay double; a backpack of snacks, twice.', 200, { packNames })).toEqual([]);
+  });
+
+  it('the listing\'s other texts are each one more paragraph: what the description may not print, they may not either', () => {
+    const others = (otherTexts: Record<string, string | undefined>, description = 'Fine.') => listingNeverPrints(description, 200, { otherTexts, packNames: ['Wagonload of Moonstones'] });
+    expect(others({ subtitle: 'Merge snacks, fill each order', 'short description': undefined, 'promotional text': '', 'release notes': 'The Moon Pack grows as you fill tickets.' })).toEqual([]);
+    expect(others({ 'promotional text': 'The Wagonload: +60 % more Moonstones.' })).toEqual(['the listing prints a percentage ("0 %") in its promotional text ("The Wagonload: +60 % more Moonstones."): a listing never does (market-round2.md section 6)']);
+    expect(others({ 'promotional text': 'Now $49.99.' })).toEqual([expect.stringContaining('the listing prints a price ("$4") in its promotional text ("Now $49.99.")')]);
+    expect(others({ subtitle: 'The best value on the street' })).toEqual([expect.stringContaining('the listing prints a rate ("best value") in its subtitle (')]);
+    expect(others({ 'short description': 'A pass to the night market.' })).toEqual([expect.stringContaining('the listing prints "pass" ("pass") in its short description (')]);
+    expect(others({ 'release notes': 'New: the Moon Pack fills in about 3 days.' })).toEqual([expect.stringContaining('a length of time beside the Loyalty Card or the Moon Pack ("3 days") in its release notes (')]);
+    expect(others({ 'release notes': 'New: the Moon Pack. The first one holds 200.' })).toEqual([expect.stringContaining("the first Moon Pack's own count (\"200\") in its release notes (")]);
+    expect(others({ 'release notes': 'New: the Moon Card, free to earn.' })).toEqual([expect.stringContaining('"free" or "earn" beside the Moon Pack or the Moon side ("free") in its release notes (')]);
+    expect(others({ 'promotional text': 'The Wagonload of Moonstones holds double.' })).toEqual([expect.stringContaining('a rate in words beside a pack ("double") in its promotional text (')]);
+    expect(others({ 'promotional text': 'Your game syncs.' })).toEqual([expect.stringContaining('a word of backup or sync ("syncs") in its promotional text (')]);
+    // The description's paragraphs come first, then the other texts in the order given.
+    expect(others({ subtitle: 'Only $1', 'release notes': 'A VIP evening.' }, 'Fine.\n\nCustomers leave tips.')).toEqual([
+      expect.stringContaining('"tips" ("tips") in paragraph 2 ('),
+      expect.stringContaining('a price ("$1") in its subtitle ('),
+      expect.stringContaining('"VIP" ("VIP") in its release notes ('),
+    ]);
+  });
 });
 
 describe('the store type of a product, as the rating notes print it', () => {
@@ -319,6 +563,35 @@ describe('the store type of a product, as the rating notes print it', () => {
     expect(storeTypeOf(product('a', 'gems'))).toEqual({ type: 'Consumable', note: 'gems' });
     expect(storeTypeOf(product('a', 'quoted'))).toEqual({ type: 'Consumable', note: 'quoted: consumable, granted by transaction id' });
     expect(storeTypeOf(product('a', 'hoursOfIncome'))).toEqual({ type: 'Consumable', note: 'hoursOfIncome: consumable, granted by transaction id' });
+  });
+
+  it('a game that sells a product granted by transaction id is told, under the table, that no code may be issued for it; another game is told nothing', () => {
+    expect(noCodesStep([])).toEqual([]);
+    expect(noCodesStep([product('a', 'unlock'), product('b', 'gems'), product('c', 'starterPack')])).toEqual([]);
+    const two = noCodesStep([product('a', 'quoted'), product('b', 'unlock'), product('c', 'hoursOfIncome')]);
+    expect(two.join(' ').replace(/\s+/g, ' ')).toBe(
+      "- Both consoles: no offer code, no promo code and no other purchase begun outside the game's own Buy for the 2 products granted by transaction id (the table's store type says which). " +
+        'The game gives such a product only against the request its own Buy made on that device: one that reaches the account any other way is not given, and whoever redeemed the code holds nothing.',
+    );
+    expect(noCodesStep([product('a', 'quoted')]).join(' ')).toMatch(/for\s+the 1 product granted by transaction id/);
+    // One step of the list: a first line that begins the item, the others under it; no line over the notes' width.
+    expect(two[0]).toMatch(/^- /);
+    for (const line of two.slice(1)) expect(line).toMatch(/^ {2}\S/);
+    for (const line of two) expect(line.length).toBeLessThanOrEqual(116);
+  });
+
+  it('the games\' own products: only the game that sells by transaction id gets the step, for its eight', () => {
+    for (const id of games.listGames()) {
+      const cfg = GameConfigSchema.parse(games.readGameJson(id));
+      const granted = cfg.monetization.iap.products.filter((p) => p.kind === 'quoted' || p.kind === 'hoursOfIncome');
+      const step = noCodesStep(cfg.monetization.iap.products);
+      expect(step.length > 0, id).toBe(granted.length > 0);
+      if (granted.length) expect(step.join(' ').replace(/\s+/g, ' '), id).toContain(`for the ${granted.length} products granted by transaction id`);
+    }
+    const night = GameConfigSchema.parse(games.readGameJson('night-market'));
+    expect(noCodesStep(night.monetization.iap.products)[1]).toMatch(/^ {2}the 8 products granted by transaction id/);
+    // The step is printed by sync under the product table (scripts/sync.ts), indented as the list's other steps.
+    expect(fs.readFileSync(path.join(ROOT, 'scripts', 'sync.ts'), 'utf8')).toContain('...noCodesStep(products).map((line) => `   ${line}`),');
   });
 });
 
@@ -405,6 +678,24 @@ describe('the games\' own files', () => {
     const file = consoleEntries(readJson(path.join(games.gameDir('night-market'), 'store', 'console.json')));
     expect(wordRuleProblems({ description: cfg.store.description, console: file, products: cfg.monetization.iap.products, moonPackId: sells?.moonPackId ?? '', moonCardId: sells?.moonCardId ?? '' })).toEqual([]);
     expect(listingNeverPrints(cfg.store.description, sells?.moonPackStart)).toEqual([]);
+    // As validate asks it: with the listing's four other texts and the sold packs by their names.
+    const releases = readJson(path.join(games.gameDir('night-market'), 'store', 'releases.json')) as ReleasesFile;
+    const rawStore = ((games.readGameJson('night-market') as { store?: { promotionalText?: string } }).store ?? {}) as { promotionalText?: string };
+    const otherTexts = { subtitle: cfg.store.subtitle, 'short description': cfg.store.shortDescription, 'promotional text': promotionalTextOf(cfg, rawStore), 'release notes': releases.releaseNotes?.[cfg.app.version] };
+    for (const [name, text] of Object.entries(otherTexts)) expect(text, name).toBeTruthy();
+    const packNames = cfg.monetization.iap.products.filter((p) => sells?.packs.includes(p.id)).flatMap((p) => [p.title, file[p.id]?.name ?? '']);
+    expect(packNames).toHaveLength(12);
+    expect(packNames).toContain('Wagonload of Moonstones');
+    expect(wordRuleProblems({ description: cfg.store.description, otherTexts, console: file, products: cfg.monetization.iap.products, moonPackId: sells?.moonPackId ?? '', moonCardId: sells?.moonCardId ?? '' })).toEqual([]);
+    expect(listingNeverPrints(cfg.store.description, sells?.moonPackStart, { otherTexts, packNames })).toEqual([]);
+    // The checks read these texts: the same listing with one line of each kind in its promotional text is refused.
+    const withPromo = (line: string) => listingNeverPrints(cfg.store.description, sells?.moonPackStart, { otherTexts: { ...otherTexts, 'promotional text': `${otherTexts['promotional text']} ${line}` }, packNames });
+    expect(withPromo('Now +60 % more.')).toEqual([expect.stringContaining('a percentage ("0 %") in its promotional text')]);
+    expect(withPromo('The Wagonload of Moonstones holds twice as many.')).toEqual([expect.stringContaining('a rate in words beside a pack ("twice") in its promotional text')]);
+    expect(withPromo('Moon Packs fill in 3 days.')).toEqual([expect.stringContaining('a length of time beside the Loyalty Card or the Moon Pack ("3 days") in its promotional text')]);
+    // The listing's own "pays double" stands in a paragraph that names no pack, and "half as much again" beside one.
+    expect(paragraphsOf(cfg.store.description).filter((p) => /\bdouble\b/.test(p))).toEqual([expect.stringMatching(/a gold ticket that pays double\.$/)]);
+    expect(paragraphsOf(cfg.store.description).filter((p) => /half as much again/.test(p))).toEqual([expect.stringMatching(/The Opening Night Pack, sold once/)]);
     // The numbers the three paragraphs print are the block's own.
     expect(cfg.store.description).toContain(`its ${sells?.cardRewards} rewards`);
     expect(cfg.store.description).toContain(`for sale from ${sells?.moonPackMin} and holding up to ${sells?.moonPackCap}`);
@@ -458,7 +749,7 @@ describe('the games\' own files', () => {
     const cfg = GameConfigSchema.parse(games.readGameJson('night-market'));
     const releases = readJson(path.join(games.gameDir('night-market'), 'store', 'releases.json')) as ReleasesFile;
     expect(releases.storeRuns).toEqual([]);
-    expect(storeRunProblems(releases, cfg.monetization.iap.products, cfg.app.version)).toEqual([expect.stringMatching(/has no line for version 1\.0\.0 on apple and on google: the game sells 8 product\(s\) granted by the store's transaction id/)]);
+    expect(storeRunProblems(releases, cfg.monetization.iap.products, cfg.app.version, TODAY)).toEqual([expect.stringMatching(/has no line for version 1\.0\.0 on apple and on google: the game sells 8 product\(s\) granted by the store's transaction id/)]);
   });
 
   it('every game: the checks validate runs for all of them read each game\'s files; only a game that sells by transaction id is asked for a store run', () => {
@@ -470,9 +761,40 @@ describe('the games\' own files', () => {
       if (fs.existsSync(notes)) expect(reviewNotesBody(fs.readFileSync(notes, 'utf8')), id).not.toBeNull();
       const support = supportProblems(cfg.store, cfg.monetization.iap.products);
       expect(support.length, id).toBe(cfg.monetization.iap.products.length > 0 && !cfg.store.supportUrl ? 1 : 0);
-      const runs = storeRunProblems(fs.existsSync(releasesFile) ? (readJson(releasesFile) as ReleasesFile) : null, cfg.monetization.iap.products, cfg.app.version);
+      const runs = storeRunProblems(fs.existsSync(releasesFile) ? (readJson(releasesFile) as ReleasesFile) : null, cfg.monetization.iap.products, cfg.app.version, TODAY);
       const granted = cfg.monetization.iap.products.filter((p) => p.kind === 'quoted' || p.kind === 'hoursOfIncome');
       if (!granted.length) expect(runs, id).toEqual([]);
     }
+  });
+
+  it('every game: what only a release refuses, read from its files as validate reads them on the day it runs', () => {
+    const today = latestDayAnywhere(Date.now());
+    const asked: string[] = [];
+    for (const id of games.listGames()) {
+      const cfg = GameConfigSchema.parse(games.readGameJson(id));
+      const storeDir = path.join(games.gameDir(id), 'store');
+      const consoleFile = fs.existsSync(path.join(storeDir, 'console.json')) ? readJson(path.join(storeDir, 'console.json')) : null;
+      const out = releaseOnlyProblems({
+        store: cfg.store,
+        products: cfg.monetization.iap.products,
+        version: cfg.app.version,
+        releases: fs.existsSync(path.join(storeDir, 'releases.json')) ? (readJson(path.join(storeDir, 'releases.json')) as ReleasesFile) : null,
+        consoleFile,
+        reviewNotes: fs.existsSync(path.join(storeDir, 'REVIEW-NOTES.md')) ? fs.readFileSync(path.join(storeDir, 'REVIEW-NOTES.md'), 'utf8') : null,
+        exists: (rel) => fs.existsSync(path.join(ROOT, rel)),
+        today,
+      });
+      // A picture is asked of a game that has a console.json, one a product, at the product's own path; a game
+      // without the file names none.
+      const missing = consoleFile ? cfg.monetization.iap.products.filter((p) => !fs.existsSync(path.join(ROOT, consoleScreenshotPath(id, p.id)))) : [];
+      const pictures = out.filter((m) => /App Review picture/.test(m));
+      expect(pictures, id).toHaveLength(missing.length ? 1 : 0);
+      if (missing.length) expect(pictures[0], id).toBe(`store/console.json: ${missing.length} App Review picture(s) not taken yet (one a product, attached in App Store Connect): ${missing.map((p) => p.id).join(', ')}`);
+      if (consoleFile) asked.push(id);
+      // No line of a game's own files is dated ahead of the day, and no game holds an address a store refuses.
+      expect(out.filter((m) => /is after today|is not a date/.test(m)), id).toEqual([]);
+      expect(out.filter((m) => /^store\.supportUrl /.test(m)), id).toEqual([]);
+    }
+    expect(asked).toContain('night-market');
   });
 });

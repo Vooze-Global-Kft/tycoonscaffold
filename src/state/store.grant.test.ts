@@ -25,6 +25,10 @@
  * iap.owned() is asked and not waited for, and the listing read at Buy has a limit of its own; a late
  * answer is handed over by the listener's path and grants once. These run on a faked clock (setTimeout
  * too), driven by the test; a game without the route waits exactly as it did.
+ * After the review of market-round2.md's round: Restore answers how many purchases came back also when
+ * the store reports them to the listener before restore() answers; a return to the foreground that
+ * starts a new session reads a fresh listing once, a shorter return none; a game without the route
+ * restores and returns exactly as it did.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import pizza from '../../games/pizza-empire/game.json';
@@ -70,6 +74,8 @@ const h = vi.hoisted(() => ({
   owned: [] as string[],
   listeners: [] as ((l: StoreListing) => void)[],
   restoreIds: [] as string[],
+  /** Run inside restore() before it answers: a store that reports the restored account to its listener first. */
+  restoring: null as null | (() => void),
   calls: { listing: 0, onTransactions: 0, unsubscribed: 0, init: 0, iapInit: 0, owned: 0, setAudience: [] as unknown[] },
   /** What the start asked of the services, in the order it asked. */
   asked: [] as string[],
@@ -146,7 +152,10 @@ vi.mock('../services/iap', () => ({
       h.lastFailure = null;
       return h.purchase ? h.purchase(p.id) : { ok: false };
     },
-    restore: async () => h.restoreIds,
+    restore: async () => {
+      h.restoring?.();
+      return h.restoreIds;
+    },
     listing: async () => {
       const n = ++h.calls.listing;
       h.asked.push('listing');
@@ -391,6 +400,7 @@ beforeEach(() => {
   h.owned = [];
   h.listeners = [];
   h.restoreIds = [];
+  h.restoring = null;
   h.calls = { listing: 0, onTransactions: 0, unsubscribed: 0, init: 0, iapInit: 0, owned: 0, setAudience: [] };
   h.asked = [];
   h.recorded = [];
@@ -632,6 +642,39 @@ eachKind('approval later, kills, other saves, old quotes (15.5, 15.6)', () => {
     expect(g.gems).toBe(gems0);
     expect(shopOf(g).ledger).toEqual([]);
   });
+
+  it('a restore whose store reports the account to the listener before restore() answers still answers how many purchases came back', async () => {
+    const { useGame } = await boot(doubleMode());
+    h.restoreIds = ['pizza_express_pass', LOOK.id, PACK.id, 'pizza_gems_100'];
+    // The store caches the restored account, which notifies its listener, and only then answers the call.
+    h.restoring = () => deliver([tx('tx-pass', 'pizza_express_pass', T0 - 9 * DAY), tx('tx-look', LOOK.id, T0 - 8 * DAY), tx('tx-old-pack', PACK.id, T0 - 7 * DAY)]);
+    const before = useGame.getState().game;
+    expect(await useGame.getState().restorePurchases(), 'two purchases came back, whoever applied them').toBe(2);
+    const g = useGame.getState().game;
+    expect(g.entitlements.products, 'each applied once').toEqual(['pizza_express_pass', LOOK.id]);
+    expect([g.gems, g.cash, shopOf(g).ledger], 'never a consumable').toEqual([before.gems, before.cash, []]);
+    await flush();
+    expect(onDisk().entitlements.products, 'saved').toEqual(['pizza_express_pass', LOOK.id]);
+    // Asked again, the same answer of the store restores nothing more.
+    expect(await useGame.getState().restorePurchases(), 'all of it was owned when Restore was pressed').toBe(0);
+    expect(useGame.getState().game.entitlements.products).toEqual(['pizza_express_pass', LOOK.id]);
+  });
+
+  it('that answer counts only what was not owned when Restore was pressed, each product once, whether the listener or the restore applied it', async () => {
+    const { useGame, p } = await boot(doubleMode());
+    h.purchase = async () => true;
+    expect(await useGame.getState().purchase(p(LOOK.id)), 'the look is bought on this phone').toBe(true);
+    // The listener reports the look (owned) and the pass (new); restore() names them and a third the listener did not report, one of them twice.
+    h.restoreIds = [LOOK.id, 'pizza_express_pass', 'pizza_express_pass', 'pizza_no_ads', 'pizza_no_ads', 'no_such_product'];
+    h.restoring = () => deliver([tx('tx-look', LOOK.id, T0 - 8 * DAY), tx('tx-pass', 'pizza_express_pass', T0 - 9 * DAY)]);
+    expect(await useGame.getState().restorePurchases(), 'the pass (by the listener) and No ads (by the restore): not the look').toBe(2);
+    expect(useGame.getState().game.entitlements.products).toEqual([LOOK.id, 'pizza_express_pass', 'pizza_no_ads']);
+    // A listener that reports nothing while the store is asked: the restore applies and counts, as it always did.
+    h.restoreIds = [LOOK.id, 'pizza_x2', 'pizza_express_pass'];
+    h.restoring = () => deliver([]);
+    expect(await useGame.getState().restorePurchases()).toBe(1);
+    expect(useGame.getState().game.entitlements.products).toEqual([LOOK.id, 'pizza_express_pass', 'pizza_no_ads', 'pizza_x2']);
+  });
 });
 
 eachKind('the check at start and the listener (15.8)', () => {
@@ -671,6 +714,79 @@ eachKind('the check at start and the listener (15.8)', () => {
     await boot(doubleMode());
     expect(h.calls.unsubscribed).toBe(1);
     expect(h.listeners).toHaveLength(1);
+  });
+
+  it('a return to the foreground that starts a new session reads a fresh listing once and hands it over; a return within the session reads none', async () => {
+    const { useGame, product } = await boot(doubleMode());
+    const cash0 = useGame.getState().game.cash;
+    h.purchase = async () => ({ ok: false, pending: true });
+    expect(await useGame.getState().buyQuoted(product, quote, settle)).toBe('pending');
+    const sessions = useGame.getState().game.stats.sessions;
+    let read = h.calls.listing;
+    // A video, the app switcher: thirty minutes or less away is the same session, and the store is not asked.
+    vi.setSystemTime(T0 + HOUR);
+    await useGame.getState().pause();
+    h.txs = [tx('tx-approved')];
+    vi.setSystemTime(T0 + HOUR + 30 * 60_000);
+    useGame.getState().resume();
+    await flush();
+    expect([useGame.getState().game.stats.sessions, h.calls.listing, useGame.getState().game.cash], 'thirty minutes away').toEqual([sessions, read, cash0]);
+    // Longer away: a new session. The listing is read once, and the approval that landed meanwhile is granted by it.
+    await useGame.getState().pause();
+    vi.setSystemTime(T0 + 2 * HOUR + 60_000);
+    useGame.getState().resume();
+    expect(h.calls.listing, 'asked by the resume itself').toBe(read + 1);
+    await flush();
+    expect([useGame.getState().game.stats.sessions, h.calls.listing, useGame.getState().game.cash], 'a new session').toEqual([sessions + 1, read + 1, cash0 + S_QUOTE]);
+    expect(shopOf(onDisk()).ledger.map((l) => l.txId), 'saved').toEqual(['tx-approved']);
+    expect(h.played).toEqual(['ui_denied', 'purchase_success']);
+    // The listing is a fresh one: a quote 72 store hours old by it is withdrawn with no Buy and no restart (the listener alone never does that).
+    vi.setSystemTime(T0 + 3 * HOUR);
+    expect(await useGame.getState().buyQuoted(product, quote, settle)).toBe('pending');
+    vi.setSystemTime(T0 + 76 * HOUR);
+    deliver([]);
+    expect(shopOf(useGame.getState().game).pending, 'the listener is not fresh').toHaveLength(1);
+    read = h.calls.listing;
+    await useGame.getState().pause();
+    vi.setSystemTime(T0 + 77 * HOUR);
+    useGame.getState().resume();
+    await flush();
+    expect(h.calls.listing).toBe(read + 1);
+    expect(shopOf(useGame.getState().game).pending, 'the fresh listing of the new session').toEqual([]);
+    expect(shopOf(onDisk()).pending, 'saved').toEqual([]);
+    expect(h.recorded).toEqual([]);
+  });
+
+  it('that read never holds the return up: a store that cannot be asked, one that fails and one that never answers leave the game running', async () => {
+    const { useGame, product } = await boot(doubleMode());
+    h.purchase = async () => ({ ok: false, pending: true });
+    await useGame.getState().buyQuoted(product, quote, settle);
+    const back = async (at: number) => {
+      vi.setSystemTime(at);
+      await useGame.getState().pause();
+      vi.setSystemTime(at + HOUR);
+      useGame.getState().resume();
+      await flush();
+    };
+    const sessions = useGame.getState().game.stats.sessions;
+    h.unreachable = true;
+    await back(T0 + 2 * HOUR);
+    expect(h.recorded, 'no answer is no error').toEqual([]);
+    h.unreachable = false;
+    h.gate = async () => {
+      throw new Error('the store failed');
+    };
+    await back(T0 + 4 * HOUR);
+    expect(h.recorded).toEqual(['iap.listing']);
+    h.gate = () => never();
+    await back(T0 + 6 * HOUR);
+    expect(useGame.getState().game.stats.sessions).toBe(sessions + 3);
+    expect(shopOf(useGame.getState().game).pending, 'the quote stands through all three').toHaveLength(1);
+    // The game goes on: the approval reported by the listener is granted as ever.
+    const cash = useGame.getState().game.cash;
+    deliver([tx('tx-late')]);
+    expect(useGame.getState().game.cash).toBe(cash + S_QUOTE);
+    h.recorded = [];
   });
 });
 
@@ -920,6 +1036,38 @@ eachKind('games and modes without the seams start, sell and restore as before', 
     ]);
     expect(h.calls.listing + h.calls.onTransactions).toBe(0);
     expect(h.calls.setAudience, 'no mode, no audience').toEqual([]);
+  });
+
+  it('a game without the listener: Restore answers the number it always answered (what it applied), each product once', async () => {
+    const { useGame } = await boot(null, { pack: false });
+    const x3 = useGame.getState().cfg.monetization.iap.products.find((p) => p.id === 'pizza_x3')!;
+    h.purchase = async () => true;
+    expect(await useGame.getState().purchase(x3), 'one bought on this phone').toBe(true);
+    const gems0 = useGame.getState().game.gems;
+    h.restoreIds = ['pizza_x3', 'pizza_express_pass', 'pizza_gems_100', 'pizza_no_ads', 'pizza_express_pass', 'no_such_product'];
+    h.restoring = () => deliver([tx('tx-pass', 'pizza_express_pass')]); // nobody listens: nothing is applied meanwhile
+    expect(h.listeners, 'no listener').toEqual([]);
+    expect(await useGame.getState().restorePurchases()).toBe(2);
+    const g = useGame.getState().game;
+    expect(g.entitlements.products).toEqual(['pizza_x3', 'pizza_express_pass', 'pizza_no_ads']);
+    expect(g.gems, 'never a consumable').toBe(gems0);
+    expect(await useGame.getState().restorePurchases(), 'again: nothing to restore').toBe(0);
+    expect(h.calls.listing + h.calls.onTransactions).toBe(0);
+  });
+
+  it('a game without the route: a return that starts a new session asks the store nothing', async () => {
+    for (const [mode, opts] of [[doubleMode({}, false), {}], [doubleMode(), { pack: false }], [null, { pack: false }]] as const) {
+      h.storage.clear();
+      vi.setSystemTime(T0);
+      const { useGame } = await boot(mode, opts);
+      const sessions = useGame.getState().game.stats.sessions;
+      await useGame.getState().pause();
+      vi.setSystemTime(T0 + 2 * HOUR);
+      useGame.getState().resume();
+      await flush();
+      expect(useGame.getState().game.stats.sessions, 'a new session').toBe(sessions + 1);
+      expect(h.calls.listing + h.calls.onTransactions).toBe(0);
+    }
   });
 });
 

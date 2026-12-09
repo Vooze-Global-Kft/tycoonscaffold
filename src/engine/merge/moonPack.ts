@@ -74,20 +74,29 @@ export function moonPackTicket(cfg: MergeConfig, g: MergeGame, ticket: Pick<Tick
   return { ...g, merge: { ...g.merge, moonPack: { ...p, stones: held } } };
 }
 
+/** A figure a quote of the Moon Pack froze (`what.shown`), as a grant reads it: a whole number from 0 to `cap`; 0 when it cannot be read. One grant so never gives more than the cap. */
+export function moonPackFigure(cfg: MergeConfig, shown: number): number {
+  return Number.isFinite(shown) ? Math.min(numbers(cfg).cap, Math.max(0, Math.floor(shown))) : 0;
+}
+
+/** What a purchase of the Moon Pack is given now whatever its quote froze: everything it holds, and never less than `min` (the least a button can show: it is not for sale below it). */
+export function moonPackHolds(cfg: MergeConfig, g: MergeGame): number {
+  return Math.max(packOf(cfg, g).stones, numbers(cfg).min);
+}
+
 /**
- * A Moon Pack's transaction was granted (1.4, "Grant"; ./paid.ts calls this with the quote's
- * `what.shown`): the buyer receives everything it holds now and never less than `atLeast`, what the
- * button showed (an earlier arrival may have emptied it), booked as 'moonPack'; its contents go to
- * 0 and `bought` counts on. A paid transaction always gives something: never less than `min`
- * either, the least a button can show (it is not for sale below it), so a quote whose figure could
- * not be read still gives a pack's worth. A grant has no events, so this takes no events list and
- * returns what it gave beside the new game.
+ * A Moon Pack's transaction was granted (1.4, "Grant"; ./paid.ts calls this with the `what.shown`
+ * it gives: the used-up quote's own, or for a later arrival the largest a kept quote froze): the
+ * buyer receives everything it holds now and never less than `atLeast`, what a button showed (an
+ * earlier arrival may have emptied it), booked as 'moonPack'; its contents go to 0 and `bought`
+ * counts on. A paid transaction always gives something: never less than `min` either
+ * (`moonPackHolds`), so a quote whose figure could not be read still gives a pack's worth; and
+ * never more than `cap` (`moonPackFigure`). A grant has no events, so this takes no events list
+ * and returns what it gave beside the new game.
  */
 export function giveMoonPack(cfg: MergeConfig, g: MergeGame, atLeast: number): { g: MergeGame; gave: PaidGave } {
-  const k = numbers(cfg);
   const p = packOf(cfg, g);
-  const shown = Number.isFinite(atLeast) ? Math.min(k.cap, Math.max(0, Math.floor(atLeast))) : 0;
-  const stones = Math.max(p.stones, shown, k.min);
+  const stones = Math.max(moonPackHolds(cfg, g), moonPackFigure(cfg, atLeast));
   const emptied: MergeGame = { ...g, merge: { ...g.merge, moonPack: { stones: 0, bought: Math.min(COUNT_MAX, p.bought + 1) } } };
   return { g: giveStones(emptied, stones, 'moonPack'), gave: { stones, sparks: 0, card: null, banked: false, readyStones: 0, readySparks: 0 } };
 }

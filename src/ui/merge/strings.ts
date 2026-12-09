@@ -400,10 +400,19 @@ export const S = {
     moonOnly: 'For this card only: a new card needs a new Moon Card. No clock.',
     moonHeld: 'This card has its Moon Card.',
     moonKept: (n: number) => (n === 1 ? 'One Moon Card is kept for your next card.' : `${n} Moon Cards are kept for your next cards.`),
+    /**
+     * In the button's place while the purchase that waits for the store was made for an EARLIER card
+     * (none for this one): its arrival pays that card, and this card's own is another purchase.
+     */
+    moonWaitsEarlier: 'A Moon Card bought for an earlier card is waiting for the store\'s answer. When it arrives it pays that card\'s whole Moon side. This card\'s own can be bought later.',
     // --- Next card: a step that cannot be undone, so the button arms and says what it does ---
     next: 'Next card',
     nextAgain: 'Tap again',
-    /** Said in plain text above the button whenever the card is full, before any press (and in its accessibility label). */
+    /**
+     * Said in plain text in the summary from the moment the card is full, before any press (above
+     * Claim first, then above Next card in the same place; and in that button's accessibility label).
+     * `nextOnItsWay` is said only of a Moon Card bought for THIS card.
+     */
     nextCloses: (n: number) => `Next card closes this card's Moon side. Card ${n} has its own.`,
     nextPlain: (n: number) => `Next card begins card ${n}.`,
     nextOnItsWay: 'A Moon Card bought for this card is on its way. When it arrives it pays this card\'s whole Moon side.',

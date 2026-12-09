@@ -7,11 +7,16 @@
  *
  * Every picture is a real state of the game in the shared web preview (port 8302): the app's own
  * new game, the presets played by the balance bot (src/modes/merge/presets.web.ts), the spokes'
- * and sheets' switches (src/ui/merge/spokes/dev.web.ts), the beats slowed with `fxSlow`
- * (src/ui/merge/play/devSlow.web.ts). Touches are placed with the game's own geometry
- * (src/ui/merge/layout.ts mergeLayout, play/geometry.ts cellCentre: the functions the screen and its
- * hit test use), so they land on the same cells at every phone size. The preview has no safe-area
- * insets.
+ * and sheets' switches (src/ui/merge/spokes/dev.web.ts, src/ui/merge/sheets/dev.web.ts), the beats
+ * slowed with `fxSlow` (src/ui/merge/play/devSlow.web.ts). Touches are placed with the game's own
+ * geometry (src/ui/merge/layout.ts mergeLayout, play/geometry.ts cellCentre: the functions the
+ * screen and its hit test use), so they land on the same cells at every phone size. The preview has
+ * no safe-area insets.
+ *
+ * No picture shows the Moon Pack for sale or a Loyalty Card with rewards waiting (market-round2.md
+ * section 6): the scenes from the late preset that show the street carry `AT_REST` below, and
+ * `notAtRest` refuses a picture of a game that is not at rest. (The Shop tile's badge for the daily
+ * gift, there since the first pictures, stays.)
  *
  * Owls: none in shots 1 and 2 (spec 7.2). They are staged in the first seconds of a new game, before
  * the Tea stall (whose minder is an owl) opens: only the fox stands at a counter.
@@ -84,6 +89,53 @@ const FOLD_WAIT = Number(process.env.NIGHT_FOLD_WAIT ?? 19000);
 // The opening board (src/engine/merge/create.ts): six Pepper Skewers in the third row, cells 14 to 19.
 const SKEWERS = [14, 15, 16, 17, 18, 19];
 
+/**
+ * The Moon Pack and the Loyalty Card at rest (market-round2.md section 6; the review of 9 December
+ * 2026, finding C1). The presets are states the balance bot played to, and the bot neither buys nor
+ * claims: by the late preset the Moon Pack is full, so the Moonstones' pill shows its picture on a
+ * gold square (a thing for sale), and the card's chip is jade under a red badge (rewards wait).
+ * Neither belongs in a store picture. These switches of the preview (src/ui/merge/sheets/dev.web.ts:
+ * the card and the Moon Pack as the rules' own readers of a save read the values) give a Moon Pack
+ * that holds 120, less than it is sold from, and a card of 34 marks whose two rewards reached (at 10
+ * and at 30 marks) are both claimed: the pill keeps its plus and the chip its night face with no
+ * badge. With `marks=34` alone the chip would still wear a 2, hence `claimed=2`.
+ *
+ * The switches are read at a load and set the game then, so EVERY load of a scene carries them (a
+ * season close keeps the card and the Moon Pack, and the saved game holds them at the next load:
+ * looked at on 9 December; the later loads make the picture independent of that). They go on the
+ * scenes from the late preset that show the street. Not on the two scenes of a new game: there
+ * neither the card nor the Moon Pack has started, and the switches would start them; and not on the
+ * Ladder Book and the Lantern Gate, full screens without the top bar.
+ */
+export const AT_REST = 'moonpack=120&marks=34&claimed=2';
+
+/**
+ * The body of a pageCheck: what the top bar of the game on the page shows that a store picture may
+ * not, or null. Asked of the game's state and its own numbers through the preview's test hook
+ * (src/ui/merge/play/devSlow.web.ts): the Moon Pack is for sale from `merge.shop.moonPack.min`; a
+ * reward waits while more rewards are reached than a side has claimed (the Moon side counts only
+ * with the Moon Card); a full card's chip wears a badge although nothing waits. Never more lenient
+ * than the rules' own `moonPackView().forSale` and `cardView().waiting`, which the scenes' test
+ * holds over every state of the card.
+ */
+export const notAtRest = [
+  'const play = globalThis.__lanternPlay;',
+  'const g = play?.game();',
+  'const shop = play?.cfg()?.merge?.shop;',
+  "if (!g || !g.merge || !shop) return 'no game of this mode on the page';",
+  'const pack = g.merge.moonPack;',
+  'const card = g.merge.card;',
+  "if (!(pack.stones < shop.moonPack.min)) return 'the Moon Pack is for sale (it holds ' + pack.stones + ', sold from ' + shop.moonPack.min + ')';",
+  'const tiers = shop.card.tiers;',
+  'const reached = tiers.filter((t) => t.at <= card.marks).length;',
+  "if (reached > card.claimedFree || (card.moon && reached > card.claimedMoon)) return 'the Loyalty Card has a reward to claim (' + reached + ' reached, ' + card.claimedFree + ' claimed)';",
+  "if (tiers.length > 0 && reached >= tiers.length) return 'the Loyalty Card is full (its chip wears a badge)';",
+  'return null;',
+].join(' ');
+
+/** One pageCheck of several bodies: the first thing wrong, or null. */
+export const firstWrong = (...bodies: string[]): string => `return ${bodies.map((b) => `(() => { ${b} })()`).join(' ?? ')};`;
+
 const scenes: GameScenes = {
   game: 'night-market',
   port: 8302,
@@ -145,11 +197,13 @@ const scenes: GameScenes = {
       slug: 'paper-dragon',
       // The late preset (the bot's first season, one Festival line left) has a Parade out: the
       // paper dragon at a counter with its gold ticket of lines from several stalls.
-      query: 'preset=late&offer=0',
+      // `AT_REST`: this band starts under the top bar, so the picture does not show the pill or the
+      // chip today; it carries the switches all the same, so that no frame of the street does.
+      query: `preset=late&offer=0&${AT_REST}`,
       settle: 12000,
       // The preset's Parade is not always still out when the picture is taken: the gold ticket is
       // looked for in the game's state (the preview's test hook, src/ui/merge/play/devSlow.web.ts).
-      pageCheck: "const g = globalThis.__lanternPlay?.game(); return g && g.merge.counters.some((c) => c.ticket && c.ticket.gold) ? null : 'no Parade ticket at a counter';",
+      pageCheck: firstWrong("const g = globalThis.__lanternPlay?.game(); return g && g.merge.counters.some((c) => c.ticket && c.ticket.gold) ? null : 'no Parade ticket at a counter';", notAtRest),
       tries: 4,
       // The street close up (store review: the dragon must be larger than a customer's head on the sheet).
       frame: streetBand,
@@ -185,17 +239,23 @@ const scenes: GameScenes = {
       // second season's Festival filled and closed the same way; then the saved game opened as a
       // returning player would. Autumn Moon's shape sets a stone moon gate in the board.
       // `offer=0` on every load: the starter offer (market-monetization.md) would otherwise come up by itself over the board.
-      query: 'preset=late&festival=filled&ceremony=1&offer=0',
+      // `AT_REST` on every load too: this is the one picture that shows the top bar and the bottom
+      // row, and the game of its LAST load is the one in the picture.
+      query: `preset=late&festival=filled&ceremony=1&offer=0&${AT_REST}`,
       settle: 15000,
-      steps: () => [{ goto: 'festival=filled&ceremony=1&offer=0', settle: 15000 }, { goto: 'offer=0', settle: 12000 }],
-      // The third season (0-based 2), asked of the game itself: a narrow phone's top bar shows the Festival's count without the season's name.
-      pageCheck: "const g = globalThis.__lanternPlay?.game(); return g && g.merge.season === 2 ? null : 'not the third season';",
+      steps: () => [{ goto: `festival=filled&ceremony=1&offer=0&${AT_REST}`, settle: 15000 }, { goto: `offer=0&${AT_REST}`, settle: 12000 }],
+      // The third season (0-based 2), asked of the game itself (the top bar does not say it: once the
+      // Loyalty Card has started its chip takes the room, and the season chip, the Festival's count
+      // with no name, is left only on the two iPhone sizes; the Play size has none). And the game of
+      // the picture is at rest: the Moon Pack holds less than it is sold from and the card has no
+      // reward to claim, or the picture is refused.
+      pageCheck: firstWrong("const g = globalThis.__lanternPlay?.game(); return g && g.merge.season === 2 ? null : 'not the third season';", notAtRest),
       tries: 2,
       // The whole screen with its bottom row (Book, Lanterns, Season, Shop): the one board shot that
       // shows how the other screens are reached (REVIEW-NOTES' tap path).
       frame: wholeScreen,
       caption: 'Autumn sets a moon gate in the board',
-      shows: 'The first seconds of Autumn Moon, the third season, the whole screen: the purse and the Moonstones, the season chip (with the name "Autumn Moon" on the larger phones), the moon gate standing in the board, the opening goods, four counters with new tickets, the bottom row (Basket, Book, Lanterns, Season, Shop).',
+      shows: "The first seconds of Autumn Moon, the third season, the whole screen: the purse; the Moonstones with their plus (the Moon Pack holds 120, less than the 300 it is sold from, so its picture is not in the bar); the Loyalty Card's chip at rest with its count 4/30 and no badge (34 marks, the two rewards reached both claimed); on the two iPhone sizes the season chip, the Festival's count 0/6 without the season's name (the Play size has no room for it beside the card's chip); the moon gate standing in the board, the opening goods, four counters with new tickets, the bottom row (Basket, Book, Lanterns, Season, Shop). The card and the Moon Pack are set by the preview's switches (AT_REST above); everything else is the game as the two closes left it.",
     },
   ],
 };

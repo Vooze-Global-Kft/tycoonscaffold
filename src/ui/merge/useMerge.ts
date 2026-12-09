@@ -148,7 +148,7 @@ export function useAdFree(): boolean {
 // ----------------------------------------------------------------------------- the Loyalty Card, the Moon Pack, purchases by quote
 // (docs/design/market-round2.md 3.3, 4.2, 1.4: the rules' own flat views; no screen subtracts or sums.)
 
-const NO_CARD: R.CardView = { on: false, started: false, n: 1, marks: 0, full: false, reached: 0, size: 0, stepDone: 0, stepSize: 0, toNext: 0, toLast: 0, waiting: 0, claimFree: 0, claimMoon: 0, claimStones: 0, claimSparks: 0, moon: false, banked: 0, moonSold: false, moonAllStones: 0, moonAllSparks: 0, moonNowStones: 0, moonNowSparks: 0, moonLaterStones: 0, moonLaterSparks: 0, standing: 0, nextLeavesMoon: false, first: false };
+const NO_CARD: R.CardView = { on: false, started: false, n: 1, marks: 0, full: false, reached: 0, size: 0, stepDone: 0, stepSize: 0, toNext: 0, toLast: 0, waiting: 0, claimFree: 0, claimMoon: 0, claimStones: 0, claimSparks: 0, moon: false, banked: 0, moonSold: false, moonAllStones: 0, moonAllSparks: 0, moonNowStones: 0, moonNowSparks: 0, moonLaterStones: 0, moonLaterSparks: 0, standing: 0, standingEarlier: 0, nextLeavesMoon: false, first: false };
 /** The Loyalty Card as its chip, its line in the Shop and its screen show it (`started` false: nothing of it is on any screen yet). */
 export function useCardView(): R.CardView {
   return useMergeShallow(safe(R.cardView, NO_CARD), NO_CARD);

@@ -170,7 +170,10 @@ function spend(what: 'pouch' | 'sparks' | 'ad_reward', item: string | number, ru
  * `outcome` is the shared store's word for it (src/state/store.ts `QuotedOutcome`):
  * - `granted`: paid and given. `gave` is what THIS purchase gave, frozen at its grant (the rules'
  *   `PaidGave`): the screen animates and names it; null only when the ledger holds no entry of this
- *   Buy's quote, and the screen then says no more than that the purchase arrived.
+ *   Buy's quote, and the screen then says no more than that the purchase arrived. `txId` is that
+ *   entry's transaction id (null with `gave` null, and for every other outcome): a screen that had
+ *   gone when the Buy answered shows nothing and hands it to `tellPaidLater`, so the purchase's
+ *   receipt tells it (5.6).
  * - `refused`: no sheet was shown. When the rules refused, `refusal` says why (their
  *   `paidRefusal`), and nothing was asked of the store. `refusal` null: a Buy is already running,
  *   or the player started the next card while the store was being asked for a Moon Card; nothing
@@ -184,6 +187,8 @@ export interface BuyResult {
   outcome: QuotedOutcome;
   gave: R.PaidGave | null;
   refusal: R.PaidRefusal | null;
+  /** The transaction id of the purchase this Buy was granted (its ledger entry's); null for every outcome but `granted`. */
+  txId: string | null;
 }
 
 /** One reading of the rules that must not throw into an action: a bug is recorded and the fallback stands. */
@@ -209,8 +214,14 @@ const whyNot = (cfg: R.MergeConfig, g: R.MergeGame, productId: string): R.PaidRe
  * once with that purchase, the entry's `gave.stones` and `gave.sparks`: that Moon side when
  * `at_once`, else 0, so the sum never has to be known from the content of the day). The Loyalty
  * Card's Moonstones are read from `card_claim` and `moon_card`, never from `stones_earn`. `late`:
- * the purchase arrived after its Buy had ended (an approval, a start after the app was closed at
- * the sheet); logged when its receipt is closed.
+ * the purchase is logged by its receipt, when that is closed: it arrived after its Buy had ended
+ * (an approval, a start after the app was closed at the sheet), or its Buy could not record it
+ * (the save after its grant did not reach the disk).
+ *
+ * A purchase is logged ONCE: by its own Buy when the save that holds its grant is on disk, else by
+ * its receipt (the ledger entry's `late`; `markPaidSeen` below logs only such an entry). The disk
+ * decides because a grant that is not on disk is undone when the app is closed: the next start
+ * grants the transaction again from the store's list, as a later arrival that its receipt logs.
  */
 function logPaid(entry: R.PaidEntry, late: boolean): void {
   const when = late ? { late: true } : {};
@@ -231,7 +242,17 @@ function logClaims(card: number, events: readonly R.MergeEvent[]): void {
 function refuseBuy(productId: string | null, refusal: R.PaidRefusal | null): BuyResult {
   fx.play('ui_denied');
   if (productId !== null && refusal !== null) analytics.log('paid_refused', { product: productId, reason: refusal });
-  return { outcome: 'refused', gave: null, refusal };
+  return { outcome: 'refused', gave: null, refusal, txId: null };
+}
+
+/** One change of the marks of `merge.paid` that sounds nothing and hands no events over: true when the rules changed the game. */
+function markPaid(where: string, fn: (cfg: R.MergeConfig, g: R.MergeGame) => R.MergeGame): boolean {
+  const now = mergeNow();
+  if (!now) return false;
+  const next = asked(where, () => fn(now.cfg, now.g), now.g);
+  if (next === now.g) return false;
+  useGame.setState({ game: next as GameState });
+  return true;
 }
 
 /**
@@ -251,7 +272,13 @@ let buyRunning = false;
  * 3. After `granted` the action reads what was given from the ledger entry of ITS OWN quote (the
  *    closure kept the quote's id), never from the ledger's end: the store hands over the held
  *    arrivals of the same product before this resumes, so the last entry can be another
- *    purchase's. Then it saves and logs. A grant has no events: the screen animates from `gave`.
+ *    purchase's. A grant has no events: the screen animates from `gave`.
+ * 4. Then it saves and WAITS for that save, and logs the purchase only when it is on disk. When it
+ *    is not (a full disk), nothing is logged now: the entry is handed to its receipt
+ *    (`markPaidUntold`, late), which tells the purchase again and logs it once when it is closed;
+ *    and should the app be closed before any save lands, the next start grants the transaction
+ *    again from the store's list as a later arrival, which its receipt logs once all the same. The
+ *    Buy answers `granted` with what it gave either way: the purse holds it.
  */
 async function buyByQuote(what: 'pack' | 'moonPack' | 'moonCard', packId?: string): Promise<BuyResult> {
   const now = mergeNow();
@@ -280,19 +307,26 @@ async function buyByQuote(what: 'pack' | 'moonPack' | 'moonCard', packId?: strin
       // quote was made after all, because the game changed while the store's list was being read.
       const why = after ? whyNot(after.cfg, after.g, productId) : null;
       if (why !== null) analytics.log('paid_refused', { product: productId, reason: why });
-      return { outcome, gave: null, refusal: why };
+      return { outcome, gave: null, refusal: why, txId: null };
     }
-    if (outcome !== 'granted') return { outcome, gave: null, refusal: null };
+    if (outcome !== 'granted') return { outcome, gave: null, refusal: null, txId: null };
     const entry = after ? asked('paidEntry', () => R.paidEntry(after.g, mine.quoteId()), null) : null;
-    // The store saved the grant before it answered; what it handed over since (held arrivals) is saved with this.
-    useGame.getState().save();
-    if (entry) logPaid(entry, false);
-    return { outcome, gave: entry ? entry.gave : null, refusal: null };
+    // The store wrote the grant before it answered, but does not say whether that write reached the disk. This save does,
+    // and it holds what the store handed over since (held arrivals) too.
+    const onDisk = await useGame.getState().save();
+    if (entry && onDisk) logPaid(entry, false);
+    else if (entry) {
+      // Not on disk: nothing is logged for a grant that a kill would undo. The receipt tells this purchase again and logs
+      // it once when it is closed (and the next start's, should no save ever land). One more save, not waited for.
+      markPaid('markPaidUntold', (cfg, g) => R.markPaidUntold(cfg, g, entry.txId, true));
+      void useGame.getState().save();
+    }
+    return { outcome, gave: entry ? entry.gave : null, refusal: null, txId: entry ? entry.txId : null };
   } catch (e) {
     // The store's own call failed (a bug: the purchase service answers every sheet). The quote, if one was made, stays and is
     // matched when its transaction arrives (open for the rest of this run; the next start reads it as a sheet that was left).
     crash.record(e, 'merge.buyQuoted');
-    return { outcome: 'unconfirmed', gave: null, refusal: null };
+    return { outcome: 'unconfirmed', gave: null, refusal: null, txId: null };
   } finally {
     buyRunning = false;
   }
@@ -444,16 +478,34 @@ export const mergeActions = {
    */
   buyMoonCard: (): Promise<BuyResult> => buyByQuote('moonCard'),
   /**
-   * The player closed the receipt of a purchase that arrived after its Buy had ended (5.6): its
-   * ledger entry is marked seen and the game saved at once, so the receipt never comes back. The
-   * purchase's analytics event is logged here, with `late: true` (its grant ran in the shared store,
-   * which logs nothing). False, with `ui_denied`, for an id the ledger has not or a receipt already closed.
+   * The player closed the receipt of a purchase (5.6): its ledger entry is marked seen and the game
+   * saved at once, so the receipt never comes back. A purchase its receipt must log (the entry's
+   * `late`: it arrived after its Buy had ended, whose grant ran in the shared store, which logs
+   * nothing; or its Buy could not record it) is logged here, once, with `late: true`. The receipt of
+   * a purchase its own Buy logged (`tellPaidLater`) logs nothing more. False, with `ui_denied`, for
+   * an id the ledger has not or a receipt already closed.
    */
   markPaidSeen: (txId: string): boolean => {
     const entry = mergeNow()?.g.merge.paid?.ledger.find((e) => e.txId === txId && !e.seen) ?? null;
     const ok = saved(act('markPaidSeen', (cfg, g) => R.markPaidSeen(cfg, g, txId), null));
-    if (ok && entry) logPaid(entry, true);
+    if (ok && entry?.late) logPaid(entry, true);
     return ok;
+  },
+  /**
+   * A Buy was granted after the screen that pressed it had gone (5.6): nobody showed that purchase,
+   * so its receipt tells it at the next calm moment. `txId` is the Buy's own (`BuyResult.txId`). The
+   * entry becomes untold (the rules' `markPaidUntold`; the Buy has logged the purchase, so closing
+   * the receipt logs nothing more) and the game is saved at once. It sounds nothing. True when the
+   * receipt will tell the purchase (also when it was untold already). False, with nothing changed,
+   * for an id the ledger has not (null included), and for a purchase whose receipt was already
+   * closed and has logged it (seen and `late`): that one has been told, and a second receipt would
+   * log it a second time.
+   */
+  tellPaidLater: (txId: string | null): boolean => {
+    const entry = txId ? (mergeNow()?.g.merge.paid?.ledger.find((e) => e.txId === txId) ?? null) : null;
+    if (!txId || !entry || (entry.seen && entry.late)) return false;
+    if (markPaid('markPaidUntold', (cfg, g) => R.markPaidUntold(cfg, g, txId, false))) useGame.getState().save();
+    return !!mergeNow()?.g.merge.paid?.ledger.some((e) => e.txId === txId && !e.seen);
   },
   /** The player closed the one line "a purchase that was waiting has not arrived" of a product (5.6). Its quotes stay and are matched all the same. False, with `ui_denied`, when no line was showing. */
   markLapsedTold: (productId: string): boolean => saved(act('markLapsedTold', (cfg, g) => R.markLapsedTold(cfg, g, productId), null)),

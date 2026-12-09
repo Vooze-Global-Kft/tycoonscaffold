@@ -28,7 +28,8 @@ const withCard = (card: Partial<R.CardState>, extra: Partial<MergeDesc> = {}, c:
 const view = (g: R.MergeGame, c: R.MergeConfig = cfg) => R.cardView(c, g);
 /** What an action added to the purse of Moonstones and to the Lucky Sparks. */
 const gained = (before: R.MergeGame, after: R.MergeGame) => ({ stones: (after.gems ?? 0) - (before.gems ?? 0), sparks: after.merge.luckySparks - before.merge.luckySparks });
-const NO_PAID = { standing: 0, waiting: false };
+const NO_PAID: Pick<R.PaidView, 'standing' | 'waiting' | 'refusal'> = { standing: 0, waiting: false, refusal: null };
+const HOUR = 3_600_000;
 /** The marks checked: nothing, between rewards, on a reward, the spec's example (510), a full card and beyond. */
 const MARKS = [0, 9, 10, 34, 109, 150, 510, 1000, 1649, 1650, 1900];
 
@@ -143,12 +144,70 @@ describe('Next card (3.1, 5.3)', () => {
     expect(nextSentence(view(g, unsold))).toBe('Next card begins card 2.');
   });
 
+  it('the sentence stands in the summary from the moment the card is full: above Claim first, the same above Next card', () => {
+    const waiting = withCard({ marks: last + 12 });
+    const before = cardSummary(view(waiting));
+    expect(before.button).toBe('claim');
+    expect(before.next).toBe("Next card closes this card's Moon side. Card 2 has its own.");
+    const claimed = R.claimCard(cfg, waiting);
+    const after = cardSummary(view(claimed));
+    expect(after.button).toBe('next');
+    expect(after.next).toBe(before.next);
+    // A card that is not full says nothing of a step it cannot take.
+    for (const marks of MARKS.filter((m) => m < last)) expect(cardSummary(view(withCard({ marks }))).next, `${marks} marks`).toBe('');
+    // On every full card the summary holds the very sentence the button's label holds.
+    for (const moon of [false, true])
+      for (const taken of [false, true]) {
+        const g = withCard({ marks: last, moon });
+        const v = view(taken ? R.claimCard(cfg, g) : g);
+        expect(v.full).toBe(true);
+        expect(cardSummary(v).button).toBe(taken ? 'next' : 'claim');
+        expect(cardSummary(v).next).toBe(nextSentence(v));
+        expect(nextLabel(v)).toBe(`Next card. ${cardSummary(v).next}`);
+      }
+  });
+
   it('with a Moon Card on its way it says what that purchase will pay', () => {
     const g = full();
     const quoted = R.quotePaid(cfg, g, moonCard, 1_000, [], 1_000);
     expect(quoted).not.toBe(g);
     expect(view(quoted).standing).toBe(1);
     expect(nextSentence(view(quoted))).toBe("A Moon Card bought for this card is on its way. When it arrives it pays this card's whole Moon side.");
+  });
+
+  it('a Moon Card bought for card 1 and still on its way is not card 2\'s: card 2 says that the step closes its Moon side', () => {
+    const at = 1_000_000;
+    // Card 1, full and claimed; the player played on (marks count on beyond a full card).
+    let g = R.claimCard(cfg, withCard({ marks: 2 * last + 7 }));
+    // The Moon Card is bought on card 1 and the store answers "pending" (a purchase that waits for an approval).
+    const quoted = R.quotePaid(cfg, g, moonCard, at, [], at);
+    expect(quoted).not.toBe(g);
+    g = R.settlePaid(cfg, quoted, 'pending', { product: moonCard, atMs: at });
+    // True of card 1: the purchase was made for it.
+    expect([view(g).standing, view(g).standingEarlier]).toEqual([1, 0]);
+    expect(nextSentence(view(g))).toBe(S.card.nextOnItsWay);
+    expect(cardSummary(view(g)).next).toBe(S.card.nextOnItsWay);
+    // "Next card": card 2 starts with a full card's marks, so it is full at once.
+    g = R.claimCard(cfg, R.nextCard(cfg, g));
+    const v = view(g);
+    expect([v.n, v.full, v.moon, v.waiting, v.standing, v.standingEarlier]).toEqual([2, true, false, 0, 0, 1]);
+    // What the purchase does when it arrives, whether or not card 2 has been left: it pays card 1's Moon side, nothing of card 2's.
+    for (const game of [g, R.nextCard(cfg, g)]) {
+      const arrived = R.grantPaid(cfg, game, { productId: moonCard, txId: 'tx-1', purchasedMs: at + HOUR, own: null });
+      const entry = arrived.merge.paid!.ledger[arrived.merge.paid!.ledger.length - 1];
+      expect(entry.gave.card).toBe(1);
+      expect(arrived.merge.card.moon).toBe(false);
+    }
+    // So above card 2's button stands the warning, never the reassurance of a purchase that is not this card's.
+    expect(nextSentence(v)).toBe("Next card closes this card's Moon side. Card 3 has its own.");
+    expect(cardSummary(v).next).toBe(S.card.nextCloses(3));
+    expect(nextLabel(v)).toBe("Next card. Next card closes this card's Moon side. Card 3 has its own.");
+    // A Moon Card bought on card 2 itself is card 2's: the reassurance is true again (a day later, when the rules take a second Buy).
+    const later = at + 25 * HOUR;
+    const own = R.quotePaid(cfg, g, moonCard, later, [], later);
+    expect(own).not.toBe(g);
+    expect([view(own).standing, view(own).standingEarlier]).toEqual([1, 1]);
+    expect(nextSentence(view(own))).toBe(S.card.nextOnItsWay);
   });
 });
 
@@ -201,14 +260,88 @@ describe("the Moon Card's block (3.2)", () => {
       'The Moon Card adds a second reward beside each reward of this card. 70 Moonstones now; 1,130 Moonstones and 15 Lucky Sparks more as you fill this card (1,616 marks to go). For this card only: a new card needs a new Moon Card. No clock.',
     );
     expect(sale.standing).toBe(false);
-    expect(moonBlock(v, { standing: 1, waiting: true }).form).toBe('waiting');
+    expect(sale.waits).toBe('');
+    expect(moonBlock(v, { standing: 1, waiting: true, refusal: 'waiting' })).toMatchObject({ form: 'waiting', standing: false });
     // After a day the earlier purchase no longer waits: the button is back, and the block says that buying again is a second purchase.
-    expect(moonBlock(v, { standing: 1, waiting: false })).toMatchObject({ form: 'sale', standing: true });
+    expect(moonBlock(v, { standing: 1, waiting: false, refusal: null })).toMatchObject({ form: 'sale', standing: true, waits: '' });
     const held = moonBlock(view(withCard({ marks: 34, moon: true, banked: 1 })), NO_PAID);
     expect(held).toMatchObject({ form: 'held', held: 'This card has its Moon Card.', kept: 'One Moon Card is kept for your next card.', figures: '' });
     expect(moonBlock(view(withCard({ marks: 34, moon: true, banked: 2 })), NO_PAID).kept).toBe('2 Moon Cards are kept for your next cards.');
     const unsold = { ...cfg, monetization: { ...cfg.monetization, iap: { ...cfg.monetization.iap, products: cfg.monetization.iap.products.filter((p) => p.id !== moonCard) } } };
     expect(moonBlock(view(withCard({ marks: 34 }, {}, unsold), unsold), NO_PAID).form).toBe('none');
+  });
+});
+
+describe("the Moon Card's block and the purchases that stand (5.3, 5.5)", () => {
+  /** A Moon Card bought `ago` hours before `now` whose answer is still out. */
+  const pendingBuy = (g: R.MergeGame, now: number, ago: number): R.MergeGame => {
+    const at = now - ago * HOUR;
+    const quoted = R.quotePaid(cfg, g, moonCard, at, [], at);
+    expect(quoted).not.toBe(g);
+    return R.settlePaid(cfg, quoted, 'pending', { product: moonCard, atMs: at });
+  };
+
+  it('three purchases stand, none younger than a day: the rules refuse a fourth, so no line says "Buying again is a second purchase"', () => {
+    const now = 400 * HOUR;
+    let g = withCard({ marks: 34 });
+    for (const ago of [80, 55, 30]) g = pendingBuy(g, now, ago);
+    const paid = R.paidView(cfg, g, moonCard, now);
+    expect(paid).toMatchObject({ standing: 3, waiting: false, refusal: 'threeStand' });
+    // A fourth Buy is refused: the quiet line would promise a purchase that cannot be made.
+    expect(R.quotePaid(cfg, g, moonCard, now, [], now)).toBe(g);
+    const block = moonBlock(view(g), paid);
+    expect(block.form).toBe('sale');
+    expect(block.standing).toBe(false);
+    // With one or two standing the button works and the line is there.
+    let two = withCard({ marks: 34 });
+    for (const ago of [80, 55]) {
+      two = pendingBuy(two, now, ago);
+      const p = R.paidView(cfg, two, moonCard, now);
+      expect(p).toMatchObject({ waiting: false, refusal: null });
+      expect(R.quotePaid(cfg, two, moonCard, now, [], now)).not.toBe(two);
+      expect(moonBlock(view(two), p)).toMatchObject({ form: 'sale', standing: true });
+    }
+  });
+
+  it('while this card\'s own purchase waits the block says so in the button\'s place', () => {
+    const now = 400 * HOUR;
+    const g = pendingBuy(withCard({ marks: 34 }), now, 2);
+    const paid = R.paidView(cfg, g, moonCard, now);
+    expect(paid.waiting).toBe(true);
+    expect([view(g).standing, view(g).standingEarlier]).toEqual([1, 0]);
+    const block = moonBlock(view(g), paid);
+    expect(block.form).toBe('waiting');
+    expect(block.waits).toBe("Waiting for the store's answer. Nothing is added until it confirms. Keep the game on this phone until it arrives.");
+    expect(block.standing).toBe(false);
+  });
+
+  it('a purchase made for an earlier card that still waits: the block says whose it is, and that this card\'s own can be bought later', () => {
+    const now = 400 * HOUR;
+    // Bought on card 1 two hours ago, the answer still out; then Next card.
+    let g = pendingBuy(R.claimCard(cfg, withCard({ marks: last + 34 })), now, 2);
+    g = R.nextCard(cfg, g);
+    const v = view(g);
+    const paid = R.paidView(cfg, g, moonCard, now);
+    expect([v.n, v.moon, v.standing, v.standingEarlier, paid.waiting]).toEqual([2, false, 0, 1, true]);
+    const block = moonBlock(v, paid);
+    expect(block.form).toBe('waiting');
+    expect(block.waits).toBe("A Moon Card bought for an earlier card is waiting for the store's answer. When it arrives it pays that card's whole Moon side. This card's own can be bought later.");
+    // The sentence is true: the arrival pays card 1's whole Moon side into the purse and leaves card 2 without a Moon Card.
+    const arrived = R.grantPaid(cfg, g, { productId: moonCard, txId: 'tx-early', purchasedMs: now - HOUR, own: null });
+    const entry = arrived.merge.paid!.ledger[arrived.merge.paid!.ledger.length - 1];
+    expect(entry.gave.card).toBe(1);
+    expect([entry.gave.stones, entry.gave.sparks]).toEqual([view(withCard({ marks: last })).moonAllStones, view(withCard({ marks: last })).moonAllSparks]);
+    expect(arrived.merge.card.moon).toBe(false);
+    // And "later" is true: once the wait is over (a day) the button is back, with the quiet line, and the rules take the Buy.
+    const day = now + 23 * HOUR;
+    const after = R.paidView(cfg, g, moonCard, day);
+    expect(after).toMatchObject({ standing: 1, waiting: false, refusal: null });
+    expect(moonBlock(v, after)).toMatchObject({ form: 'sale', standing: true, waits: '' });
+    expect(R.quotePaid(cfg, g, moonCard, day, [], day)).not.toBe(g);
+    // Bought again on card 2 while that one waits no longer: this card's own purchase waits, in the usual words.
+    const own = pendingBuy(g, day + HOUR, 1);
+    expect([view(own).standing, view(own).standingEarlier]).toEqual([1, 1]);
+    expect(moonBlock(view(own), R.paidView(cfg, own, moonCard, day + HOUR)).waits).toBe(S.paid.waitingLong);
   });
 });
 

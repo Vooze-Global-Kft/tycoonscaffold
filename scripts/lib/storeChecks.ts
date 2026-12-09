@@ -10,13 +10,21 @@
  * - `reviewNotesProblems`: the app's notes for App Review, the text between the first two rules of
  *   REVIEW-NOTES.md, at most 4,000 bytes (the console's field).
  * - `storeRunProblems`: the store-build run of 7.1, written by hand into releases.json `storeRuns`,
- *   for a game that sells a product its mode grants by transaction id.
- * - `supportProblems`: a game that sells needs a support address (`store.supportUrl`).
+ *   for a game that sells a product its mode grants by transaction id. A line is dated the day the
+ *   run was done: a line dated after today is refused.
+ * - `supportProblems`: a game that sells needs a support address (`store.supportUrl`): an https
+ *   address on a real host.
+ * - `releaseOnlyProblems`: the four checks an ordinary run warns with and a release refuses, in one
+ *   list (the review notes' length, the support address, the store-build run, and a review picture a
+ *   console.json names that is not taken yet), so that the caller sorts them with one line.
  * - `declaredSystemProblems`: fingerprint.json's `meta_systems` says `loyalty-card` and `moon-pack`
  *   exactly when the merge block has them.
  * - `wordRuleProblems` and `listingNeverPrints`: the word rules of 7.2 and section 6's list of what a
- *   listing never prints, over the console entries and the listing's paragraphs. The word lists are
- *   the screens' own (src/ui/merge/strings.rules.ts), imported, never copied.
+ *   listing never prints, over the console entries, the listing's paragraphs and its other texts
+ *   (the subtitle, the short description, the promotional text, the release notes). The word lists
+ *   are the screens' own (src/ui/merge/strings.rules.ts), imported, never copied.
+ * - `storeTypeOf` and `noCodesStep`: what sync prints in the rating notes' by-hand steps: a product's
+ *   type in the consoles, and that no code may be issued for a product granted by transaction id.
  */
 import type { IapProduct } from '../../src/config/schema';
 import { MergeSchema } from '../../src/config/schema.merge';
@@ -113,8 +121,9 @@ export function consoleEntries(file: unknown): ConsoleFile {
 }
 
 /**
- * The review pictures a console.json names that are not there yet. A warning, never an error: the
- * pictures are taken from the preview last, and the consoles ask for them only at a submission.
+ * The review pictures a console.json names that are not there yet, in one line. A warning on an
+ * ordinary run (the pictures are taken from the preview last) and an error at a release (App Store
+ * Connect asks for one picture a product at a submission): `releaseOnlyProblems` holds it.
  */
 export function consolePicturesMissing(file: unknown, exists: (repoPath: string) => boolean): string[] {
   const missing = Object.entries(consoleEntries(file)).filter(([, e]) => e.screenshot && !exists(e.screenshot));
@@ -151,12 +160,39 @@ export function reviewNotesProblems(markdown: string): string[] {
 export const STORES = ['apple', 'google'] as const;
 
 /**
+ * The calendar day of a date written the ISO way: "2026-12-09", alone or at the head of a full ISO
+ * time ("2026-12-09T18:30:00+08:00": the day as the person who did the run wrote it). Null for
+ * anything else ("12/09/2026" is two different days to two readers) and for a day no calendar has.
+ */
+export function isoDayOf(text: string): string | null {
+  const t = text.trim();
+  const m = /^(\d{4}-\d{2}-\d{2})(T.+)?$/.exec(t);
+  if (!m) return null;
+  const at = new Date(`${m[1]}T00:00:00Z`);
+  if (!Number.isFinite(at.getTime()) || at.toISOString().slice(0, 10) !== m[1]) return null;
+  if (m[2] !== undefined && !Number.isFinite(Date.parse(t))) return null;
+  return m[1];
+}
+
+/**
+ * The latest calendar day it is anywhere on earth at `nowMs` (the clocks fourteen hours ahead of
+ * UTC), ISO: the "today" `storeRunProblems` is given, so that a run done this evening in Auckland is
+ * not "after today" to a machine whose clock is still in yesterday.
+ */
+export function latestDayAnywhere(nowMs: number): string {
+  return new Date(nowMs + 14 * 3_600_000).toISOString().slice(0, 10);
+}
+
+/**
  * 7.1: a game that lists a product its mode grants by transaction id (`quoted`, `hoursOfIncome`) may
  * be submitted only when releases.json `storeRuns` holds, for the version, one line a store, written
  * by hand the day the run was done on a store build: { version, store, date, build, by, notes }.
  * Returns what is missing (and every line that cannot be read, for any game that has the list).
+ * A line says what was done, so its date is an ISO day that is not after `today` (an ISO day; the
+ * caller gives `latestDayAnywhere`): a line dated ahead is refused and does not count.
  */
-export function storeRunProblems(releases: Pick<ReleasesFile, 'storeRuns'> | null | undefined, products: readonly IapProduct[], version: string): string[] {
+export function storeRunProblems(releases: Pick<ReleasesFile, 'storeRuns'> | null | undefined, products: readonly IapProduct[], version: string, today: string): string[] {
+  if (typeof today !== 'string' || isoDayOf(today) !== today) throw new Error(`storeRunProblems: today must be an ISO day (2026-12-09), not ${JSON.stringify(today)}`);
   const out: string[] = [];
   const raw: unknown = releases?.storeRuns;
   if (raw !== undefined && !Array.isArray(raw)) out.push('store/releases.json: "storeRuns" must be a list of { version, store, date, build, by, notes }');
@@ -167,7 +203,9 @@ export function storeRunProblems(releases: Pick<ReleasesFile, 'storeRuns'> | nul
     const faults: string[] = [];
     if (typeof r.version !== 'string' || !r.version.trim()) faults.push('no "version"');
     if (!STORES.includes(r.store as (typeof STORES)[number])) faults.push('"store" is not "apple" or "google"');
-    if (typeof r.date !== 'string' || !Number.isFinite(Date.parse(r.date))) faults.push('"date" is not a date (ISO, the day of the run)');
+    const day = typeof r.date === 'string' ? isoDayOf(r.date) : null;
+    if (day === null) faults.push('"date" is not a date (ISO, the day of the run)');
+    else if (day > today) faults.push(`"date" ${day} is after today (${today}): a line is written the day the run was done, never ahead of it`);
     if (typeof r.build !== 'string' || !r.build.trim()) faults.push('no "build" (the store build the run was done on)');
     if (typeof r.by !== 'string' || !r.by.trim()) faults.push('no "by" (who did the run)');
     if (typeof r.notes !== 'string') faults.push('no "notes"');
@@ -186,18 +224,102 @@ export function storeRunProblems(releases: Pick<ReleasesFile, 'storeRuns'> | nul
   return out;
 }
 
-/** An address that is nobody's (example.com, .org, .net): never a real contact. */
-export function isPlaceholderAddress(url: string): boolean {
-  return /^https?:\/\/([^/]*\.)?example\.(com|org|net)(\/|:|$)/i.test(url);
+/** The host of an address as a browser reads it (lower case, no last dot), or null for a text that is no address or has no host (mailto:). */
+function hostOf(url: string): string | null {
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/\.$/, '');
+    return host || null;
+  } catch {
+    return null;
+  }
 }
 
-/** A game that sells needs a support address with real contact details (Apple's Support URL; the game's "Help with a purchase"). */
+/** An address that is nobody's: a host named "example" right under an ending (example.com, www.example.org, example.io). Never a real contact. */
+export function isPlaceholderAddress(url: string): boolean {
+  const host = hostOf(url);
+  if (host !== null) return /(^|\.)example\.[a-z0-9-]+$/.test(host);
+  // No host to read (mailto:help@example.com): the name after the "@", before any "?subject=".
+  return /@([^/@\s]*\.)?example\.[a-z0-9-]+\s*$/i.test(url.split('?')[0]);
+}
+
+/** The endings no public host has (RFC 2606, 6761 and 6762), and the one name that is this machine. */
+const NO_HOST_ENDINGS = ['localhost', 'local', 'test', 'invalid', 'example'];
+
+/**
+ * Why a host is no real one, or null: this machine (localhost, an address in numbers), a name
+ * without a dot, or a name under an ending kept for tests and examples.
+ */
+function unrealHost(host: string): string | null {
+  if (/^\[.*\]$/.test(host) || /^\d+(\.\d+){3}$/.test(host)) return 'an address in numbers, not a name';
+  const labels = host.split('.');
+  const ending = labels[labels.length - 1];
+  if (NO_HOST_ENDINGS.includes(ending)) return ending === 'localhost' ? 'this machine' : `".${ending}" is kept for tests and examples`;
+  if (labels.length < 2) return 'a name without a dot';
+  return null;
+}
+
+/**
+ * A game that sells needs a support address with real contact details (Apple's Support URL; the
+ * game's "Help with a purchase"): an https address on a real host. Not a mail address (mailto:),
+ * not http, not localhost or another host no buyer can reach, not a placeholder (example.*).
+ */
 export function supportProblems(store: { supportUrl?: string }, products: readonly Pick<IapProduct, 'id'>[]): string[] {
   if (!products.length) return [];
   const url = store.supportUrl?.trim();
   if (!url) return [`no store.supportUrl: the game sells ${products.length} product(s) and has no support address (App Store Connect asks for a Support URL with real contact details; a buyer needs somewhere to turn)`];
-  if (isPlaceholderAddress(url)) return [`store.supportUrl ${url} is a placeholder: a game that sells needs a support address with real contact details`];
+  const needs = 'a game that sells needs a support address with real contact details';
+  if (isPlaceholderAddress(url)) return [`store.supportUrl ${url} is a placeholder: ${needs}`];
+  let scheme: string;
+  try {
+    scheme = new URL(url).protocol;
+  } catch {
+    return [`store.supportUrl ${url} is not an address: ${needs}, an https page`];
+  }
+  if (scheme === 'mailto:') return [`store.supportUrl ${url} is a mail address: ${needs}, and the stores ask for a web page (https); the page may give the mail address`];
+  if (scheme !== 'https:') return [`store.supportUrl ${url} is not an https address: ${needs}, an https page`];
+  const host = hostOf(url);
+  const unreal = host === null ? 'no host' : unrealHost(host);
+  if (unreal) return [`store.supportUrl ${url} is on no real host (${unreal}): ${needs}, on a host a buyer can reach`];
   return [];
+}
+
+// ---------------------------------------------------------------------------------------------
+// what an ordinary run warns with and a release refuses
+// ---------------------------------------------------------------------------------------------
+
+export interface ReleaseOnlyInput {
+  /** The game's `store` block (its support address). */
+  store: { supportUrl?: string };
+  products: readonly IapProduct[];
+  /** `app.version`. */
+  version: string;
+  /** The game's releases.json, or null for a game without one. */
+  releases: Pick<ReleasesFile, 'storeRuns'> | null | undefined;
+  /** The game's console.json as parsed, or null for a game without one (or with one that cannot be read). */
+  consoleFile: unknown;
+  /** The text of the game's REVIEW-NOTES.md, or null for a game without one. */
+  reviewNotes: string | null;
+  /** Whether a file of the repository is there (a path from the repository's root). */
+  exists: (repoPath: string) => boolean;
+  /** The day of the run, ISO (`latestDayAnywhere`). */
+  today: string;
+}
+
+/**
+ * What a game is not submitted with, in one list: the app's review notes over the console's field,
+ * no support address or one no store takes, the store-build run of 7.1 missing (or a line of it that
+ * cannot be read, or dated after today), and an App Review picture of a product
+ * (`games/<id>/store/iap/<productId>.png`, as the game's console.json names it) that is not taken.
+ * `scripts/validate.ts` warns with every line on an ordinary run and refuses a release with each:
+ * nothing here is an error before a release, for any game.
+ */
+export function releaseOnlyProblems(input: ReleaseOnlyInput): string[] {
+  return [
+    ...consolePicturesMissing(input.consoleFile, input.exists),
+    ...(input.reviewNotes === null ? [] : reviewNotesProblems(input.reviewNotes)),
+    ...supportProblems(input.store, input.products),
+    ...storeRunProblems(input.releases, input.products, input.version, input.today),
+  ];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -284,8 +406,13 @@ export function paragraphsOf(description: string): string[] {
 /** The sentences of a text, as the bundle check cuts a description. */
 const sentencesOf = (text: string): string[] => text.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
 
-const MOON_PACK_NAME = /\bMoon Pack\b/;
-const CARD_NAMES = /\b(Loyalty Card|Moon Card)\b/;
+/**
+ * The three names as a text can hold them: one or several ("Moon Packs"), in any letter case (a
+ * promotional line in capitals), over a line break or a hyphen. A text that holds one is held to that
+ * thing's list.
+ */
+const MOON_PACK_NAME = /\bMoon[\s-]+Packs?\b/i;
+const CARD_NAMES = /\b(?:Loyalty[\s-]+Cards?|Moon[\s-]+Cards?)\b/i;
 
 /**
  * The one clause of a listing that says where the game is kept, word for word from market-round2.md
@@ -320,8 +447,9 @@ export interface WordRuleInput {
  * row of the block's Moon Pack and over each paragraph of the listing that holds "Moon Pack"; the
  * card's list (never earned, missing or lost, and no word of a season, a subscription, a membership,
  * a renewal, an end or a length of time) over the console entry and the product row of the Moon Card
- * and over each paragraph that holds "Loyalty Card" or "Moon Card". No text at all says "paid
- * ticket" or one of the two phrases that are another game's names.
+ * and over each paragraph that holds "Loyalty Card" or "Moon Card". A paragraph holds a name in the
+ * singular or the plural and in any letter case ("Moon Packs", "LOYALTY CARD"). No text at all says
+ * "paid ticket" or one of the two phrases that are another game's names.
  */
 export function wordRuleProblems(input: WordRuleInput): string[] {
   const out: string[] = [];
@@ -363,6 +491,9 @@ const NEVER_ANYWHERE: { pattern: RegExp; what: string }[] = [
   { pattern: /\d\s?%|\bper ?cent\b|\bpercent(age)?\b/i, what: 'a percentage' },
   { pattern: /\bbest value\b|\bmost popular\b|\b\d+(?:[.,]\d+)?\s?(?:times|x)\b|[×]\s?\d|\d\s?[×]/i, what: 'a rate' },
   { pattern: /[$€£¥]\s?\d|\d\s?[$€£¥]|\b(?:USD|EUR|GBP)\b/, what: 'a price' },
+  // A price in words: a figure with the money's name ("49.99 dollars", "99 cents"), one unit of it ("a dollar",
+  // "per euro"; never the "per cent" of the first line), or the money's name by itself ("forty-nine dollars").
+  { pattern: /\b\d+(?:[.,]\d+)?\s?(?:dollars?|euros?|cents?)\b|\b(?:an?|one|per|each|every)\s+(?:dollar|euro)\b|\b(?:an?|one|each|every)\s+cent\b|\b(?:dollars?|euros?|cents)\b/i, what: 'a price in words' },
   { pattern: /\btip(s|ped|ping)?\b/i, what: '"tips"' },
   { pattern: /\bnothing expires\b/i, what: '"nothing expires"' },
   { pattern: /\bpass(es)?\b/i, what: '"pass"' },
@@ -377,24 +508,60 @@ const NEVER_ANYWHERE: { pattern: RegExp; what: string }[] = [
  */
 const FILL_TIME = /\b\d+(?:[.,]\d+)?\s?(?:second|minute|hour|day|week|month)s?\b|\b(?:seconds|minutes|hours|days|weeks|months)\b|\b(?:an?|one|per|each|every)\s+(?:minute|hour|day|week|month)\b/i;
 const FREE_OR_EARN = /\b(free|earn(s|ed|ing)?)\b/i;
-const MOON_SIDE = /\b(Moon Pack|Moon Card|Moon side)\b/;
-const SOLD_BY_PLAY = /\b(Loyalty Card|Moon Card|Moon Pack|Moon side)\b/;
+// The names as a text can hold them: one or several, in any letter case (see MOON_PACK_NAME).
+const MOON_SIDE = /\b(?:Moon[\s-]+Packs?|Moon[\s-]+Cards?|Moon[\s-]+sides?)\b/i;
+const SOLD_BY_PLAY = /\b(?:Loyalty[\s-]+Cards?|Moon[\s-]+Cards?|Moon[\s-]+Packs?|Moon[\s-]+sides?)\b/i;
+/**
+ * A rate in words: "twice", "double", "three times", "triple". Refused only in a text that names a
+ * pack: the word "pack" itself, or a sold pack by its title. "A gold ticket that pays double" is the
+ * game's own, and so is "half as much again", which says what a purchase that lasts does (section 6
+ * gives that sentence for a console text).
+ */
+const RATE_WORDS = /\btwice\b|\bthrice\b|\bdoubl(?:e[sd]?|ing)\b|\btripl(?:e[sd]?|ing)\b|\b(?:two|three|four|five|six|seven|eight|nine|ten)\s+times\b/i;
+const THE_WORD_PACK = /\bpacks?\b/i;
+
+/** A pattern for any of `names` as whole words, in any letter case and over any white space; null for no name. */
+function anyOfNames(names: readonly string[]): RegExp | null {
+  const parts = names
+    .map((n) => n.trim())
+    .filter(Boolean)
+    .map((n) => n.split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'));
+  return parts.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${parts.join('|')})(?![\\p{L}\\p{N}])`, 'iu') : null;
+}
+
+/** What `listingNeverPrints` reads besides the description. */
+export interface ListingBesides {
+  /** The listing's other texts, by name (the subtitle, the short description, the promotional text, the release notes): each is read as one more paragraph. */
+  otherTexts?: Record<string, string | undefined>;
+  /** The titles of the packs the game sells ("Wagonload of Moonstones"): a text that holds one names a pack without the word. */
+  packNames?: readonly string[];
+}
 
 /**
  * Section 6: the listing never prints a percentage or a rate, a time to fill a card or the Moon Pack,
- * a price, the first Moon Pack's own starting count, "free" or "earn" beside the Moon Pack or the
- * Moon side, "tips", "nothing expires", "pass", "season" for the card (the card's list of
- * `wordRuleProblems` holds that one), "member" or "VIP", or any word of backup or sync.
+ * a price (in figures or in words), the first Moon Pack's own starting count, "free" or "earn" beside
+ * the Moon Pack or the Moon side, "tips", "nothing expires", "pass", "season" for the card (the card's
+ * list of `wordRuleProblems` holds that one), "member" or "VIP", or any word of backup or sync.
  * `moonPackStart` is the count the first Moon Pack of a game starts with (`merge.shop.moonPack.start`).
+ * The listing is its description, paragraph by paragraph, and every other text of `besides`: a
+ * percentage in the promotional text is printed by the listing too.
  */
-export function listingNeverPrints(description: string, moonPackStart?: number): string[] {
+export function listingNeverPrints(description: string, moonPackStart?: number, besides: ListingBesides = {}): string[] {
   const out: string[] = [];
   const say = (what: string, found: string, where: string) => out.push(`the listing prints ${what} ("${found}") in ${where}: a listing never does (market-round2.md section 6)`);
-  paragraphsOf(description).forEach((p, i) => {
-    const where = `paragraph ${i + 1} ("${lead(p)}")`;
+  const packTitle = anyOfNames(besides.packNames ?? []);
+  const texts: { where: string; text: string }[] = paragraphsOf(description).map((p, i) => ({ where: `paragraph ${i + 1} ("${lead(p)}")`, text: p }));
+  for (const [name, text] of Object.entries(besides.otherTexts ?? {})) {
+    if (text?.trim()) texts.push({ where: `its ${name} ("${lead(text.trim())}")`, text: text.trim() });
+  }
+  for (const { where, text: p } of texts) {
     for (const n of NEVER_ANYWHERE) {
       const m = n.pattern.exec(p);
       if (m) say(n.what, m[0], where);
+    }
+    if (THE_WORD_PACK.test(p) || packTitle?.test(p)) {
+      const rate = RATE_WORDS.exec(p);
+      if (rate) say('a rate in words beside a pack', rate[0], where);
     }
     if (SOLD_BY_PLAY.test(p)) {
       const time = FILL_TIME.exec(p);
@@ -406,7 +573,7 @@ export function listingNeverPrints(description: string, moonPackStart?: number):
       const w = MOON_SIDE.test(s) ? FREE_OR_EARN.exec(s) : null;
       if (w) say('"free" or "earn" beside the Moon Pack or the Moon side', w[0], where);
     }
-  });
+  }
   return out;
 }
 
@@ -419,4 +586,22 @@ export function storeTypeOf(product: IapProduct): { type: 'Consumable' | 'Non-Co
   if (isNonConsumable(product)) return { type: 'Non-Consumable', note: product.kind };
   if (isModeGranted(product)) return { type: 'Consumable', note: `${product.kind}: consumable, granted by transaction id` };
   return { type: 'Consumable', note: product.kind };
+}
+
+/**
+ * The by-hand step sync prints under the product table for a game that sells a product its mode
+ * gives by transaction id (market-round2.md section 8): such a product is given only against the
+ * request the game's own Buy made, so no offer code, promo code or other purchase begun outside the
+ * game may be issued for it in either console. The lines of the step; none for a game without one.
+ */
+export function noCodesStep(products: readonly IapProduct[]): string[] {
+  const granted = products.filter(isModeGranted);
+  if (!granted.length) return [];
+  const which = granted.length === 1 ? 'the 1 product' : `the ${granted.length} products`;
+  return [
+    "- Both consoles: no offer code, no promo code and no other purchase begun outside the game's own Buy for",
+    `  ${which} granted by transaction id (the table's store type says which). The game gives such a product`,
+    '  only against the request its own Buy made on that device: one that reaches the account any other way is not',
+    '  given, and whoever redeemed the code holds nothing.',
+  ];
 }

@@ -456,7 +456,7 @@ describe('shown = given: every figure of the two views against the rule that pay
     for (const v of Object.values(R.cardView(cfg, g))) expect(['number', 'boolean']).toContain(typeof v);
     for (const row of R.cardRows(cfg, g)) for (const v of Object.values(row)) expect(['number', 'boolean']).toContain(typeof v);
     expect(Object.keys(R.cardView(cfg, g)).sort()).toEqual(
-      ['on', 'started', 'n', 'marks', 'full', 'reached', 'size', 'stepDone', 'stepSize', 'toNext', 'toLast', 'waiting', 'claimFree', 'claimMoon', 'claimStones', 'claimSparks', 'moon', 'banked', 'moonSold', 'moonAllStones', 'moonAllSparks', 'moonNowStones', 'moonNowSparks', 'moonLaterStones', 'moonLaterSparks', 'standing', 'nextLeavesMoon', 'first'].sort(),
+      ['on', 'started', 'n', 'marks', 'full', 'reached', 'size', 'stepDone', 'stepSize', 'toNext', 'toLast', 'waiting', 'claimFree', 'claimMoon', 'claimStones', 'claimSparks', 'moon', 'banked', 'moonSold', 'moonAllStones', 'moonAllSparks', 'moonNowStones', 'moonNowSparks', 'moonLaterStones', 'moonLaterSparks', 'standing', 'standingEarlier', 'nextLeavesMoon', 'first'].sort(),
     );
     expect(Object.keys(R.cardRows(cfg, g)[0])).toEqual(['i', 'at', 'freeStones', 'freeSparks', 'moonStones', 'moonSparks', 'reached', 'freeTaken', 'moonTaken']);
     // Marks inside a step leave the rows as they are.
@@ -646,7 +646,7 @@ describe('the Moon Card (3.2): what its granted transaction does', () => {
     // What ./paid.ts writes after each grant: the entry of the Moon Card that went to `gave.card`.
     const entered = (g: R.MergeGame, txId: string, quoted: number, gave: R.PaidGave): R.MergeGame => ({
       ...g,
-      merge: { ...g.merge, paid: { ...g.merge.paid, ledger: [...g.merge.paid.ledger, { txId, product: P.moonCard, quote: `q${g.merge.paid.ledger.length + 1}`, what: { kind: 'moonCard', card: quoted }, purchasedMs: null, gave, seen: true }] } },
+      merge: { ...g.merge, paid: { ...g.merge.paid, ledger: [...g.merge.paid.ledger, { txId, product: P.moonCard, quote: `q${g.merge.paid.ledger.length + 1}`, what: { kind: 'moonCard', card: quoted }, purchasedMs: null, gave, seen: true, late: false }] } },
     });
     const grant = (g: R.MergeGame, txId: string, quoted: number) => {
       const r = R.giveMoonCard(cfg, g, quoted);
@@ -712,17 +712,17 @@ describe('the Moon Card (3.2): what its granted transaction does', () => {
     expect(fixtureProblems(cfg, most.g, { afterPlay: true })).toEqual([]);
   });
 
-  it('"standing" COUNTS the standing quotes of the Moon Card in merge.paid: open and waiting stand, an old one does not', () => {
+  it('"standing" COUNTS the standing quotes of the Moon Card made ON THIS CARD in merge.paid: open and waiting stand, an old one does not', () => {
     const quote = (state: R.PendingQuote['state'], product: string = P.moonCard, id = 'q1'): R.PendingQuote => ({ id, product, atMs: FIXTURE_NOW, askedMs: FIXTURE_NOW, known: [], state, wait: null, told: false, what: { kind: 'moonCard', card: 1 } });
     const withQuote = (...qs: R.PendingQuote[]) => withCard({ marks: 40 }, { paid: { pending: qs } });
-    expect(R.cardView(cfg, withCard({ marks: 40 })).standing).toBe(0);
-    expect(R.cardView(cfg, withQuote(quote('open'))).standing).toBe(1);
-    expect(R.cardView(cfg, withQuote(quote('waiting'))).standing).toBe(1);
-    expect(R.cardView(cfg, withQuote(quote('old'))).standing).toBe(0);
+    expect(R.cardView(cfg, withCard({ marks: 40 }))).toMatchObject({ standing: 0, standingEarlier: 0 });
+    expect(R.cardView(cfg, withQuote(quote('open')))).toMatchObject({ standing: 1, standingEarlier: 0 });
+    expect(R.cardView(cfg, withQuote(quote('waiting')))).toMatchObject({ standing: 1, standingEarlier: 0 });
+    expect(R.cardView(cfg, withQuote(quote('old')))).toMatchObject({ standing: 0, standingEarlier: 0 });
     // A count, not a flag: every purchase on its way, and no old one.
-    expect(R.cardView(cfg, withQuote(quote('waiting'), quote('old', P.moonCard, 'q2'), quote('open', P.moonCard, 'q3'), quote('waiting', P.moonCard, 'q4'))).standing).toBe(3);
+    expect(R.cardView(cfg, withQuote(quote('waiting'), quote('old', P.moonCard, 'q2'), quote('open', P.moonCard, 'q3'), quote('waiting', P.moonCard, 'q4')))).toMatchObject({ standing: 3, standingEarlier: 0 });
     // Another product's quote is not the card's.
-    expect(R.cardView(cfg, withQuote(quote('waiting', P.moonPack))).standing).toBe(0);
+    expect(R.cardView(cfg, withQuote(quote('waiting', P.moonPack)))).toMatchObject({ standing: 0, standingEarlier: 0 });
     const g = withQuote(quote('waiting'));
     expect(R.quoteStands(g, P.moonCard)).toBe(true);
     expect(R.standingQuotes(g, P.moonCard)).toBe(1);
@@ -731,7 +731,68 @@ describe('the Moon Card (3.2): what its granted transaction does', () => {
     expect(R.quotesOf(g, P.moonPack)).toEqual([]);
     // The line above "Next card" (5.3) reads it: a Moon Card bought for this card is on its way.
     const full = withCard({ marks: LAST }, { paid: { pending: [quote('waiting')] } });
-    expect(R.cardView(cfg, full)).toMatchObject({ full: true, standing: 1, nextLeavesMoon: true });
+    expect(R.cardView(cfg, full)).toMatchObject({ full: true, standing: 1, standingEarlier: 0, nextLeavesMoon: true });
+  });
+
+  it('a Moon Card "on its way" is one bought for THIS card: a purchase that stands for an earlier card is counted apart (`standingEarlier`)', () => {
+    const T0 = FIXTURE_NOW;
+    // Card 1 waited full with 3,400 marks; its Moon Card is asked for and the store has not answered (a request for approval).
+    let g = withCard({ marks: 2 * LAST + 100 });
+    g = R.quotePaid(cfg, g, P.moonCard, T0, [], T0);
+    g = R.settlePaid(cfg, g, 'pending', { product: P.moonCard, atMs: T0 });
+    expect(g.merge.paid.pending.map((q) => [q.id, q.state, q.what])).toEqual([['q1', 'waiting', { kind: 'moonCard', card: 1 }]]);
+    expect(R.cardView(cfg, g)).toMatchObject({ n: 1, full: true, standing: 1, standingEarlier: 0 });
+    // "Next card": card 2 starts with the 1,750 marks beyond the last reward, so it is full at once, with no Moon Card of its
+    // own on its way. The purchase that stands is card 1's: "Next card" WOULD close card 2's Moon side, and the view says so.
+    g = R.nextCard(cfg, g);
+    const second = R.cardView(cfg, g);
+    expect(second).toMatchObject({ n: 2, marks: LAST + 100, full: true, moon: false, standing: 0, standingEarlier: 1, nextLeavesMoon: true });
+    // The refusal of a Buy stays per product: one purchase of the Moon Card waits, whichever card it was made on.
+    expect(R.paidView(cfg, g, P.moonCard, T0 + 3_600_000)).toEqual({ standing: 1, waiting: true, lapsed: false, refusal: 'waiting' });
+    expect(R.standingQuotes(g, P.moonCard)).toBe(1);
+    // A day later the Buy is free again: a Moon Card asked for ON card 2 is card 2's, and each is counted where it belongs.
+    const T1 = T0 + 25 * 3_600_000;
+    expect(R.paidRefusal(cfg, g, P.moonCard, T1)).toBe(null);
+    let both = R.quotePaid(cfg, g, P.moonCard, T1, [], T1);
+    expect(R.cardView(cfg, both)).toMatchObject({ n: 2, standing: 1, standingEarlier: 1 });
+    both = R.settlePaid(cfg, both, 'pending', { product: P.moonCard, atMs: T1 });
+    expect(both.merge.paid.pending.map((q) => [q.id, q.state, q.what])).toEqual([['q1', 'waiting', { kind: 'moonCard', card: 1 }], ['q2', 'waiting', { kind: 'moonCard', card: 2 }]]);
+    expect(R.cardView(cfg, both)).toMatchObject({ n: 2, standing: 1, standingEarlier: 1 });
+    expect(R.paidView(cfg, both, P.moonCard, T1).standing).toBe(2);
+    // A quote made on card 2 alone: 1 and 0.
+    let alone = withCard({ n: 2, marks: 40 });
+    alone = R.settlePaid(cfg, R.quotePaid(cfg, alone, P.moonCard, T0, [], T0), 'unconfirmed', { product: P.moonCard, atMs: T0 });
+    expect(R.cardView(cfg, alone)).toMatchObject({ n: 2, standing: 1, standingEarlier: 0 });
+    // On card 3 both are earlier cards' purchases.
+    const third = R.nextCard(cfg, both);
+    expect(R.cardView(cfg, third)).toMatchObject({ n: 3, standing: 0, standingEarlier: 2 });
+    // A quote the 72 hours made old stands for neither count, on its own card or after it.
+    const old = R.afterListingPaid(cfg, both, { txs: [], fresh: true, requestMs: T1 + 73 * 3_600_000 }, T1 + 73 * 3_600_000);
+    expect(old.merge.paid.pending.map((q) => q.state)).toEqual(['old', 'old']);
+    expect(R.cardView(cfg, old)).toMatchObject({ standing: 0, standingEarlier: 0 });
+    // What each count says is what the grant does: card 1's purchase pays card 1's whole Moon side at once, card 2's goes onto card 2.
+    const first = R.grantPaid(cfg, g, { productId: P.moonCard, txId: 'tx-card-1', purchasedMs: T0 + 60_000, own: null });
+    expect(first.merge.paid.ledger.at(-1)!.gave).toMatchObject({ stones: 1200, sparks: 15, card: 1 });
+    expect(R.cardView(cfg, first)).toMatchObject({ n: 2, moon: false, standing: 0, standingEarlier: 0, nextLeavesMoon: true });
+    const own = R.grantPaid(cfg, alone, { productId: P.moonCard, txId: 'tx-card-2', purchasedMs: T0 + 60_000, own: null });
+    expect(own.merge.paid.ledger.at(-1)!.gave).toMatchObject({ stones: 0, sparks: 0, card: 2 });
+    expect(R.cardView(cfg, own)).toMatchObject({ n: 2, moon: true, standing: 0, standingEarlier: 0 });
+  });
+
+  it('a quote that names a card that cannot be counts as this card\'s, exactly as the grant reads it', () => {
+    const quote = (card: number, id: string): R.PendingQuote => ({ id, product: P.moonCard, atMs: FIXTURE_NOW, askedMs: FIXTURE_NOW, known: [], state: 'waiting', wait: 'pending', told: false, what: { kind: 'moonCard', card } });
+    for (const [card, on] of [[2, 'this'], [1, 'earlier'], [3, 'this'], [7, 'this'], [0, 'this'], [-1, 'this'], [1.5, 'this'], [Number.NaN, 'this']] as const) {
+      const g = withCard({ n: 2, marks: 40 }, { paid: { pending: [quote(card, 'q1')] } });
+      expect(R.cardView(cfg, g), String(card)).toMatchObject(on === 'this' ? { standing: 1, standingEarlier: 0 } : { standing: 0, standingEarlier: 1 });
+      // The grant puts it where the view said it was going: onto this card, or as the earlier card's whole Moon side.
+      const gave = R.grantPaid(cfg, g, { productId: P.moonCard, txId: 'tx-1', purchasedMs: null, own: null }).merge.paid.ledger.at(-1)!.gave;
+      expect(gave, String(card)).toMatchObject(on === 'this' ? { stones: 0, card: 2, banked: false } : { stones: 1200, sparks: 15, card: 1 });
+    }
+    // Both counts together are every standing purchase of the Moon Card (what the per-product rules count).
+    const mixed = withCard({ n: 3, marks: 40 }, { paid: { pending: [quote(1, 'q1'), quote(2, 'q2'), quote(3, 'q3'), { ...quote(3, 'q4'), state: 'old' }] } });
+    const v = R.cardView(cfg, mixed);
+    expect(v).toMatchObject({ standing: 1, standingEarlier: 2 });
+    expect(v.standing + v.standingEarlier).toBe(R.standingQuotes(mixed, P.moonCard));
   });
 });
 
@@ -741,7 +802,7 @@ describe('a game without a card, and one that does not sell the Moon Card', () =
     expect(R.cardView(plain, g)).toEqual({
       on: false, started: false, n: 1, marks: 0, full: false, reached: 0, size: 0, stepDone: 0, stepSize: 0, toNext: 0, toLast: 0, waiting: 0,
       claimFree: 0, claimMoon: 0, claimStones: 0, claimSparks: 0, moon: false, banked: 0, moonSold: false, moonAllStones: 0, moonAllSparks: 0,
-      moonNowStones: 0, moonNowSparks: 0, moonLaterStones: 0, moonLaterSparks: 0, standing: 0, nextLeavesMoon: false, first: false,
+      moonNowStones: 0, moonNowSparks: 0, moonLaterStones: 0, moonLaterSparks: 0, standing: 0, standingEarlier: 0, nextLeavesMoon: false, first: false,
     });
     expect(R.cardRows(plain, g)).toEqual([]);
     expect(R.cardStarted(plain, g)).toBe(false);

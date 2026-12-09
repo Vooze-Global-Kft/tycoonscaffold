@@ -9,7 +9,8 @@
  * Pure: no React. Tested in views.test.ts, each printed figure against the rule that pays it.
  */
 import * as R from '../../../engine/merge';
-import { grouped } from '../shop/views';
+import type { BuyResult } from '../../../modes/merge/actions';
+import { grouped, standsQuietly } from '../shop/views';
 import { S } from '../strings';
 
 /** An amount of the card in words ("12 Moonstones", "1 Lucky Spark", "45 Moonstones and 2 Lucky Sparks"); '' for nothing. */
@@ -57,6 +58,13 @@ export interface CardSummary {
   count: string;
   /** Under the meter: how many marks the next reward needs, or that the card is full. */
   toNext: string;
+  /**
+   * On a full card, what "Next card" does (`nextSentence`): it stands under the meter from the moment
+   * the card is full, before any press and whichever button the plate shows then (Claim first, Next
+   * card in the same place after it), so the step that cannot be undone is never read for the first
+   * time under a finger. '' while the card is not full.
+   */
+  next: string;
   /** The plate's ONE button: Claim while a Claim would pay something; Next card on a full card with nothing left to claim; else none. */
   button: 'claim' | 'next' | 'none';
   /** What the Claim gives ("8 Moonstones and 1 Lucky Spark"), '' without one. */
@@ -80,6 +88,7 @@ export function cardSummary(v: R.CardView): CardSummary {
     stepSize: v.stepSize,
     count: S.card.chip(v.stepDone, v.stepSize),
     toNext,
+    next: v.full ? nextSentence(v) : '',
     button: claim ? 'claim' : v.full ? 'next' : 'none',
     gives,
     claimLabel: claim ? S.card.claimLabel(gives) : '',
@@ -90,8 +99,10 @@ export function cardSummary(v: R.CardView): CardSummary {
 // ----------------------------------------------------------------------------- Next card (5.3)
 
 /**
- * What "Next card" does, said in plain text above its button whenever that button shows, before any
- * press (3.1): a Moon Card on its way pays this card's whole Moon side when it arrives; without
+ * What "Next card" does, said in plain text in the summary whenever the card is full, before any
+ * press (3.1; while rewards still wait the button under it is Claim, and Next card takes its place
+ * after the claim): a Moon Card bought for THIS card and on its way (`cardView.standing`: one bought
+ * for an earlier card is not this card's) pays this card's whole Moon side when it arrives; without
  * the Moon Card the step closes this card's Moon side; else it simply begins the next card. The
  * next card's number is the rules' own (`nextCard`: this card's number and one).
  */
@@ -126,7 +137,17 @@ export interface MoonBlock {
   /** With its Moon Card: "This card has its Moon Card."; and Moon Cards kept for next cards, or ''. */
   held: string;
   kept: string;
-  /** An earlier purchase stands and no longer waits: buying again is a second purchase (said beside the button). */
+  /**
+   * The waiting form's sentence, in the button's place: the purchase made for this card waits for the
+   * store; or, where the one that waits was made for an EARLIER card and none for this one, that its
+   * arrival pays that card and this card's own can be bought later. '' in every other form.
+   */
+  waits: string;
+  /**
+   * An earlier purchase stands, no longer waits, and the button works: buying again is a second
+   * purchase (said beside the button). Never where the rules would refuse the Buy (`standsQuietly`:
+   * the line would promise a purchase that cannot be made).
+   */
   standing: boolean;
 }
 
@@ -146,9 +167,15 @@ export function moonFigures(v: R.CardView): string {
   return S.card.moonAllLater(later, grouped(v.toLast));
 }
 
-/** The Moon Card's block from the rules' view of the card and of its product's purchases. */
-export function moonBlock(v: R.CardView, paid: Pick<R.PaidView, 'standing' | 'waiting'>): MoonBlock {
+/**
+ * The Moon Card's block from the rules' view of the card and of its product's purchases (`paidView`,
+ * whole: the waiting, the count that stands and why a Buy would be refused).
+ */
+export function moonBlock(v: R.CardView, paid: Pick<R.PaidView, 'standing' | 'waiting' | 'refusal'>): MoonBlock {
   const form: MoonForm = v.moon ? 'held' : !v.moonSold ? 'none' : paid.waiting ? 'waiting' : 'sale';
+  // The rules refuse a Buy per product, so a purchase made for an earlier card holds this card's button
+  // back too; the sentence in its place then says whose purchase waits (`standing` counts this card's only).
+  const earlier = v.standing === 0 && v.standingEarlier > 0;
   return {
     form,
     what: S.card.moonWhat,
@@ -156,8 +183,29 @@ export function moonBlock(v: R.CardView, paid: Pick<R.PaidView, 'standing' | 'wa
     only: S.card.moonOnly,
     held: v.moon ? S.card.moonHeld : '',
     kept: v.banked > 0 ? S.card.moonKept(v.banked) : '',
-    standing: form === 'sale' && paid.standing > 0,
+    waits: form !== 'waiting' ? '' : earlier ? S.card.moonWaitsEarlier : S.paid.waitingLong,
+    standing: form === 'sale' && standsQuietly(paid),
   };
+}
+
+/**
+ * What the card's screen does the moment its Moon Card is bought (5.3):
+ * - `claim`: what the purchase made ready is claimed at once and shown as that claim (the sentence
+ *   beside the price said "now");
+ * - `say`: it made nothing ready yet (bought before the first reward): one line names the Moon Card;
+ * - `nothing`: no grant; or a Moon Card kept for a next card, or paid whole for a card already left
+ *   (the Buy's own telling has said those: shop/views.ts `buyTold`); or the screen HAS GONE: a
+ *   screen that is not there shows nothing and claims nothing for the player, and the purchase's
+ *   receipt says what it made ready to claim (5.6).
+ * `here`: the card's screen still stands when the Buy answers.
+ */
+export type MoonBought = 'claim' | 'say' | 'nothing';
+
+export function moonBought(r: BuyResult, here: boolean): MoonBought {
+  if (!here) return 'nothing';
+  const g = r.outcome === 'granted' ? r.gave : null;
+  if (!g || g.card === null || g.banked || g.stones > 0 || g.sparks > 0) return 'nothing';
+  return g.readyStones > 0 || g.readySparks > 0 ? 'claim' : 'say';
 }
 
 // ----------------------------------------------------------------------------- the rows (5.3, 5; 5.9)

@@ -263,14 +263,26 @@ Tea stall (whose minder is an owl) opens.
 |---|---|---|---|
 | 1 | Two of a kind make one finer snack | `preset=fresh`; a finger down on the fourth opening skewer, moved onto the third and held; band: just above the customers' heads to the fourth board row, up to 1.6x, centred | The first seconds: the fox's paper ticket (a Twin Skewer line, the printed price 12), the gear rail, the six opening Pepper Skewers, one held mid-drag above its outlined twin, the matches glowing. |
 | 2 | A full ticket folds into a paper lantern | `preset=fresh&fxSlow=20` (beats twenty times slower); two skewers merged, the Twin Skewer dragged onto the fox's ticket, the picture 25 s later (one frame; `NIGHT_FOLD_WAIT=<ms>` overrides it for a retake); the same close band as shot 1 | The fox's ticket paid: the lit paper lantern rising from its counter towards the purse, the hedgehog's ticket (Glazed Skewer, 29) beside it. The beat's phase varies with the machine's load (the fold, the lantern rising, or already at the purse): look at shot 2 of every size and retake with `--only 2 --sizes <size>` (and `NIGHT_FOLD_WAIT`) until the lit lantern is in view. |
-| 3 | A paper dragon brings a gold ticket | `preset=late` (the bot's first season, one Festival line left, a Parade out); pageCheck: a gold ticket at a counter; band: the stall fronts to the second board row, as wide as the four counters (up to 1.45x) | Four counters, one held by the paper dragon with its gold ticket of three lines; minders at the stall fronts; the board's top rows. Also the feature graphic's picture. |
+| 3 | A paper dragon brings a gold ticket | `preset=late` (the bot's first season, one Festival line left, a Parade out) with the at-rest switches (below); pageCheck: a gold ticket at a counter, and the game at rest; band: the stall fronts to the second board row, as wide as the four counters (up to 1.45x) | Four counters, one held by the paper dragon with its gold ticket of three lines; minders at the stall fronts; the board's top rows. The band starts under the top bar. Also the feature graphic's picture. |
 | 4 | Each new snack stamps the Ladder Book | `preset=mid&spoke=book`; check: at most one "?" rung (retaken up to four times) | The Ladder Book: six ladders as tabs with their counts, the Grill ladder's stamped rungs with names and ticket values. |
 | 5 | Twenty lanterns, each lit by a feat | `preset=mid&spoke=lanterns`; band to just above the "Lit" heading (the picture ends there) | The Lantern Gate: the arch of twenty hooks (three or four lit, by run), the next three feats with progress. |
-| 6 | Autumn sets a moon gate in the board | `preset=late&festival=filled&ceremony=1`, then (a `goto` step, same tab, the saved game) `festival=filled&ceremony=1`, then the saved game with no switch; check: "Autumn Moon" on screen | The third season, Autumn Moon, reached by closing two seasons with the game's own close: the moon gate's stone cells in the board, new tickets at four counters; the whole screen, bottom row included. |
+| 6 | Autumn sets a moon gate in the board | `preset=late&festival=filled&ceremony=1`, then (a `goto` step, same tab, the saved game) `festival=filled&ceremony=1`, then the saved game; every load with `offer=0` and the at-rest switches (below); pageCheck: the third season, asked of the game, and the game at rest | The third season, Autumn Moon, reached by closing two seasons with the game's own close: the moon gate's stone cells in the board, new tickets at four counters; the whole screen, top bar and bottom row included. In the top bar: the purse, the Moonstones with their plus, the Loyalty Card's chip at rest ("4/30", no badge). The season chip (the Festival's count "0/6", without the season's name) shows only where the bar is about 420 pt wide or more: on the two iPhone sizes, not on the Play size (360 pt), where the card's chip takes the room. |
 
 The `goto` step (types.ts) opens another address of the same preview in the same tab,
 so a state reached across page loads (a season closed, saved, a second one closed on
 the next load) can be pictured. Nothing is drawn by hand.
+
+The at-rest switches are `&moonpack=120&marks=34&claimed=2` (`AT_REST` in the scene
+file; `docs/design/market-round2.md` section 6). The presets are states the balance
+bot played to, and the bot neither buys nor claims: a late preset holds a full Moon
+Pack (its picture on a gold square in the Moonstones' pill, a thing for sale) and a
+Loyalty Card with rewards waiting (a jade chip under a red badge). A store picture
+shows neither. Scenes 3 and 6 carry the switches on every load (a switch is read at a
+load), and their pageCheck refuses a picture whose game is not at rest: the Moon Pack
+holds less than it is sold from, the card has no reward to claim and is not full
+(`notAtRest` in the scene file; `scenes/night-market.test.ts` holds that check to the
+rules' own views). Scenes 1 and 2 are a new game, in which neither has started, and
+scenes 4 and 5 are full screens without the top bar: they carry none.
 
 ### Proudly Adequate (signature, baize-and-ink)
 

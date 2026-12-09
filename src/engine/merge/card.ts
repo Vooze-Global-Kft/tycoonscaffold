@@ -25,7 +25,7 @@
  * game without it.
  */
 import { giveStones, onSale } from './perks';
-import { quoteKept, standingQuotes } from './quotes';
+import { quoteKept, quotesOf } from './quotes';
 import { BANKED_MAX, COUNT_MAX, type CardRow, type CardState, type CardView, type MergeConfig, type MergeEvent, type MergeGame, type PaidGave, type Ticket } from './types';
 
 type Tier = MergeConfig['merge']['shop']['card']['tiers'][number];
@@ -45,6 +45,13 @@ const holds = (c: CardState) => c.marks > 0 || c.n > 1 || c.moon || c.banked > 0
  */
 const startedOtherwise = (cfg: MergeConfig, g: Pick<MergeGame, 'merge'>) => holds(cardOf(g)) || quoteKept(g, cfg.merge.products.moonCard);
 const gives = (side: { stones: number; sparks: number }) => side.stones > 0 || side.sparks > 0;
+/**
+ * The card a Moon Card quoted on card `quotedCard` belongs to while the current card is `n`: the
+ * quoted one, or the current card for a number that cannot be (below 1, not whole, or above the
+ * current card, which only a repaired save can hold). One reading for the grant (`giveMoonCard`)
+ * and for what the card's screen says is on its way (`cardView`).
+ */
+const cardQuoted = (quotedCard: number, n: number): number => (Number.isInteger(quotedCard) && quotedCard >= 1 && quotedCard <= n ? quotedCard : n);
 
 /** How many rewards `marks` have reached: the rewards from the first on whose count is at or below the marks. */
 function reachedAt(tiers: readonly Tier[], marks: number): number {
@@ -198,7 +205,7 @@ export function nextCard(cfg: MergeConfig, g: MergeGame, events?: MergeEvent[]):
 export function giveMoonCard(cfg: MergeConfig, g: MergeGame, quotedCard: number): { g: MergeGame; gave: PaidGave } {
   const tiers = tiersOf(cfg);
   const card = cardOf(g);
-  const quoted = Number.isInteger(quotedCard) && quotedCard >= 1 && quotedCard <= card.n ? quotedCard : card.n;
+  const quoted = cardQuoted(quotedCard, card.n);
   const all = sideSum(tiers, 'moon', 0, tiers.length);
   const ledger = g.merge.paid?.ledger;
   const hadOne = Array.isArray(ledger) && ledger.some((e) => e.what?.kind === 'moonCard' && e.gave?.card === quoted && !e.gave.banked);
@@ -234,6 +241,15 @@ export function cardView(cfg: MergeConfig, g: MergeGame): CardView {
   const all = sideSum(tiers, 'moon', 0, size);
   const now = sideSum(tiers, 'moon', Math.min(card.claimedMoon, reached), reached);
   const later = sideSum(tiers, 'moon', reached, size);
+  // A Moon Card belongs to the card it was bought on (`giveMoonCard`): a purchase that stands is on its way to THIS card
+  // only when its quote was made on this card; one made on an earlier card pays that card's whole Moon side when it arrives.
+  let standing = 0;
+  let standingEarlier = 0;
+  for (const q of quotesOf(g, cfg.merge.products.moonCard)) {
+    if ((q.state !== 'open' && q.state !== 'waiting') || q.what.kind !== 'moonCard') continue;
+    if (cardQuoted(q.what.card, card.n) < card.n) standingEarlier++;
+    else standing++;
+  }
   return {
     on,
     started: cardStarted(cfg, g),
@@ -260,7 +276,8 @@ export function cardView(cfg: MergeConfig, g: MergeGame): CardView {
     moonNowSparks: now.sparks,
     moonLaterStones: later.stones,
     moonLaterSparks: later.sparks,
-    standing: standingQuotes(g, cfg.merge.products.moonCard),
+    standing,
+    standingEarlier,
     nextLeavesMoon: full && !card.moon && moonSold,
     // The counters start again with every card, so "never claimed" is card 1 with both at 0 ("Next card" claims before it leaves a card).
     first: card.n === 1 && card.claimedFree === 0 && card.claimedMoon === 0 && c.waiting > 0,

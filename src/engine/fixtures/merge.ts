@@ -606,7 +606,7 @@ function paidFixtures(cfg: R.MergeConfig) {
   const packQuote = (id: string, i: number, state: R.PendingQuote['state'], hours: number) => quote(id, pack(i), { kind: 'pack', stones: stonesOf(pack(i)) }, state, hours);
   const bought = (txId: string, quoteId: string, i: number, hours: number): R.PaidEntry => {
     const stones = stonesOf(pack(i));
-    return { txId, product: pack(i), quote: quoteId, what: { kind: 'pack', stones }, purchasedMs: ago(hours), gave: { stones, sparks: 0, card: null, banked: false, readyStones: 0, readySparks: 0 }, seen: true };
+    return { txId, product: pack(i), quote: quoteId, what: { kind: 'pack', stones }, purchasedMs: ago(hours), gave: { stones, sparks: 0, card: null, banked: false, readyStones: 0, readySparks: 0 }, seen: true, late: false };
   };
   const moonPack = named.moonPack ?? frozen.moonPack;
   const moonCard = named.moonCard ?? frozen.moonCard;
@@ -618,7 +618,7 @@ function paidFixtures(cfg: R.MergeConfig) {
     // The first Moon Pack was bought at 412 (a first Buy at 380 was never answered: old); a pack was bought; a larger pack waits.
     festivalNear: {
       pending: [quote('q1', moonPack, { kind: 'moonPack', shown: 380 }, 'old', 100), packQuote('q5', 3, 'waiting', 2)],
-      ledger: [{ txId: 'tx-festival-1', product: moonPack, quote: 'q2', what: { kind: 'moonPack', shown: 412 }, purchasedMs: ago(60), gave: { stones: 412, sparks: 0, card: null, banked: false, readyStones: 0, readySparks: 0 }, seen: true } satisfies R.PaidEntry, bought('tx-festival-2', 'q4', 0, 50)],
+      ledger: [{ txId: 'tx-festival-1', product: moonPack, quote: 'q2', what: { kind: 'moonPack', shown: 412 }, purchasedMs: ago(60), gave: { stones: 412, sparks: 0, card: null, banked: false, readyStones: 0, readySparks: 0 }, seen: true, late: false } satisfies R.PaidEntry, bought('tx-festival-2', 'q4', 0, 50)],
     },
   };
 }
@@ -813,7 +813,7 @@ function keptProblems(cfg: R.MergeConfig, m: R.MergeState): string[] {
   for (const e of paid.ledger) {
     const g = e.gave;
     if (!g || ![g.stones, g.sparks, g.readyStones, g.readySparks].every(whole) || !(g.card === null || (whole(g.card) && g.card >= 1)) || typeof g.banked !== 'boolean') out.push(`ledger entry ${e.txId}: what it gave cannot be read`);
-    if (typeof e.seen !== 'boolean' || typeof e.product !== 'string' || typeof e.quote !== 'string' || !(e.purchasedMs === null || Number.isFinite(e.purchasedMs))) out.push(`ledger entry ${e.txId}: a field of the wrong kind`);
+    if (typeof e.seen !== 'boolean' || typeof e.late !== 'boolean' || typeof e.product !== 'string' || typeof e.quote !== 'string' || !(e.purchasedMs === null || Number.isFinite(e.purchasedMs))) out.push(`ledger entry ${e.txId}: a field of the wrong kind`);
     if (quoteNo(e.quote) > paid.n) out.push(`ledger entry ${e.txId} took quote ${e.quote}, numbered above merge.paid.n = ${paid.n}`);
   }
   const ids = paid.pending.map((q) => q.id);

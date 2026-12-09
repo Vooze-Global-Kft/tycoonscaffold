@@ -568,44 +568,64 @@ const q = (x: number) => Math.max(1 / 64, Math.round(x * 64) / 64);
 const count = (run: Run, what: string) => run.paid.set(what, (run.paid.get(what) ?? 0) + 1);
 
 /**
- * The quote a LATER arrival belongs to, said as section 1.4 says it: never an id in the ledger;
+ * The quote a LATER arrival uses up, said as section 1.4 says it: never an id in the ledger;
  * else, of the quotes of its product (the list's order) whose `known` lacks the id and whose
  * `askedMs` is not more than an hour after the store's date of the transaction (when it has one),
- * the oldest that waits or waited for the store, and only with none the oldest whose sheet was left.
+ * the newest that waits or waited for the store, and only with none the newest whose sheet was left.
  */
 function quoteOf(g: R.MergeGame, a: { productId: string; txId: string; purchasedMs: number | null }): R.PendingQuote | null {
   if (g.merge.paid.ledger.some((e) => e.txId === a.txId)) return null;
   const fits = (q: R.PendingQuote) => q.product === a.productId && !q.known.includes(a.txId) && (a.purchasedMs === null || q.askedMs - a.purchasedMs <= HOUR_MS);
-  return g.merge.paid.pending.find((q) => fits(q) && (q.state === 'waiting' || q.wait !== null)) ?? g.merge.paid.pending.find(fits) ?? null;
+  const newest = [...g.merge.paid.pending].reverse();
+  return newest.find((q) => fits(q) && (q.state === 'waiting' || q.wait !== null)) ?? newest.find(fits) ?? null;
 }
 
 /**
- * A transaction was granted to the quote `q`: the quote is gone, the ledger's new entry is its own,
- * the other quotes of the product know the id, and what it gave is what the views showed on the
- * game before it (`before`): a pack's Moonstones, the Moon Pack's contents and never less than the
- * button showed, the Moon Card by the four cases of 1.4.
+ * A transaction used up the quote `q`: the quote is gone, the ledger's new entry names it and keeps
+ * what was given for it, the other quotes of the product know the id, and what it gave is what the
+ * views showed on the game before it (`before`): a pack's Moonstones, the Moon Pack's contents and
+ * never less than a button showed, the Moon Card by the four cases of 1.4. The sheet's own result
+ * (`own`) is given exactly what its own quote froze. A later arrival is given the largest amount
+ * any quote kept for the product froze (1.4, "Grant"): when another quote's figure gives it more
+ * than it would have had, that quote and `q` have exchanged what they froze.
  */
 function checkGranted(run: Run, before: R.MergeGame, after: R.MergeGame, q: R.PendingQuote, txId: string, own: boolean, what: string): void {
   const m = before.merge;
   const entry = after.merge.paid.ledger[after.merge.paid.ledger.length - 1];
   expect(after.merge.paid.ledger.length, what).toBe(m.paid.ledger.length + 1);
-  expect(entry, what).toMatchObject({ txId, product: q.product, quote: q.id, what: q.what, seen: own });
+  expect(entry, what).toMatchObject({ txId, product: q.product, quote: q.id, seen: own });
   expect(after.merge.paid.pending.some((p) => p.id === q.id), what).toBe(false);
   expect(after.merge.paid.n, what).toBeGreaterThanOrEqual(m.paid.n);
   for (const o of R.quotesOf(after, q.product)) expect(o.known, `${what}: ${o.id} knows the granted id`).toContain(txId);
-  // Every other quote is as it was, in its place: another product's untouched; one of this product knows the id now, and
-  // at most ONE of them took over the earlier date bound of the quote that was used up (never a later one).
+  // The amount a quote froze, as a grant compares them (the Moon Card freezes none), the largest any quote kept for the
+  // product froze, and what this purchase would have had from its own quote alone (the Moon Pack gives all it holds).
+  const amount = (w: R.PaidWhat) => (w.kind === 'pack' ? w.stones : w.kind === 'moonPack' ? Math.min(cfg.merge.shop.moonPack.cap, w.shown) : 0);
+  const largest = Math.max(...R.quotesOf(before, q.product).map((o) => amount(o.what)));
+  const alone = Math.max(amount(q.what), q.what.kind === 'moonPack' ? m.moonPack.stones : 0);
+  const larger = !own && q.what.kind !== 'moonCard' && largest > alone;
+  // Every other quote is as it was, in its place: another product's untouched; one of this product knows the id now;
+  // at most ONE of them took over the earlier date bound of the quote that was used up (never a later one); and when a
+  // later arrival was given another quote's larger figure, that ONE quote (the oldest that held it) holds `q`'s own instead.
   const others = m.paid.pending.filter((p) => p.id !== q.id);
   expect(after.merge.paid.pending.map((p) => p.id), what).toEqual(others.map((p) => p.id));
   let heirs = 0;
+  let gave = 0;
   after.merge.paid.pending.forEach((o, k) => {
     const was = others[k];
     if (o.product !== q.product) {
       expect(o, `${what}: ${o.id}`).toBe(was);
       return;
     }
-    expect({ ...o, askedMs: was.askedMs, known: was.known }, `${what}: ${o.id}`).toEqual(was);
+    expect({ ...o, askedMs: was.askedMs, known: was.known, what: was.what }, `${what}: ${o.id}`).toEqual(was);
     expect(o.known, `${what}: ${o.id}`).toEqual(was.known.includes(txId) ? was.known : [...was.known, txId]);
+    if (o.what !== was.what) {
+      gave++;
+      expect(larger, `${what}: ${o.id} gave what it froze`).toBe(true);
+      expect(amount(was.what), `${what}: ${o.id} held the largest`).toBe(largest);
+      expect(others.findIndex((p) => p.product === q.product && amount(p.what) === largest), `${what}: ${o.id} is the oldest that held it`).toBe(k);
+      expect(o.what, `${what}: ${o.id} keeps the used-up quote's own`).toBe(q.what);
+      expect(entry.what, `${what}: the entry keeps what was given`).toBe(was.what);
+    }
     if (o.askedMs === was.askedMs) return;
     heirs++;
     expect(o.askedMs, `${what}: ${o.id} took over the bound`).toBe(q.askedMs);
@@ -613,6 +633,9 @@ function checkGranted(run: Run, before: R.MergeGame, after: R.MergeGame, q: R.Pe
   });
   expect(heirs, what).toBeLessThanOrEqual(1);
   if (heirs) count(run, 'gave:bound');
+  expect(gave, `${what}: quotes that gave what they froze`).toBe(larger ? 1 : 0);
+  if (!larger) expect(entry.what, what).toBe(q.what);
+  else count(run, 'gave:larger');
   // A quote a restart read as a sheet that was left is matched like any other (the purchase paid at that sheet is given).
   if (run.left.has(q.id)) {
     expect([q.state, q.wait, q.told, own], what).toEqual(['old', null, true, false]);
@@ -624,11 +647,15 @@ function checkGranted(run: Run, before: R.MergeGame, after: R.MergeGame, q: R.Pe
   const none = { stones: 0, sparks: 0, card: null, banked: false, readyStones: 0, readySparks: 0 };
   if (q.what.kind === 'pack') {
     expect(q.what.stones, what).toBe(R.packStones(cfg, q.product));
-    expect(entry.gave, what).toEqual({ ...none, stones: q.what.stones });
+    expect(entry.gave, what).toEqual({ ...none, stones: own ? q.what.stones : largest });
     expect([after.merge.card, after.merge.moonPack], what).toEqual([m.card, m.moonPack]);
     count(run, 'gave:pack');
   } else if (q.what.kind === 'moonPack') {
-    expect(entry.gave, what).toEqual({ ...none, stones: Math.max(m.moonPack.stones, q.what.shown) });
+    // Everything it holds, and never less than its own button showed; a later arrival never less than ANY kept quote's
+    // button showed; and one grant never more than the cap.
+    expect(entry.gave, what).toEqual({ ...none, stones: Math.max(m.moonPack.stones, own ? q.what.shown : largest) });
+    expect(entry.gave.stones, what).toBeGreaterThanOrEqual(q.what.shown);
+    expect(entry.gave.stones, what).toBeLessThanOrEqual(cfg.merge.shop.moonPack.cap);
     expect(q.what.shown, what).toBeGreaterThanOrEqual(cfg.merge.shop.moonPack.min);
     expect(after.merge.moonPack, what).toEqual({ stones: 0, bought: m.moonPack.bought + 1 });
     expect(after.merge.card, what).toEqual(m.card);
@@ -1034,8 +1061,13 @@ function actOnce(run: Run, kind: Kind, r: () => number): void {
           expect(R.paidRefusal(cfg, out, product, now) === 'threeStand', `restart at ${clock}: ${product}`).toBe(waiting.length === 3);
         }
       }
-      // What the card's screen and the Moon Pack's card read of it: a Moon Card is "on its way" only while one waits.
-      expect(R.cardView(cfg, out).standing, `restart at ${clock}`).toBe(waitingOf(NAMED.moonCard).length);
+      // What the card's screen and the Moon Pack's card read of it: a Moon Card is "on its way" to this card only while one
+      // bought ON this card waits; one that waits for an earlier card is counted apart (it pays that card's Moon side).
+      const cardWaits = waitingOf(NAMED.moonCard);
+      const forThisCard = cardWaits.filter((q) => q.what.kind === 'moonCard' && !(q.what.card < out.merge.card.n));
+      const cv = R.cardView(cfg, out);
+      expect([cv.standing, cv.standingEarlier], `restart at ${clock}`).toEqual([forThisCard.length, cardWaits.length - forThisCard.length]);
+      if (cv.standingEarlier > 0) count(run, 'restart:earlierCard');
       expect(R.moonPackView(cfg, out).standing, `restart at ${clock}`).toBe(waitingOf(NAMED.moonPack).length > 0);
       // No outcome of those sheets is left to tell: the store's settle finds no open quote by their names.
       for (const q of open) expect(R.settlePaid(cfg, out, 'pending', { product: q.product, atMs: q.atMs }), `restart at ${clock}: ${q.id}`).toBe(out);
@@ -1151,6 +1183,11 @@ function actOnce(run: Run, kind: Kind, r: () => number): void {
         expect(out.merge.luckySparks).toBe(m.luckySparks + v.claimSparks);
         expect(ev.at(-1)).toEqual({ type: 'cardNext', n: m.card.n + 1 });
         expect(ev.some((e) => e.type === 'cardClaimed')).toBe(v.waiting > 0);
+        // A purchase of the Moon Card that stands stays the card's it was bought on: on the new card it is an earlier card's,
+        // and nothing is on its way to the new card.
+        const after = R.cardView(cfg, out);
+        expect([after.standing, after.standingEarlier], `next card at ${clock}`).toEqual([0, v.standing + v.standingEarlier]);
+        if (after.standingEarlier > 0) count(run, 'nextCard:earlier');
       }
       break;
     }
@@ -1280,6 +1317,34 @@ describe('a long random-but-legal player, checked after every action and tick', 
     console.log(
       `[play] ${name}: ${run.ticks} ticks over ${(clockOf(run.g) / 3600).toFixed(2)} h of play, season ${run.g.merge.season + 1}, ${run.closes} closes, ${run.drawn} tickets drawn, ${run.g.merge.feats.tickets} paid, ${run.g.merge.mstats.setups} "Setting up…", cash ${run.g.cash}; accepted ${JSON.stringify(Object.fromEntries(run.accepted))}; refused ${JSON.stringify(Object.fromEntries(run.refused))}; purchases ${JSON.stringify(Object.fromEntries([...run.paid].sort()))}; ${run.g.merge.paid.ledger.length} granted, ${run.g.merge.paid.pending.length} quotes kept`,
     );
+
+  it('its grant check holds where a later arrival is given another quote\'s larger figure (rare in the runs below): the two quotes exchange what they froze', () => {
+    const fresh = freshState(cfg, 777);
+    const { min, cap } = cfg.merge.shop.moonPack;
+    const run: Run = { g: fresh, seen: new Map(), accepted: new Map(), refused: new Map(), drawn: 0, events: new Set(), closes: 0, ticks: 0, splits: 0, tx: 0, paid: new Map(), left: new Set() };
+    const MP = NAMED.moonPack;
+    const T = Math.floor(fixtureDay(fresh));
+    const ask = (g: R.MergeGame, at: number) => R.settlePaid(cfg, R.quotePaid(cfg, g, MP, at, [], at), 'pending', { product: MP, atMs: at });
+    // A request at a full Moon Pack that is never answered; the same contents bought at the sheet a day later.
+    const waits = ask({ ...fresh, merge: { ...fresh.merge, moonPack: { stones: cap, bought: 1 } } }, T);
+    const sheet = R.quotePaid(cfg, waits, MP, T + 25 * HOUR_MS, [], T + 25 * HOUR_MS);
+    let g = R.grantPaid(cfg, sheet, { productId: MP, txId: 'tx-sheet', purchasedMs: T + 25 * HOUR_MS + 1000, own: { atMs: T + 25 * HOUR_MS } });
+    checkGranted(run, waits, g, sheet.merge.paid.pending[1], 'tx-sheet', true, 'bought at the sheet');
+    expect(g.gems - waits.gems).toBe(cap);
+    // The next Moon Pack reaches its least; a request at that figure is approved and delivered late.
+    while (g.merge.moonPack.stones < min) g = R.moonPackTicket(cfg, g, { gold: false });
+    const before = ask(g, T + 50 * HOUR_MS);
+    const a = { productId: MP, txId: 'tx-late', purchasedMs: T + 50 * HOUR_MS + 60_000, own: null };
+    const used = quoteOf(before, a);
+    expect(used).toMatchObject({ id: 'q3', what: { kind: 'moonPack', shown: min } });
+    const after = R.grantPaid(cfg, before, a);
+    checkGranted(run, before, after, used as R.PendingQuote, 'tx-late', false, 'delivered late');
+    // It was given the full Moon Pack the first request froze, and that request holds the smaller figure now.
+    expect(run.paid.get('gave:larger')).toBe(1);
+    expect(after.gems - before.gems).toBe(cap);
+    expect(after.merge.paid.pending.map((q) => [q.id, q.what])).toEqual([['q1', { kind: 'moonPack', shown: min }]]);
+    expect(fixtureProblems(cfg, after, { afterPlay: true })).toEqual([]);
+  });
 
   it('from a new game: 6,000 actions over hours of play', () => {
     // One run of the app, never closed: every sheet a `quote` leaves up stays up until it is answered (three can stand).

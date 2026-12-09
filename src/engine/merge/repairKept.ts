@@ -12,10 +12,15 @@
  *   be read are those of the last reward a counter says was claimed; an unreadable `moon` is true
  *   when the Moon side was claimed from or the ledger holds this card's Moon Card; the claims stay
  *   inside the rewards reached, and one that cannot be read is all of them (a reward is not paid
- *   twice). A counter no play could reach is unreadable, never an endless row of full cards.
+ *   twice); a free counter below the Moon one is raised to it (the same reason). A counter no play
+ *   could reach is unreadable, never an endless row of full cards.
+ *   A block that says nothing at all (not an object) is a new card with the number and the Moon
+ *   Card the saved purchases name.
  * - The Moon Pack (4.2): a save from before it gets a first one (`start` in it); an unreadable
  *   `stones` is `start` only while none was bought, else 0 (never a refill of one that was bought);
- *   always a whole number from 0 to the cap.
+ *   always a whole number from 0 to the cap. A `bought` that cannot be read, and a block that is
+ *   not an object, take the number of Moon Packs the saved ledger holds (0 when the ledger cannot
+ *   be read): a first one's start contents are not handed out a second time.
  * - `merge.paid`: no cap by count of its own (the rules bound the lists). A quote is dropped only
  *   when its product or its `known` cannot be read; of a kept quote an unreadable `state` is `old`,
  *   `wait` null, `told` true (no line is shown for what cannot be read), the times 0, the id a new
@@ -23,8 +28,10 @@
  *   to the current one (a matched purchase always gives something, to a card there is). Ids are
  *   never cut or shortened, in `known` or in the ledger; a ledger entry is kept whenever its `txId`
  *   is a non-empty string (of two entries with one id the first), and reads as seen unless it says
- *   exactly that it was not. The last step is amendment 3 again: every quote's `known` gets the
- *   ledger's ids of its product, so a transaction in the ledger can never be a quote's.
+ *   exactly that it was not; its `late` (its receipt logs it) is what it says, and `!seen` when it
+ *   says nothing readable (a save from before the field). The last step is amendment 3 again:
+ *   every quote's `known` gets the ledger's ids of its product, so a transaction in the ledger can
+ *   never be a quote's.
  * - At a load no sheet can be up (1.4, "At a load"), so no quote is ever read back `open`: one saved
  *   so is a sheet that was left (the app was closed or died at the store's sheet) and is read as
  *   `old`, `wait` null, `told` true. It stays matchable (a purchase paid at that sheet is given at
@@ -120,9 +127,21 @@ function moonCardOn(paidRaw: unknown, n: number): boolean {
 }
 
 /**
+ * The card of a save whose block says nothing at all (missing, null, not an object; also the value
+ * of the reader's guard): a new card with what the saved purchases say of it, as for a block whose
+ * fields cannot be read: the highest card number they name, and its Moon Card when the ledger holds
+ * one that went onto that card (a purchase is not lost with the block). A save without `merge.paid`
+ * (from before this build) names no card and no Moon Card: the plain new card.
+ */
+function cardUnread(paidRaw: unknown): CardState {
+  const n = namedCard(paidRaw);
+  return { ...NEW_CARD, n, moon: moonCardOn(paidRaw, n) };
+}
+
+/**
  * The saved Loyalty Card (3.3, "Repair"), field by field; `paidRaw` is the save's `merge.paid` as
  * it was written (what the purchases say about the card). A save without a card (from before this
- * build) gets a new one.
+ * build) gets a new one; a block that is not an object gets `cardUnread`.
  * - `n`: whole, from 1; unreadable, the highest card number a quote or a paid entry names, else 1.
  * - `marks`: whole, from 0; unreadable, the count of the last reward either saved counter says was
  *   claimed (0 with none): what was claimed was reached.
@@ -130,13 +149,15 @@ function moonCardOn(paidRaw: unknown, n: number): boolean {
  *   holds a Moon Card that went onto card `n`: a purchase is not lost with one flag.
  * - `claimedFree`, `claimedMoon`: whole, from 0 to the rewards reached at the repaired marks;
  *   unreadable, the rewards reached (never 0: a reward is not paid twice). The Moon side is never
- *   ahead of the free side (one Claim takes both), and is 0 on a card without its Moon Card.
+ *   ahead of the free side (one Claim takes both): where a save holds it ahead, the free counter is
+ *   raised to it, never above the rewards reached, and the Moon counter is never lowered so that a
+ *   Claim pays its side again. It is 0 on a card without its Moon Card.
  * - `banked`: whole, 0 to 99; anything else, 0.
  */
 export function readCard(cfg: MergeConfig, raw: unknown, paidRaw?: unknown): CardState {
-  const named = namedCard(paidRaw);
   const c = obj(raw);
-  if (!c) return { ...NEW_CARD, n: named };
+  if (!c) return cardUnread(paidRaw);
+  const named = namedCard(paidRaw);
   const tiers = cfg.merge.shop.card.tiers;
   const claimed = (x: unknown) => (fin(x) && x >= 0 ? Math.min(tiers.length, Math.floor(x)) : null);
   const savedFree = claimed(c.claimedFree);
@@ -147,7 +168,9 @@ export function readCard(cfg: MergeConfig, raw: unknown, paidRaw?: unknown): Car
   let reached = 0;
   while (reached < tiers.length && tiers[reached].at <= marks) reached++;
   const moon = c.moon === true || (c.moon !== false && ((savedMoon ?? 0) > 0 || moonCardOn(paidRaw, n)));
-  const claimedFree = Math.min(savedFree ?? reached, reached);
+  // One Claim moves both counters, so a readable free counter below the Moon one is the damaged one: it is
+  // raised to the Moon counter (inside the rewards reached). Lowering the Moon counter would pay its side again.
+  const claimedFree = Math.min(Math.max(savedFree ?? reached, moon ? savedMoon ?? 0 : 0), reached);
   return {
     n,
     marks,
@@ -158,12 +181,51 @@ export function readCard(cfg: MergeConfig, raw: unknown, paidRaw?: unknown): Car
   };
 }
 
-/** The saved Moon Pack (4.2, "Repair"). */
-export function readMoonPack(cfg: MergeConfig, raw: unknown): MoonPackState {
-  const first = freshMoonPack(cfg);
+/**
+ * How many Moon Packs the saved `merge.paid` says were bought: the entries of its ledger that the
+ * reader keeps (a non-empty id, of two with one id the first) and that are the Moon Pack's, told as
+ * `readEntry` tells an entry's kind. Null when the ledger cannot be read (and for a save from before
+ * this build, which has none): then the purchases say nothing.
+ */
+function moonPacksIn(cfg: MergeConfig, paidRaw: unknown): number | null {
+  try {
+    const ledger = obj(paidRaw)?.ledger;
+    if (!Array.isArray(ledger)) return null;
+    const ids = new Set<string>();
+    let n = 0;
+    for (const x of ledger as unknown[]) {
+      const e = obj(x);
+      if (!e || !text(e.txId) || ids.has(e.txId)) continue;
+      ids.add(e.txId);
+      if ((quotedKind(cfg, text(e.product) ? e.product : '') ?? kindOf(obj(e.what)?.kind)) === 'moonPack') n++;
+    }
+    return Math.min(COUNT_MAX, n);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The Moon Pack of a save whose block says nothing at all (missing, null, not an object; also the
+ * value of the reader's guard): a first one, unless the saved purchases say one was bought. Then it
+ * is an empty one with that count: a first Moon Pack's start contents are never handed out a second
+ * time.
+ */
+function moonPackUnread(cfg: MergeConfig, paidRaw: unknown): MoonPackState {
+  const bought = moonPacksIn(cfg, paidRaw) ?? 0;
+  return bought > 0 ? { stones: 0, bought } : freshMoonPack(cfg);
+}
+
+/**
+ * The saved Moon Pack (4.2, "Repair"); `paidRaw` is the save's `merge.paid` as it was written. A
+ * `bought` that cannot be read is the number of Moon Packs the saved ledger holds (0 when the
+ * ledger cannot be read either); a block that is not an object gets `moonPackUnread`.
+ */
+export function readMoonPack(cfg: MergeConfig, raw: unknown, paidRaw?: unknown): MoonPackState {
   const p = obj(raw);
-  if (!p) return first;
-  const bought = count(p.bought, 0);
+  if (!p) return moonPackUnread(cfg, paidRaw);
+  const first = freshMoonPack(cfg);
+  const bought = count(p.bought, moonPacksIn(cfg, paidRaw) ?? 0);
   return { stones: whole(p.stones, bought === 0 ? first.stones : 0, 0, cfg.merge.shop.moonPack.cap), bought };
 }
 
@@ -237,7 +299,11 @@ function readEntry(cfg: MergeConfig, raw: unknown): PaidEntry | null {
   const kind = quotedKind(cfg, product) ?? kindOf(w.kind) ?? 'pack';
   const what: PaidWhat = kind === 'pack' ? { kind, stones: count(w.stones, gave.stones) } : kind === 'moonPack' ? { kind, shown: count(w.shown, gave.stones) } : { kind, card: count(w.card, gave.card ?? 1, 1) };
   // `seen` is false only when it is exactly false: no receipt is shown for an entry whose mark cannot be read (its `gave` may be all zeros).
-  return { txId: e.txId, product, quote: text(e.quote) ? e.quote : '', what, purchasedMs: date(e.purchasedMs), gave, seen: e.seen !== false };
+  const seen = e.seen !== false;
+  // `late` (the receipt logs this purchase when it is closed): exactly a boolean. Missing or unreadable it is `!seen`: in a
+  // save from before the field an unseen entry is a later arrival whose receipt has not logged it yet, and a seen one was logged.
+  const late = typeof e.late === 'boolean' ? e.late : !seen;
+  return { txId: e.txId, product, quote: text(e.quote) ? e.quote : '', what, purchasedMs: date(e.purchasedMs), gave, seen, late };
 }
 
 /**
@@ -278,9 +344,10 @@ export function readPaid(cfg: MergeConfig, raw: unknown, card: CardState): PaidS
 
 /**
  * The three blocks of a loaded save, each read by its own reader in its own guard: a fault in one
- * gives that one its new-game value and touches neither the others nor the board. `saved` is the
- * save's `merge` (anything at all: an old save has none of the three and gets a new card, a first
- * Moon Pack and an empty `merge.paid`).
+ * gives that one its new-game value (the card and the Moon Pack with what the saved purchases still
+ * say of them: `cardUnread`, `moonPackUnread`) and touches neither the others nor the board. `saved`
+ * is the save's `merge` (anything at all: an old save has none of the three and gets a new card, a
+ * first Moon Pack and an empty `merge.paid`).
  */
 export function readKept(cfg: MergeConfig, saved: unknown): Pick<MergeState, 'card' | 'moonPack' | 'paid'> {
   const guard = <T>(read: () => T, fresh: () => T): T => {
@@ -291,9 +358,10 @@ export function readKept(cfg: MergeConfig, saved: unknown): Pick<MergeState, 'ca
     }
   };
   const s = obj(saved) ?? {};
-  // The card's reader is handed the saved purchases too: they name the card when its own number cannot be read, and so does its guard.
-  const card = guard(() => readCard(cfg, s.card, s.paid), () => ({ ...NEW_CARD, n: namedCard(s.paid) }));
-  const moonPack = guard(() => readMoonPack(cfg, s.moonPack), () => freshMoonPack(cfg));
+  // The card's and the Moon Pack's readers are handed the saved purchases too: they say what a block cannot (the card's number, its
+  // Moon Card, how many Moon Packs were bought), and each guard's value is what its reader gives a block that says nothing.
+  const card = guard(() => readCard(cfg, s.card, s.paid), () => cardUnread(s.paid));
+  const moonPack = guard(() => readMoonPack(cfg, s.moonPack, s.paid), () => moonPackUnread(cfg, s.paid));
   const paid = guard(() => readPaid(cfg, s.paid, card), freshPaid);
   return { card, moonPack, paid };
 }

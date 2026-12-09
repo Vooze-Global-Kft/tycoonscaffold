@@ -19,6 +19,7 @@ import { useTarget } from '../../hints/targets';
 import { MergeIcon } from '../art/MergeIcon';
 import { barScale } from '../hud/barMetrics';
 import { useFontScale } from '../hud/fontScale';
+import { appeared, armPress, disarmed, type ArmState } from './arm';
 import { denied, pressIn } from './feel';
 import { Body, PopText, displayWidth } from './PopText';
 import { DEPTH, EDGE, POP, RADIUS, TONES, fade, type PopSize, type Tone } from './tokens';
@@ -164,6 +165,9 @@ export const sentences = (parts: readonly (string | undefined)[]): string =>
     .map((p) => (/[.!?]$/.test(p) ? p : `${p}.`))
     .join(' ');
 
+/** The time the press rule reads, ms: a clock that never runs backwards where the phone has one. */
+const clock = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
 /**
  * A button for a step that cannot be undone and is not a spend of Moonstones (those have their own:
  * shop/parts.tsx StoneButton). It asks before it acts: the first press arms it (its label becomes
@@ -172,12 +176,18 @@ export const sentences = (parts: readonly (string | undefined)[]): string =>
  * nothing else on the screen moves, and unless `breathe` is set the armed button does not pulse
  * (docs/design/market-round2.md 5.3: no control beside it may be made to look like the way out).
  *
+ * `quiet` (ms, default none): a press less than that after the button appeared (it mounted, or
+ * became enabled) or after it armed does nothing (the face goes down, nothing arms, nothing acts),
+ * so the taps meant for a button that stood in this place a moment ago, and a double tap, never
+ * take the step. Which press does what is the pure rule of ./arm.ts; this component only keeps its
+ * state and shows it.
+ *
  * To a screen reader the armed button says its armed label, its armed second line and then the
  * caller's `accessibilityLabel` (what the step does: a sentence that stands in plain text beside
  * the button need not be printed on it to be said), and arming is announced, because a label that
  * changes under the finger is not read out by itself.
  */
-export function ArmButton({ label, sub, armedLabel, armedSub, tone = 'night', armedTone = 'jade', size = 'md', enabled = true, onConfirm, onDenied, hold = 4000, breathe = false, icon, target, style, accessibilityLabel }: {
+export function ArmButton({ label, sub, armedLabel, armedSub, tone = 'night', armedTone = 'jade', size = 'md', enabled = true, onConfirm, onDenied, hold = 4000, quiet = 0, breathe = false, icon, target, style, accessibilityLabel }: {
   label: string;
   sub?: string;
   armedLabel: string;
@@ -188,7 +198,10 @@ export function ArmButton({ label, sub, armedLabel, armedSub, tone = 'night', ar
   enabled?: boolean;
   onConfirm: (at: PressPoint) => void;
   onDenied?: () => void;
+  /** How long it stays armed, ms (counted from the press that armed it). */
   hold?: number;
+  /** The quiet time after it appeared and after it armed, ms. */
+  quiet?: number;
   breathe?: boolean;
   icon?: string;
   target?: string | null;
@@ -196,14 +209,32 @@ export function ArmButton({ label, sub, armedLabel, armedSub, tone = 'night', ar
   accessibilityLabel?: string;
 }) {
   const [armed, setArmed] = useState(false);
+  // What the press rule remembers: when the button appeared (this mount: the first value is kept) and when it armed.
+  const state = useRef<ArmState>(appeared(clock()));
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+  // A button that becomes enabled has appeared then: never armed from before, its quiet time running.
+  const wasEnabled = useRef(enabled);
+  useEffect(() => {
+    if (enabled && !wasEnabled.current) {
+      if (timer.current) clearTimeout(timer.current);
+      state.current = appeared(clock());
+      setArmed(false);
+    }
+    wasEnabled.current = enabled;
+  }, [enabled]);
   const armedSays = sentences([armedLabel, armedSub, accessibilityLabel]);
   const press = (at: PressPoint) => {
+    const { does, next } = armPress(state.current, clock(), { quiet, hold });
+    state.current = next;
+    if (does === 'nothing') return;
     if (timer.current) clearTimeout(timer.current);
-    if (!armed) {
+    if (does === 'arm') {
       setArmed(true);
-      timer.current = setTimeout(() => setArmed(false), hold);
+      timer.current = setTimeout(() => {
+        state.current = disarmed(state.current);
+        setArmed(false);
+      }, hold);
       AccessibilityInfo.announceForAccessibility(armedSays);
       return;
     }

@@ -359,19 +359,30 @@ export interface PaidGave {
   readySparks: number;
 }
 
-/** One granted transaction (never granted twice): what was quoted, what it gave, and whether the player has been told. */
+/** One granted transaction (never granted twice): what was given for it, what it gave, whether the player has been told and who logs it. */
 export interface PaidEntry {
   /** The store's transaction id. */
   txId: string;
   product: string;
-  /** The id of the quote it took. */
+  /** The id of the quote it used up. */
   quote: string;
+  /** What was given for it: the used-up quote's own `what`, or the larger one a later arrival was given (1.4, "Grant"). */
   what: PaidWhat;
   /** The store's date of the purchase (epoch ms), or null when the store gave none. */
   purchasedMs: number | null;
   gave: PaidGave;
-  /** True for the sheet's own result (the Buy shows it itself), false for a later arrival until the player taps its receipt. */
+  /**
+   * The player has been told: true for the sheet's own result (the Buy shows it itself), false for a later arrival
+   * until the player closes its receipt. A Buy whose screen had gone when it was granted, or whose grant did not
+   * reach the disk, makes its entry untold again (`markPaidUntold`): the receipt tells it.
+   */
   seen: boolean;
+  /**
+   * This purchase is logged by its receipt, once, when the receipt is closed: it arrived after its Buy had ended
+   * (a later arrival), or its Buy could not record it (the save after its grant did not reach the disk). False for
+   * a purchase its own Buy logged. Never back to false.
+   */
+  late: boolean;
 }
 
 /** Every consumable of this game is sold by the transaction's id (section 1.4, Decision M59; rules: ./paid.ts). Kept across seasons. */
@@ -777,8 +788,19 @@ export interface CardView {
   /** The Moon side of the rewards not yet reached. */
   moonLaterStones: number;
   moonLaterSparks: number;
-  /** How many purchases of the Moon Card stand (quotes open or waiting): above 0, one is on its way. A sheet the app was closed at stands for nothing after the next start (it is read as a sheet that was left). */
+  /**
+   * How many purchases of the Moon Card bought for THIS card stand (quotes open or waiting whose `what.card` is this
+   * card's number; a number above it, which only a repaired save holds, counts as this card's): above 0, this card's
+   * Moon Card is on its way. A sheet the app was closed at stands for nothing after the next start (it is read as a
+   * sheet that was left).
+   */
   standing: number;
+  /**
+   * How many purchases of the Moon Card bought for an EARLIER card stand: such a purchase pays that card's whole Moon
+   * side when it arrives and puts nothing on this card. A Buy of the Moon Card is refused per product while one waits
+   * (`paidView`), whichever card it was made on.
+   */
+  standingEarlier: number;
   /** "Next card" would close a Moon side: the card is full, has no Moon Card, and the game sells one. */
   nextLeavesMoon: boolean;
   /** Card 1 has a reward to claim and none was ever claimed: what the firefly reads (5.2); false for good after the first Claim. */

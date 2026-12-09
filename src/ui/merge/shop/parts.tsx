@@ -13,12 +13,13 @@
  * Text is sized by hand from the font scale (never scaled by the system).
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
+import { StyleSheet, View, useWindowDimensions, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import { RollingNumber } from '../../components/RollingNumber';
 import { rollNumber } from '../../components/rollFormat';
 import { useTarget } from '../../hints/targets';
 import { MergeIcon } from '../art/MergeIcon';
+import { textWidth } from '../hud/barMetrics';
 import { usePulse, type PulseKey } from '../pop/feel';
 import { PopButton, usePopScale, type PressPoint } from '../pop/PopButton';
 import { Flag, Plate } from '../pop/PopPanel';
@@ -26,6 +27,7 @@ import { Body, DISPLAY, PopText, displayWidth } from '../pop/PopText';
 import { EDGE, POP, fade, type Tone } from '../pop/tokens';
 import { S } from '../strings';
 import { useStonesMoney } from './money';
+import { MONEY_PAD, TILE_PAD, moneyLine } from './views';
 
 // ----------------------------------------------------------------------------- header pills
 
@@ -183,13 +185,23 @@ export function Row({ icon, iconSize = 46, title, what, note, look = LOOKS.night
  * Moonstones can be bought, so under the button, on a line of its own, stands what the price is in
  * money ("about $0.37": the smallest pack's rate at the store's own price, ./money.ts), also while
  * the button is slate, and it ends the button's accessibility label. Nothing while the store has
- * not given that price. Used by the Shop's tiles and rows and by the stall's and the ticket's sheets.
+ * not given that price. The line is fitted to the button's width (./views.ts `moneyLine`): a long
+ * amount in a narrow tile ("TZS 9,900.00" on a 360 pt phone at a large font scale) shrinks, or
+ * takes a third row; it is never cut with dots. Used by the Shop's tiles and rows and by the
+ * stall's and the ticket's sheets.
  */
 export function StoneButton({ stones, can, enabled = true, onSpend, onShort, size = 'sm', label }: { stones: number; can: boolean; enabled?: boolean; onSpend: (at: PressPoint) => void; onShort: () => void; size?: 'sm' | 'md'; label?: string }) {
   const [armed, setArmed] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const k = usePopScale();
   const money = useStonesMoney(stones);
+  // The button's own width, measured: the money line under it is fitted to it.
+  const [room, setRoom] = useState(0);
+  const onRoom = (e: LayoutChangeEvent) => {
+    const w = Math.floor(e.nativeEvent.layout.width);
+    if (w !== room) setRoom(w);
+  };
+  const line = money ? moneyLine(money, room, k, (text, font) => textWidth(text, font, true)) : null;
   useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
   const press = (at: PressPoint) => {
     if (!armed) {
@@ -205,7 +217,7 @@ export function StoneButton({ stones, can, enabled = true, onSpend, onShort, siz
   const price = { icon: 'art:moonstone', text: String(stones) };
   const says = money ? S.shop.stonesPriceAbout(stones, money) : S.shop.stonesPrice(stones);
   return (
-    <View style={styles.stone}>
+    <View style={styles.stone} onLayout={onRoom}>
       {!enabled ? (
         <PopButton size={size} tone="slate" enabled={false} label={label ?? ''} price={price} onPress={() => {}} accessibilityLabel={says} />
       ) : !can ? (
@@ -215,12 +227,12 @@ export function StoneButton({ stones, can, enabled = true, onSpend, onShort, siz
       ) : (
         <PopButton size={size} tone="plum" label={label ?? ''} price={price} onPress={press} accessibilityLabel={says} />
       )}
-      {money ? (
+      {line ? (
         // Said by the button's own label: hidden from a screen reader here, so it is not read twice.
         <View style={styles.money} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          {/* Held to a slightly larger size at large font scales: on one line under a small tile's button (a longer currency wraps to two). */}
-          <Body size={Math.round(10.5 * Math.min(1.1, k) * 2) / 2} color={POP.paper} strong center lines={2}>
-            {S.shop.about(money)}
+          {/* Held to a slightly larger size at large font scales, and fitted: "about" over an amount that never wraps, whole. */}
+          <Body size={line.font} color={POP.paper} strong center lines={line.rows}>
+            {line.text}
           </Body>
         </View>
       ) : null}
@@ -285,13 +297,13 @@ const styles = StyleSheet.create({
   offerFoot: { marginTop: 10, marginLeft: 6 },
   offerFlag: { position: 'absolute', left: 8, top: 6 },
   // The face fills its plate: a tile whose neighbour is taller (a line under its button) stays one piece over its lip.
-  tileInner: { flexGrow: 1, paddingHorizontal: 8, paddingTop: 10, paddingBottom: 9, alignItems: 'stretch', gap: 5 },
+  tileInner: { flexGrow: 1, paddingHorizontal: TILE_PAD, paddingTop: 10, paddingBottom: 9, alignItems: 'stretch', gap: 5 },
   tileDense: { paddingTop: 7, paddingBottom: 7, gap: 3 },
   tileArt: { alignItems: 'center', justifyContent: 'center' },
   tileFlag: { position: 'absolute', left: 5, top: 5 },
   stone: { alignSelf: 'stretch', gap: 3 },
   // A darker strip, so the line reads on any card's face.
-  money: { alignSelf: 'center', maxWidth: '100%', paddingHorizontal: 4, paddingVertical: 1, borderRadius: 8, backgroundColor: fade(POP.ink, 0.3) },
+  money: { alignSelf: 'center', maxWidth: '100%', paddingHorizontal: MONEY_PAD, paddingVertical: 1, borderRadius: 8, backgroundColor: fade(POP.ink, 0.3) },
   toast: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 50 },
   toastPlate: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingVertical: 6, borderRadius: 22, backgroundColor: fade(POP.nightDeep, 0.94), borderWidth: EDGE, borderColor: POP.ink },
 });

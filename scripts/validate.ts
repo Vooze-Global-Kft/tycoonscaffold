@@ -28,16 +28,20 @@
  * write, banned words (scripts/lib/checks.ts) and "Idle ... Tycoon" titles are errors.
  *
  * What a game hands to the consoles besides its listing (docs/design/market-round2.md section 6 and
- * 7.1; scripts/lib/storeChecks.ts): for every game, warnings that become errors with --release: the
- * app's review notes over 4,000 bytes between the two rules of store/REVIEW-NOTES.md, no support
- * address (`store.supportUrl`) for a game that sells, and, for a game that sells a product its mode
- * grants by transaction id, no store-build run of the version on both stores in store/releases.json
- * `storeRuns`. For a game that has a store/console.json (the consoles' name, description and review
- * note of each product): errors when a product has no entry, an entry names no product or a length
- * is over the console's; a review picture not taken yet is a warning, never an error. For a merge
- * game: errors when fingerprint.json's `meta_systems` and the block disagree about "loyalty-card" or
- * "moon-pack", when a store text breaks the word rules of 7.2, or when the listing prints what
- * section 6 says it never does.
+ * 7.1; scripts/lib/storeChecks.ts): for every game, warnings that become errors with --release
+ * (`releaseOnlyProblems`, one list): the app's review notes over 4,000 bytes between the two rules of
+ * store/REVIEW-NOTES.md; for a game that sells, no support address (`store.supportUrl`) or one that
+ * is not an https address on a real host (a mail address, http, localhost, example.*); for a game
+ * that sells a product its mode grants by transaction id, no store-build run of the version on both
+ * stores in store/releases.json `storeRuns` (a line dated after today is refused and does not count);
+ * and, for a game that has a store/console.json, an App Review picture of a product
+ * (store/iap/<productId>.png) that is not taken yet. For a game that has a store/console.json (the
+ * consoles' name, description and review note of each product): errors on every run when a product
+ * has no entry, an entry names no product or a length is over the console's. For a merge game: errors
+ * when fingerprint.json's `meta_systems` and the block disagree about "loyalty-card" or "moon-pack",
+ * when a store text breaks the word rules of 7.2, or when the listing (its description and its
+ * subtitle, short description, promotional text and release notes) prints what section 6 says it
+ * never does.
  */
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -51,7 +55,7 @@ import { GameConfigSchema, type GameConfig } from '../src/config/schema';
 import { args } from './lib/cli';
 import { economyTableClash, storeTextProblems, textSimilarity } from './lib/checks';
 import { comparePair, formatPair, gameFacts, pairFailures, promotionalTextOf, tableStrings, type AudioScore, type ReleasesFile } from './lib/fingerprint';
-import { consoleEntries, consolePicturesMissing, consoleProblems, declaredSystemProblems, listingNeverPrints, mergeSells, reviewNotesProblems, storeRunProblems, supportProblems, wordRuleProblems } from './lib/storeChecks';
+import { consoleEntries, consoleProblems, declaredSystemProblems, latestDayAnywhere, listingNeverPrints, mergeSells, releaseOnlyProblems, wordRuleProblems } from './lib/storeChecks';
 import { storeFiles } from './sync';
 
 const games = require('./lib/games.js');
@@ -612,32 +616,45 @@ for (const id of ids) {
   // --- what the game hands to the stores' consoles besides its listing (docs/design/market-round2.md section 6 and
   // 7.1; the checks are scripts/lib/storeChecks.ts, tested there) ---
   const storeDir = path.join(games.gameDir(id), 'store');
-  // console.json (any game may have one): the consoles' texts of every product. Its faults are errors; a review
-  // picture that is not taken yet is a warning, also at a release (the pictures are taken last).
+  // console.json (any game may have one): the consoles' texts of every product. Its faults are errors on every run.
   let consoleFile: unknown = null;
   if (fs.existsSync(path.join(storeDir, 'console.json'))) {
     try {
       consoleFile = JSON.parse(fs.readFileSync(path.join(storeDir, 'console.json'), 'utf8'));
       problems.push(...consoleProblems(consoleFile, g.monetization.iap.products, id));
-      warnings.push(...consolePicturesMissing(consoleFile, (rel) => fs.existsSync(path.join(games.ROOT, rel))));
     } catch (e) {
       problems.push(`store/console.json: ${(e as Error).message}`);
     }
   }
-  // For every game, a warning that a release refuses: the app's review notes fit the console's field (4,000 bytes
-  // between the two rules of REVIEW-NOTES.md), and a game that sells has a support address.
+  // For every game, warnings that a release refuses, in one list (`releaseOnlyProblems`): an App Review picture a
+  // console.json names that is not taken yet (the pictures are taken last, and App Store Connect asks for one a
+  // product at a submission); the app's review notes over the console's field (4,000 bytes between the two rules of
+  // REVIEW-NOTES.md); a game that sells without a support address, or with one that is not an https address on a real
+  // host; and 7.1: a game that sells a product its mode grants by transaction id without the store-build run of its
+  // version on both stores in releases.json `storeRuns` (a line dated after today is refused: it says what was done).
   const reviewNotes = path.join(storeDir, 'REVIEW-NOTES.md');
-  if (fs.existsSync(reviewNotes)) (release ? problems : warnings).push(...reviewNotesProblems(fs.readFileSync(reviewNotes, 'utf8')));
-  (release ? problems : warnings).push(...supportProblems(g.store, g.monetization.iap.products));
-  // 7.1: a game that sells a product its mode grants by transaction id has the store-build run of its version on
-  // both stores in releases.json `storeRuns`: a release is refused without it, and every other run says so.
-  (release ? problems : warnings).push(...storeRunProblems(releases, g.monetization.iap.products, g.app.version));
-  // 7.2 and section 6: the word rules over a merge game's store texts (the listing's paragraphs, the console entries
-  // and the product rows of its Moon Pack and its Moon Card), and what its listing never prints.
+  (release ? problems : warnings).push(
+    ...releaseOnlyProblems({
+      store: g.store,
+      products: g.monetization.iap.products,
+      version: g.app.version,
+      releases,
+      consoleFile,
+      reviewNotes: fs.existsSync(reviewNotes) ? fs.readFileSync(reviewNotes, 'utf8') : null,
+      exists: (rel) => fs.existsSync(path.join(games.ROOT, rel)),
+      today: latestDayAnywhere(Date.now()),
+    }),
+  );
+  // 7.2 and section 6: the word rules over a merge game's store texts (the listing's paragraphs and its other texts,
+  // the console entries and the product rows of its Moon Pack and its Moon Card), and what its listing never prints,
+  // in its description or in any of those other texts.
   if (mergeBlockSells) {
     const otherTexts = { subtitle: g.store.subtitle, 'short description': g.store.shortDescription, 'promotional text': promotionalTextOf(g, rawStore), 'release notes': releases?.releaseNotes?.[g.app.version] };
-    problems.push(...wordRuleProblems({ description: g.store.description, otherTexts, console: consoleEntries(consoleFile), products: g.monetization.iap.products, moonPackId: mergeBlockSells.moonPackId, moonCardId: mergeBlockSells.moonCardId }));
-    if (mergeBlockSells.cardRewards > 0 || mergeBlockSells.moonPackSold) problems.push(...listingNeverPrints(g.store.description, mergeBlockSells.moonPackStart));
+    const consoleTexts = consoleEntries(consoleFile);
+    problems.push(...wordRuleProblems({ description: g.store.description, otherTexts, console: consoleTexts, products: g.monetization.iap.products, moonPackId: mergeBlockSells.moonPackId, moonCardId: mergeBlockSells.moonCardId }));
+    // The sold packs by the names a text can call them: the product's title and the console's display name.
+    const packNames = g.monetization.iap.products.filter((p) => mergeBlockSells.packs.includes(p.id)).flatMap((p) => [p.title, consoleTexts[p.id]?.name ?? '']);
+    if (mergeBlockSells.cardRewards > 0 || mergeBlockSells.moonPackSold) problems.push(...listingNeverPrints(g.store.description, mergeBlockSells.moonPackStart, { otherTexts, packNames }));
   }
   (release ? problems : warnings).push(...staleScreenshots(id, g.mode));
   if (stale.length) problems.push(`store files out of date with game.json (run npm run sync): ${stale.map(([rel]) => path.relative(path.join('games', id), rel)).join(', ')}`);

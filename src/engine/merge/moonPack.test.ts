@@ -333,8 +333,9 @@ describe('saves (4.2, "Repair"; the whole of it: repairKept.test.ts)', () => {
     expect(load(load(g)).merge.moonPack).toEqual({ stones: 433, bought: 2 });
   });
 
-  it('an unreadable `bought` is 0; an unreadable `stones` is the start only while none was bought; always 0 to the cap', () => {
+  it('an unreadable `bought` is 0 while the saved ledger holds no Moon Pack; an unreadable `stones` is the start only while none was bought; always 0 to the cap', () => {
     const g = holding(433, 2);
+    expect(g.merge.paid.ledger).toEqual([]);
     expect(load(g, (raw) => ((raw.merge.moonPack as Record<string, unknown>).bought = 'two')).merge.moonPack).toEqual({ stones: 433, bought: 0 });
     // Never a refill of one that was bought.
     expect(load(g, (raw) => ((raw.merge.moonPack as Record<string, unknown>).stones = null)).merge.moonPack).toEqual({ stones: 0, bought: 2 });
@@ -346,6 +347,25 @@ describe('saves (4.2, "Repair"; the whole of it: repairKept.test.ts)', () => {
     expect(broken.merge.moonPack).toEqual({ stones: 200, bought: 0 });
     expect(broken.merge.board).toEqual(load(g).merge.board);
     expect(fixtureProblems(cfg, broken, { afterPlay: true })).toEqual([]);
+  });
+
+  it('with a Moon Pack in the saved ledger an unreadable `bought` is their number, and a block that says nothing is an empty one that was bought: never a first one again', () => {
+    // The first Moon Pack, grown to 300, is bought: 300 given, an empty one, one bought, one entry in the ledger.
+    let g = holding(300);
+    g = R.quotePaid(cfg, g, cfg.merge.products.moonPack, FIXTURE_NOW, [], FIXTURE_NOW);
+    g = R.grantPaid(cfg, g, { productId: cfg.merge.products.moonPack, txId: 'tx-first', purchasedMs: FIXTURE_NOW + 1000, own: { atMs: FIXTURE_NOW } });
+    expect([g.merge.moonPack, g.merge.paid.ledger.map((e) => e.txId)]).toEqual([{ stones: 0, bought: 1 }, ['tx-first']]);
+    for (let i = 0; i < 40; i++) g = R.moonPackTicket(cfg, g, { gold: false });
+    expect(g.merge.moonPack).toEqual({ stones: 40, bought: 1 });
+    expect(load(g, (raw) => ((raw.merge.moonPack as Record<string, unknown>).bought = 'one')).merge.moonPack).toEqual({ stones: 40, bought: 1 });
+    expect(load(g, (raw) => (raw.merge.moonPack = { stones: null, bought: null })).merge.moonPack).toEqual({ stones: 0, bought: 1 });
+    for (const lost of ['x', null, 7, [200]]) {
+      const back = load(g, (raw) => (raw.merge.moonPack = lost));
+      expect(back.merge.moonPack, JSON.stringify(lost)).toEqual({ stones: 0, bought: 1 });
+      expect(R.moonPackView(cfg, back), JSON.stringify(lost)).toMatchObject({ stones: 0, first: false, forSale: false });
+      expect(fixtureProblems(cfg, back, { afterPlay: true })).toEqual([]);
+    }
+    expect(load(g, (raw) => delete raw.merge.moonPack).merge.moonPack).toEqual({ stones: 0, bought: 1 });
   });
 
   it('a save whose board cannot be used keeps it: it has started whatever the new count says', () => {

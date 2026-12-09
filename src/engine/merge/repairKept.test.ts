@@ -37,7 +37,7 @@ const load = (raw: unknown, c: R.MergeConfig = cfg) => E.reconcileState(c, raw a
 const reconcile = (g: R.MergeGame, raw: unknown, c: R.MergeConfig = cfg) => mergeEngineMode.reconcile(c, { ...baseGameState(FIXTURE_NOW), gems: g.gems, stats: { ...baseGameState(FIXTURE_NOW).stats, playSeconds: g.stats.playSeconds } }, raw) as R.MergeGame;
 
 const quote = (id: string, product: string, what: R.PaidWhat, state: R.PendingQuote['state'], known: string[], extra: Partial<R.PendingQuote> = {}): R.PendingQuote => ({ id, product, atMs: FIXTURE_NOW - 5 * HOUR, askedMs: FIXTURE_NOW - 5 * HOUR - 1234, known, state, wait: null, told: false, what, ...extra });
-const entry = (txId: string, product: string, quoteId: string, what: R.PaidWhat, gave: Partial<R.PaidGave>, extra: Partial<R.PaidEntry> = {}): R.PaidEntry => ({ txId, product, quote: quoteId, what, purchasedMs: FIXTURE_NOW - 30 * HOUR, gave: { stones: 0, sparks: 0, card: null, banked: false, readyStones: 0, readySparks: 0, ...gave }, seen: true, ...extra });
+const entry = (txId: string, product: string, quoteId: string, what: R.PaidWhat, gave: Partial<R.PaidGave>, extra: Partial<R.PaidEntry> = {}): R.PaidEntry => ({ txId, product, quote: quoteId, what, purchasedMs: FIXTURE_NOW - 30 * HOUR, gave: { stones: 0, sparks: 0, card: null, banked: false, readyStones: 0, readySparks: 0, ...gave }, seen: true, late: false, ...extra });
 
 /**
  * A late game with something in every field of the three blocks: every kind of quote in every state, every kind of ledger
@@ -55,8 +55,8 @@ function rich(): R.MergeGame {
     ],
     ledger: [
       entry('tx-a', P.packs[0], 'q1', { kind: 'pack', stones: 80 }, { stones: 80 }),
-      entry('tx-b', P.moonPack, 'q2', { kind: 'moonPack', shown: 412 }, { stones: 412 }, { seen: false }),
-      entry('tx-c', P.moonCard, 'q4', { kind: 'moonCard', card: 1 }, { stones: 1200, sparks: 15, card: 1 }, { seen: false, purchasedMs: null }),
+      entry('tx-b', P.moonPack, 'q2', { kind: 'moonPack', shown: 412 }, { stones: 412 }, { seen: false, late: true }),
+      entry('tx-c', P.moonCard, 'q4', { kind: 'moonCard', card: 1 }, { stones: 1200, sparks: 15, card: 1 }, { seen: false, late: true, purchasedMs: null }),
       entry('tx-d', P.moonCard, 'q7', { kind: 'moonCard', card: 3 }, { banked: true }),
       entry('tx-e', P.moonCard, 'q8', { kind: 'moonCard', card: 3 }, { card: 3, readyStones: 405, readySparks: 4 }),
     ],
@@ -193,13 +193,16 @@ describe('junk in a block is repaired by its own rule, without touching the boar
       expect(broken((m) => (m.card.banked = j), ['card']).merge.card, `banked = ${tag}`).toEqual({ ...g.merge.card, banked: sane(0, 0, 99) });
       // The Moon Card: unreadable, the Moon side was claimed from (9 rewards), so the card has it.
       expect(broken((m) => (m.card.moon = j), ['card']).merge.card, `moon = ${tag}`).toEqual(g.merge.card);
-      // A claim counter: inside the rewards reached; unreadable, all of them (never 0: a reward is not paid twice); the Moon side never ahead of the free side.
+      // A claim counter: inside the rewards reached; unreadable, all of them (never 0: a reward is not paid twice). The Moon side is never ahead of
+      // the free side, and it is the free counter that gives way: one read below the Moon one (9) is raised to it, the Moon one never lowered to it.
       const free = typeof j === 'number' && Number.isFinite(j) && j >= 0 ? Math.min(15, Math.floor(j)) : 15;
-      expect(broken((m) => (m.card.claimedFree = j), ['card']).merge.card, `claimedFree = ${tag}`).toEqual({ ...g.merge.card, claimedFree: free, claimedMoon: Math.min(9, free) });
-      const moon = typeof j === 'number' && Number.isFinite(j) && j >= 0 ? Math.min(12, Math.floor(j)) : 12;
-      expect(broken((m) => (m.card.claimedMoon = j), ['card']).merge.card, `claimedMoon = ${tag}`).toEqual({ ...g.merge.card, claimedMoon: moon });
-      // The whole block gone: a new card with the number the purchases name (and merge.paid, the card quote of card 2 among it, as it was).
-      if (j === null || typeof j !== 'object' || Array.isArray(j)) expect(broken((m) => (m.card = j), ['card']).merge.card, `card = ${tag}`).toEqual({ ...R.NEW_CARD, n: 3 });
+      expect(broken((m) => (m.card.claimedFree = j), ['card']).merge.card, `claimedFree = ${tag}`).toEqual({ ...g.merge.card, claimedFree: Math.max(free, 9), claimedMoon: 9 });
+      // The Moon counter: unreadable, everything the free side claimed (12); read above the free one, the free one is raised to it, inside the 15 reached.
+      const moon = typeof j === 'number' && Number.isFinite(j) && j >= 0 ? Math.min(15, Math.floor(j)) : 12;
+      expect(broken((m) => (m.card.claimedMoon = j), ['card']).merge.card, `claimedMoon = ${tag}`).toEqual({ ...g.merge.card, claimedFree: Math.max(12, moon), claimedMoon: moon });
+      // The whole block gone: a new card with the number the purchases name and the Moon Card they say went onto it (tx-e went onto card 3);
+      // merge.paid, the card quote of card 2 among it, as it was.
+      if (j === null || typeof j !== 'object' || Array.isArray(j)) expect(broken((m) => (m.card = j), ['card']).merge.card, `card = ${tag}`).toEqual({ ...R.NEW_CARD, n: 3, moon: true });
     }
     // 1e308 marks or banked Moon Cards are no endless row of full cards.
     const huge = broken((m) => Object.assign(m.card, { marks: 1e308, banked: 1e308, n: 1e308 }), ['card']);
@@ -219,13 +222,41 @@ describe('junk in a block is repaired by its own rule, without touching the boar
     // Both counters unreadable on a card with marks: everything reached counts as claimed, on the side the card holds.
     expect(broken((m) => Object.assign(m.card, { claimedFree: 'x', claimedMoon: 'x' }), ['card']).merge.card).toEqual({ ...g.merge.card, claimedFree: 15, claimedMoon: 15 });
     expect(broken((m) => Object.assign(m.card, { moon: false, claimedFree: 'x', claimedMoon: 'x' }), ['card']).merge.card).toEqual({ ...g.merge.card, moon: false, claimedFree: 15, claimedMoon: 0 });
+    // Two readable counters that contradict each other, every pair there is on this card: the Moon side is never ahead, never lowered below what
+    // the save says it claimed unless the marks do not reach that far, and the Claim after the repair pays nothing of the Moon side a second time.
+    const side = (from: number, to: number) => cfg.merge.shop.card.tiers.slice(from, to).reduce((sum, x) => [sum[0] + x.moon.stones, sum[1] + x.moon.sparks], [0, 0]);
+    for (let savedFree = 0; savedFree <= 16; savedFree++) {
+      for (let savedMoon = 0; savedMoon <= 16; savedMoon++) {
+        const tag = `free ${savedFree}, Moon ${savedMoon}`;
+        const back = broken((m) => Object.assign(m.card, { claimedFree: savedFree, claimedMoon: savedMoon }), ['card']);
+        const { claimedFree, claimedMoon } = back.merge.card;
+        expect(claimedMoon, tag).toBe(Math.min(savedMoon, 15));
+        expect(claimedFree, tag).toBe(Math.min(Math.max(savedFree, savedMoon), 15));
+        const v = R.cardView(cfg, back);
+        expect([v.claimFree, v.claimMoon], tag).toEqual([15 - claimedFree, 15 - claimedMoon]);
+        // What a Claim now pays on the Moon side is the rewards above the saved Moon counter: none of those it says were claimed.
+        const ev: R.MergeEvent[] = [];
+        const after = R.claimCard(cfg, back, ev);
+        expect([after.merge.mstats.stones.moon - back.merge.mstats.stones.moon, after.merge.card.claimedMoon], tag).toEqual([side(Math.min(savedMoon, 15), 15)[0], 15]);
+      }
+    }
+    // The reviewer's case (R4): 600 marks reach 12 rewards, both sides claimed to 12, the free counter damaged down to 5. It reads back 12 and 12,
+    // and a Claim is refused (the same object): before, the Moon counter was lowered to 5 and rewards 6 to 12 of the Moon side were paid again.
+    const twelve = reconcile(g, (() => { const raw = copy(g); Object.assign(raw.merge.card, { marks: 600, claimedFree: 5, claimedMoon: 12 }); return raw; })());
+    expect(twelve.merge.card).toMatchObject({ marks: 600, moon: true, claimedFree: 12, claimedMoon: 12 });
+    expect(R.cardView(cfg, twelve)).toMatchObject({ claimFree: 0, claimMoon: 0, claimStones: 0, claimSparks: 0 });
+    expect(R.claimCard(cfg, twelve)).toBe(twelve);
+    // Without its Moon Card the Moon counter says nothing: the free counter stays what the save says.
+    expect(broken((m) => Object.assign(m.card, { moon: false, claimedFree: 5, claimedMoon: 12 }), ['card']).merge.card).toEqual({ ...g.merge.card, moon: false, claimedFree: 5, claimedMoon: 0 });
     // A game without a card keeps no claim.
     const off = reconcile(g, copy(g), plain);
     expect(off.merge.card).toEqual({ ...g.merge.card, claimedFree: 0, claimedMoon: 0 });
     expect(fixtureProblems(plain, off, { afterPlay: true })).toEqual([]);
   });
 
-  it('the Moon Pack (4.2): an unreadable `bought` is 0; an unreadable `stones` is the start only while none was bought, else 0; always 0 to the cap', () => {
+  it('the Moon Pack (4.2): an unreadable `bought` is the number of Moon Packs the saved ledger holds, 0 when the ledger cannot say; an unreadable `stones` is the start only while none was bought, else 0; always 0 to the cap', () => {
+    // The rich save: 345 in it, 4 bought, and ONE Moon Pack in its ledger (tx-b).
+    expect(g.merge.paid.ledger.filter((e) => e.product === P.moonPack).map((e) => e.txId)).toEqual(['tx-b']);
     for (const j of JUNK) {
       const tag = JSON.stringify(j) ?? String(j);
       const finite = typeof j === 'number' && Number.isFinite(j);
@@ -233,14 +264,113 @@ describe('junk in a block is repaired by its own rule, without touching the boar
       expect(broken((m) => (m.moonPack.stones = j), ['moonPack']).merge.moonPack, `stones = ${tag}`).toEqual({ stones: finite ? Math.min(600, Math.max(0, Math.floor(j as number))) : 0, bought: 4 });
       // On a first one: the start.
       expect(broken((m) => (m.moonPack = { stones: j, bought: 0 }), ['moonPack']).merge.moonPack, `first, stones = ${tag}`).toEqual({ stones: finite ? Math.min(600, Math.max(0, Math.floor(j as number))) : 200, bought: 0 });
-      const bought = finite && (j as number) >= 0 && (j as number) <= R.COUNT_MAX ? Math.floor(j as number) : 0;
+      // `bought` unreadable: what the purchases say, one Moon Pack (never 0 while the ledger holds one: 0 would make it a first one again).
+      const bought = finite && (j as number) >= 0 && (j as number) <= R.COUNT_MAX ? Math.floor(j as number) : 1;
       expect(broken((m) => (m.moonPack.bought = j), ['moonPack']).merge.moonPack, `bought = ${tag}`).toEqual({ stones: 345, bought });
-      // Both unreadable: a first one.
-      expect(broken((m) => (m.moonPack = { stones: 'x', bought: j }), ['moonPack']).merge.moonPack.stones, `bought = ${tag}, stones unreadable`).toBe(bought === 0 ? 200 : 0);
-      if (j === null || typeof j !== 'object' || Array.isArray(j)) expect(broken((m) => (m.moonPack = j), ['moonPack']).merge.moonPack, `moonPack = ${tag}`).toEqual({ stones: 200, bought: 0 });
+      // Both unreadable, and the whole block gone: an empty one that was bought, never the start contents again.
+      expect(broken((m) => (m.moonPack = { stones: 'x', bought: j }), ['moonPack']).merge.moonPack, `bought = ${tag}, stones unreadable`).toEqual({ stones: 0, bought });
+      if (j === null || typeof j !== 'object' || Array.isArray(j)) expect(broken((m) => (m.moonPack = j), ['moonPack']).merge.moonPack, `moonPack = ${tag}`).toEqual({ stones: 0, bought: 1 });
     }
     // Above the cap (a cap is never lowered; a broken number): the cap.
     expect(broken((m) => (m.moonPack.stones = 601), ['moonPack']).merge.moonPack.stones).toBe(600);
+    // A ledger that cannot say (not a list, merge.paid gone or absent) and one that holds no Moon Pack: `bought` is 0 as before, and a block that
+    // says nothing is a first Moon Pack, as in a save from before this build.
+    const silent: ((m: Json) => void)[] = [(m) => (m.paid.ledger = 'x'), (m) => (m.paid = null), (m) => delete m.paid, (m) => (m.paid.ledger = m.paid.ledger.filter((e: Json) => e.product !== P.moonPack))];
+    const lost: [(m: Json) => void, R.MoonPackState][] = [
+      [(m) => (m.moonPack = null), { stones: 200, bought: 0 }],
+      [(m) => delete m.moonPack, { stones: 200, bought: 0 }],
+      [(m) => (m.moonPack = { stones: 'x', bought: 'x' }), { stones: 200, bought: 0 }],
+      [(m) => (m.moonPack.bought = 'x'), { stones: 345, bought: 0 }],
+    ];
+    for (const quiet of silent) {
+      for (const [lose, want] of lost) {
+        const raw = copy(g);
+        quiet(raw.merge);
+        lose(raw.merge);
+        const back = reconcile(g, raw);
+        expect(back.merge.moonPack, `${quiet} / ${lose}`).toEqual(want);
+        expect(fixtureProblems(cfg, back, { afterPlay: true }), `${quiet} / ${lose}`).toEqual([]);
+      }
+    }
+    // A readable `bought` is the block's own word, whatever the ledger holds.
+    expect(broken((m) => (m.moonPack.bought = 0), ['moonPack']).merge.moonPack).toEqual({ stones: 345, bought: 0 });
+  });
+
+  it('the Moon Packs the saved ledger holds are counted as the ledger is read: entries with an id, each id once, told by their product, else by what they say they are', () => {
+    const count = (ledger: unknown) => R.readMoonPack(cfg, null, { ledger }).bought;
+    const mp = (txId: unknown, more: Json = {}) => ({ txId, product: P.moonPack, what: { kind: 'moonPack', shown: 300 }, gave: { stones: 300 }, ...more });
+    expect(count([])).toBe(0);
+    expect(count([mp('a'), mp('b'), mp('c')])).toBe(3);
+    expect(count([mp('a'), mp('a'), mp('b')]), 'one id twice is one purchase').toBe(2);
+    expect(count([mp(''), mp(7), mp(null), null, 7, 'x', [], {}]), 'no id, no entry').toBe(0);
+    // The product says what it is; only when it cannot be read does the entry's own `what`.
+    expect(count([mp('a', { product: P.packs[0] }), mp('b', { product: P.moonCard }), mp('c', { product: 7 }), mp('d', { product: 'no_such_product' }), mp('e', { product: 7, what: { kind: 'pack' } }), mp('f', { product: 7, what: null })])).toBe(2);
+    // Of two entries with one id the first is the entry (as the ledger's own reader keeps it).
+    expect(count([mp('a', { product: P.packs[0] }), mp('a')])).toBe(0);
+    for (const j of JUNK) if (!Array.isArray(j)) expect(R.readMoonPack(cfg, null, { ledger: j }), JSON.stringify(j) ?? String(j)).toEqual({ stones: 200, bought: 0 });
+    for (const j of JUNK) expect(R.readMoonPack(cfg, null, j), JSON.stringify(j) ?? String(j)).toEqual({ stones: 200, bought: 0 });
+    // A block that says nothing with purchases that say some: an empty Moon Pack with their count. With none: the first one.
+    expect(R.readMoonPack(cfg, 'x', { ledger: [mp('a'), mp('b')] })).toEqual({ stones: 0, bought: 2 });
+    expect(R.readMoonPack(cfg, undefined, { ledger: [mp('a', { product: P.packs[1] })] })).toEqual({ stones: 200, bought: 0 });
+  });
+
+  it('a first Moon Pack that was bought is not a first one again when its block is lost (its start contents are handed out once)', () => {
+    // A game whose first Moon Pack (200 at the start) grew to 300 and was bought: 300 given, an empty one, one bought.
+    const T0 = FIXTURE_NOW;
+    let x = mergeFixtures(cfg).festivalNear;
+    x = { ...x, merge: { ...x.merge, moonPack: { stones: 300, bought: 0 }, paid: { pending: [], ledger: [], n: 0 } } };
+    x = R.quotePaid(cfg, x, P.moonPack, T0, [], T0);
+    x = R.grantPaid(cfg, x, { productId: P.moonPack, txId: 'tx-first-pack', purchasedMs: T0 + 1000, own: { atMs: T0 } });
+    expect(x.merge.moonPack).toEqual({ stones: 0, bought: 1 });
+    expect(R.moonPackView(cfg, x)).toMatchObject({ stones: 0, first: false, forSale: false });
+    for (const lose of [(m: Json) => (m.moonPack = null), (m: Json) => delete m.moonPack, (m: Json) => (m.moonPack = 'x'), (m: Json) => (m.moonPack = {}), (m: Json) => (m.moonPack = { stones: null, bought: null })]) {
+      const raw = copy(x);
+      lose(raw.merge);
+      const back = reconcile(x, raw);
+      expect(back.merge.moonPack, lose.toString()).toEqual({ stones: 0, bought: 1 });
+      expect(R.moonPackView(cfg, back), lose.toString()).toMatchObject({ stones: 0, first: false, forSale: false });
+      expect(back.merge.paid, lose.toString()).toEqual(x.merge.paid);
+      expect(fixtureProblems(cfg, back, { afterPlay: true }), lose.toString()).toEqual([]);
+    }
+  });
+
+  it('a card block that says nothing keeps the Moon Card the purchases say went onto this card, as a block of unreadable fields does (R5)', () => {
+    const T0 = FIXTURE_NOW;
+    const base = mergeFixtures(cfg).festivalNear;
+    const start = (card: R.CardState): R.MergeGame => ({ ...base, merge: { ...base.merge, card, paid: { pending: [], ledger: [], n: 0 } } });
+    // Card 1 with 510 marks; its Moon Card is bought and goes onto it.
+    let x = start({ ...R.NEW_CARD, marks: 510 });
+    x = R.quotePaid(cfg, x, P.moonCard, T0, [], T0);
+    x = R.grantPaid(cfg, x, { productId: P.moonCard, txId: 'tx-moon-card', purchasedMs: T0 + 1000, own: { atMs: T0 } });
+    expect(x.merge.card).toMatchObject({ n: 1, moon: true });
+    expect(x.merge.paid.ledger[0].gave).toMatchObject({ card: 1, banked: false, stones: 0, sparks: 0 });
+    const shapes: [string, (m: Json) => void][] = [['{}', (m) => (m.card = {})], ['null', (m) => (m.card = null)], ['missing', (m) => delete m.card], ['a string', (m) => (m.card = 'x')], ['a list', (m) => (m.card = [1])], ['unreadable fields', (m) => (m.card = { n: 'x', marks: 'x', moon: 'x', banked: 'x', claimedFree: 'x', claimedMoon: 'x' })]];
+    for (const [name, lose] of shapes) {
+      const raw = copy(x);
+      lose(raw.merge);
+      const back = reconcile(x, raw);
+      expect(back.merge.card, name).toEqual({ ...R.NEW_CARD, n: 1, moon: true });
+      expect(back.merge.paid, name).toEqual(x.merge.paid);
+      expect(R.cardView(cfg, back), name).toMatchObject({ started: true, moon: true });
+      expect(fixtureProblems(cfg, back, { afterPlay: true }), name).toEqual([]);
+    }
+    // A Moon Card that did not go ONTO the card the purchases name is not that card's: one kept for the next card, one paid at once for
+    // a card that was left, one that went onto an earlier card than the highest a purchase names.
+    const others: [string, (m: Json) => void, R.CardState][] = [
+      ['kept for the next card', (m) => Object.assign(m.paid.ledger[0].gave, { banked: true }), { ...R.NEW_CARD, n: 1 }],
+      ['paid at once', (m) => Object.assign(m.paid.ledger[0].gave, { stones: 1200, sparks: 15 }), { ...R.NEW_CARD, n: 1 }],
+      ['an earlier card', (m) => m.paid.pending.push(quote('q2', P.moonCard, { kind: 'moonCard', card: 2 }, 'waiting', [])), { ...R.NEW_CARD, n: 2 }],
+      ['no ledger', (m) => (m.paid.ledger = 'x'), { ...R.NEW_CARD, n: 1 }],
+      ['no purchases at all', (m) => delete m.paid, R.NEW_CARD],
+    ];
+    for (const [name, change, want] of others) {
+      for (const lose of [(m: Json) => (m.card = null), (m: Json) => delete m.card]) {
+        const raw = copy(x);
+        change(raw.merge);
+        lose(raw.merge);
+        expect(reconcile(x, raw).merge.card, name).toEqual(want);
+      }
+    }
   });
 
   it('a quote: an unreadable state is old, wait null, told true, the times 0, the id a new one', () => {
@@ -345,7 +475,7 @@ describe('junk in a block is repaired by its own rule, without touching the boar
       if (typeof j === 'string' && j.length > 0) expect(tx(noId), `txId = ${tag}`).toEqual(['tx-a', j, 'tx-c', 'tx-d', 'tx-e']);
       else expect(tx(noId), `txId = ${tag}`).toEqual(['tx-a', 'tx-c', 'tx-d', 'tx-e']);
       // Any other field: the entry stays, with that field's default.
-      for (const key of ['product', 'quote', 'what', 'purchasedMs', 'gave', 'seen']) {
+      for (const key of ['product', 'quote', 'what', 'purchasedMs', 'gave', 'seen', 'late']) {
         const p = led(2, (e) => (e[key] = j));
         expect(tx(p), `${key} = ${tag}`).toEqual(['tx-a', 'tx-b', 'tx-c', 'tx-d', 'tx-e']);
         expect(p.pending.map((q) => q.id), `${key} = ${tag}`).toEqual(['q3', 'q5', 'q6', 'q9']);
@@ -365,6 +495,23 @@ describe('junk in a block is repaired by its own rule, without touching the boar
     }
     expect(broken((m) => (m.paid.ledger[2].seen = false), ['paid']).merge.paid.ledger[2].seen).toBe(false);
     expect(broken((m) => (m.paid.ledger[1].seen = true), ['paid']).merge.paid.ledger[1].seen).toBe(true);
+    // `late` (the receipt logs the purchase when it is closed) is what it says when it is a boolean. Missing or unreadable
+    // it is `!seen`: in a save from before the field an unseen entry is a later arrival not yet logged, a seen one was logged.
+    expect(g.merge.paid.ledger.map((e) => [e.txId, e.seen, e.late])).toEqual([['tx-a', true, false], ['tx-b', false, true], ['tx-c', false, true], ['tx-d', true, false], ['tx-e', true, false]]);
+    for (const j of JUNK) {
+      const tag = JSON.stringify(j) ?? String(j);
+      const want = (seen: boolean) => (typeof j === 'boolean' ? j : !seen);
+      expect(broken((m) => (m.paid.ledger[2].late = j), ['paid']).merge.paid.ledger[2].late, `late = ${tag} on an unseen entry`).toBe(want(false));
+      expect(broken((m) => (m.paid.ledger[0].late = j), ['paid']).merge.paid.ledger[0].late, `late = ${tag} on a seen entry`).toBe(want(true));
+    }
+    const beforeTheField = broken((m) => { for (const e of m.paid.ledger) delete e.late; }, ['paid']).merge.paid.ledger;
+    expect(beforeTheField.map((e) => [e.txId, e.seen, e.late])).toEqual([['tx-a', true, false], ['tx-b', false, true], ['tx-c', false, true], ['tx-d', true, false], ['tx-e', true, false]]);
+    // An unseen entry that says it is not late keeps that (a Buy whose screen had gone: the Buy logged it, its receipt only tells it) ...
+    expect(broken((m) => (m.paid.ledger[2].late = false), ['paid']).merge.paid.ledger[2]).toMatchObject({ seen: false, late: false });
+    // ... and a seen one that says it is late keeps that too (a later arrival whose receipt was closed).
+    expect(broken((m) => (m.paid.ledger[0].late = true), ['paid']).merge.paid.ledger[0]).toMatchObject({ seen: true, late: true });
+    // Neither mark readable: seen, and not late (no receipt for what cannot be read, and so nothing logged for it).
+    expect(broken((m) => Object.assign(m.paid.ledger[2], { seen: 'x', late: 'x' }), ['paid']).merge.paid.ledger[2]).toMatchObject({ seen: true, late: false });
     // A save from before the receipt kept what became ready: zeros, and everything else of the entry as it was.
     const older = broken((m) => { delete m.paid.ledger[4].gave.readyStones; delete m.paid.ledger[4].gave.readySparks; }, ['paid']).merge.paid.ledger[4];
     expect(older).toEqual({ ...g.merge.paid.ledger[4], gave: { ...g.merge.paid.ledger[4].gave, readyStones: 0, readySparks: 0 } });
@@ -467,24 +614,31 @@ describe('a save whose board cannot be used keeps all three, and a fault in one 
     for (const raw of [null, undefined, 42, 'x', {}, { merge: null }, { merge: 7 }, { merge: [1, 2] }]) expect(kept(reconcile(g, raw))).toEqual([R.NEW_CARD, { stones: 200, bought: 0 }, { pending: [], ledger: [], n: 0 }]);
   });
 
-  it('each block has its own guard: a reader that fails gives that block its new-game value and nothing else moves', () => {
+  it('each block has its own guard: a reader that fails gives that block its new-game value with what the saved purchases still say of it, and nothing else moves', () => {
     const clean = reconcile(g, copy(g));
     const trap = (o: object, key: string) => Object.defineProperty(o, key, { enumerable: true, get() { throw new Error(`${key} cannot be read`); } });
     // The card's reader fails.
     const a = copy(g);
     trap(a.merge.card, 'marks');
     const noCard = reconcile(g, a);
-    // A new card, numbered as the purchases name it (card 3), so that no quote is moved to another card.
-    expect(noCard.merge.card).toEqual({ ...R.NEW_CARD, n: 3 });
+    // A new card, numbered as the purchases name it (card 3), so that no quote is moved to another card, with the Moon Card they say went onto it (tx-e).
+    expect(noCard.merge.card).toEqual({ ...R.NEW_CARD, n: 3, moon: true });
     expect(noCard.merge.moonPack).toEqual(g.merge.moonPack);
     expect(noCard.merge.paid).toEqual(richLoaded(g));
     expect({ ...noCard.merge, card: clean.merge.card }).toEqual(clean.merge);
-    // The Moon Pack's.
+    // The Moon Pack's: an empty one that was bought as often as the ledger says (tx-b), never a first one with its start contents again.
     const b = copy(g);
     trap(b.merge.moonPack, 'bought');
     const noPack = reconcile(g, b);
-    expect(noPack.merge.moonPack).toEqual({ stones: 200, bought: 0 });
+    expect(noPack.merge.moonPack).toEqual({ stones: 0, bought: 1 });
     expect({ ...noPack.merge, moonPack: clean.merge.moonPack }).toEqual(clean.merge);
+    // With purchases that say nothing of either (no ledger), each is its new-game value.
+    const bare = copy(g);
+    trap(bare.merge.card, 'marks');
+    trap(bare.merge.moonPack, 'bought');
+    bare.merge.paid.ledger = 'x';
+    bare.merge.paid.pending = [];
+    expect([reconcile(g, bare).merge.card, reconcile(g, bare).merge.moonPack]).toEqual([R.NEW_CARD, { stones: 200, bought: 0 }]);
     // merge.paid's.
     const c = copy(g);
     trap(c.merge.paid.ledger[0], 'txId');
@@ -563,7 +717,7 @@ describe('at a load no sheet can be up (1.4, "At a load"): a quote saved `open` 
     const paid = R.grantPaid(cfg, back, { productId: handful, txId: 'tx-at-the-sheet', purchasedMs: FIXTURE_NOW - 5 * HOUR, own: null });
     expect(paid.gems).toBe(back.gems + 80);
     expect(paid.merge.paid.pending.map((q) => q.id)).toEqual(['q5', 'q6', 'q9']);
-    expect(paid.merge.paid.ledger[5]).toEqual({ txId: 'tx-at-the-sheet', product: handful, quote: 'q3', what: { kind: 'pack', stones: 80 }, purchasedMs: FIXTURE_NOW - 5 * HOUR, gave: { stones: 80, sparks: 0, card: null, banked: false, readyStones: 0, readySparks: 0 }, seen: false });
+    expect(paid.merge.paid.ledger[5]).toEqual({ txId: 'tx-at-the-sheet', product: handful, quote: 'q3', what: { kind: 'pack', stones: 80 }, purchasedMs: FIXTURE_NOW - 5 * HOUR, gave: { stones: 80, sparks: 0, card: null, banked: false, readyStones: 0, readySparks: 0 }, seen: false, late: true });
     expect(R.paidUnseen(cfg, paid).map((r) => r.txId)).toEqual(['tx-b', 'tx-c', 'tx-at-the-sheet']);
     expect(fixtureProblems(cfg, paid, { afterPlay: true })).toEqual([]);
     // What it knew at Buy, and a purchase the store dates before it was asked, are no more its own than before the load.

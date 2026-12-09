@@ -47,7 +47,7 @@ import { useStorePrices } from './money';
 import { CountPill, Holds, LOOKS, OfferCard, Rise, Row, StoneButton, Tile, type CardLook } from './parts';
 import { PriceButton, ShopScope, group, sz, useShop } from './scope';
 import { StonesTab } from './Stones';
-import { BUNDLE_PARTS, PCT_SHOWN_FROM, boostsView, bundleOffered, bundleSaving, cardLine, dailyView, pouchView, productOf, welcomeContents, type DailyView } from './views';
+import { BUNDLE_PARTS, GRID_GAP, PCT_SHOWN_FROM, SHOP_PAD, boostsView, bundleOffered, bundleSaving, cardLine, dailyView, pouchView, productOf, welcomeContents, type DailyView } from './views';
 
 // The Shop's shared values, its price button and its toasts live in ./scope.tsx (the Loyalty Card's screen uses them too).
 export { ShopScope, group } from './scope';
@@ -480,7 +480,7 @@ const styles = StyleSheet.create({
   chevron: { width: 11, height: 11, borderLeftWidth: 3, borderBottomWidth: 3, borderColor: POP.white, transform: [{ translateX: 2 }, { rotate: '45deg' }] },
   tabs: { flexDirection: 'row', gap: 6, paddingHorizontal: 10, paddingBottom: 8, borderBottomWidth: EDGE, borderBottomColor: POP.ink },
   tabBadge: { position: 'absolute', right: -2, top: -5 },
-  body: { paddingHorizontal: 12, paddingTop: 12, gap: 12 },
+  body: { paddingHorizontal: SHOP_PAD, paddingTop: 12, gap: 12 },
   daily: { padding: 12, gap: 10 },
   days: { flexDirection: 'row', gap: 4 },
   day: { flex: 1, alignItems: 'center', paddingVertical: 5, borderRadius: 10, backgroundColor: POP.well, borderWidth: 1.5, borderColor: POP.ink, gap: 1 },
@@ -495,7 +495,7 @@ const styles = StyleSheet.create({
   part: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: POP.gold, borderWidth: 1.5, borderColor: POP.ink },
   dotOwned: { backgroundColor: POP.jade },
-  grid: { flexDirection: 'row', gap: 8, alignItems: 'stretch' },
+  grid: { flexDirection: 'row', gap: GRID_GAP, alignItems: 'stretch' },
   sparkNote: { justifyContent: 'center', paddingHorizontal: 4 },
   restore: { gap: 7 },
 });

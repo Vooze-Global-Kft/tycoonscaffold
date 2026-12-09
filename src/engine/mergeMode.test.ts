@@ -173,7 +173,7 @@ describe('reconcile', () => {
     const selling = mergeSellingConfig();
     const f = mergeFixtures(selling);
     const moonCard = selling.merge.products.moonCard;
-    const entry = (txId: string, quote: string, card: number, gave: Partial<R.PaidGave>): R.PaidEntry => ({ txId, product: moonCard, quote, what: { kind: 'moonCard', card }, purchasedMs: null, gave: { stones: 0, sparks: 0, card: null, banked: false, readyStones: 0, readySparks: 0, ...gave }, seen: false });
+    const entry = (txId: string, quote: string, card: number, gave: Partial<R.PaidGave>): R.PaidEntry => ({ txId, product: moonCard, quote, what: { kind: 'moonCard', card }, purchasedMs: null, gave: { stones: 0, sparks: 0, card: null, banked: false, readyStones: 0, readySparks: 0, ...gave }, seen: false, late: true });
     const asked: R.PendingQuote = { id: 'q9', product: moonCard, atMs: FIXTURE_NOW, askedMs: FIXTURE_NOW, known: ['tx-card-1', 'tx-card-2', 'tx-card-3'], state: 'waiting', wait: 'pending', told: false, what: { kind: 'moonCard', card: 2 } };
     const late: R.MergeGame = {
       ...f.festivalNear,

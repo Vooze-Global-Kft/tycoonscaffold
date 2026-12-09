@@ -22,9 +22,12 @@ import night from '../../../../games/night-market/game.json';
 import type { IapProduct } from '../../../config/schema';
 import { mergeFixtures, mergeSellingConfig, mergeState, mergeTestConfig } from '../../../engine/fixtures/merge';
 import * as R from '../../../engine/merge';
+import type { BuyResult } from '../../../modes/merge/actions';
+import { moonBought } from '../card/views';
+import { textWidth } from '../hud/barMetrics';
 import { coins } from '../sheets/views';
 import { S } from '../strings';
-import { BUNDLE_PARTS, boostsView, bundleOffered, bundleSaving, cardLine, dailyView, grouped, listedPrices, moneyText, moonPackCard, packRows, paidIcon, pouchView, productOf, productRole, purchaseDate, purchaseRows, receiptBody, refPrice, standsQuietly, stonePacks, stonesMoney, welcomeContents, type PriceOf } from './views';
+import { MONEY_FONT, MONEY_FONT_MIN, MONEY_PAD, MONEY_SLACK, BUNDLE_PARTS, boostsView, bundleOffered, bundleSaving, buyTold, cardLine, dailyView, grouped, moneyLine, tileRoom, listedPrices, moneyText, moonPackCard, packRows, paidIcon, pouchView, productOf, productRole, purchaseDate, purchaseRows, receiptBody, refPrice, standsQuietly, stonePacks, stonesMoney, welcomeContents, type PriceOf } from './views';
 
 const base = mergeTestConfig();
 /** The test rules selling the shipped game's products at their listed prices. */
@@ -262,7 +265,7 @@ function unanswered(g: R.MergeGame, product: string, at = NOW): R.MergeGame {
   expect(quoted, `the rules quote ${product}`).not.toBe(g);
   return R.settlePaid(sell, quoted, 'pending', { product, atMs: at });
 }
-/** The store delivers a transaction later, with no sheet up: the rules grant it to the oldest quote. */
+/** The store delivers a transaction later, with no sheet up: the rules grant it to the newest quote that waits or waited for the store and can take it. */
 const arrive = (g: R.MergeGame, product: string, txId: string, at = NOW + 60_000): R.MergeGame => R.grantPaid(sell, g, { productId: product, txId, purchasedMs: at, own: null });
 
 describe('a price in Moonstones says what it is in money (5.8)', () => {
@@ -331,6 +334,83 @@ describe('a price in Moonstones says what it is in money (5.8)', () => {
     // A code that is no currency code.
     expect(moneyText(0.37, 'DOLLARS', 'en-US')).toBeNull();
     expect(moneyText(0.37, 'USD', 'en-US')).toBe('$0.37');
+  });
+});
+
+describe('the money line is whole under its button (5.8)', () => {
+  /** The screens' generous estimate of a heavy line's width (the measure the button fits with). */
+  const measure = (text: string, font: number) => textWidth(text, font, true);
+  /** The room the fit leaves the amount under a button `width` points wide. */
+  const roomOf = (width: number) => width - 2 * MONEY_PAD - MONEY_SLACK;
+  /** The line's size before it is fitted, at a font scale. */
+  const baseAt = (k: number) => Math.round(MONEY_FONT * Math.min(1.1, k) * 2) / 2;
+  /** What 320 Moonstones (the largest pouch) are in a currency whose smallest pack costs `amount`, as the platform prints it. */
+  const pouch = (amount: number, currency: string) => stonesMoney(cfg, 320, { amount, currency }, 'en-US')!;
+
+  it('a tile of three on a 360 pt phone leaves its button 86 pt and a little', () => {
+    expect(tileRoom(360, 3)).toBeCloseTo(86.67, 1);
+    expect(tileRoom(375, 3)).toBeCloseTo(91.67, 1);
+    expect(tileRoom(390, 3)).toBeCloseTo(96.67, 1);
+    expect(tileRoom(360, 2)).toBe(144);
+  });
+
+  it('a twelve-character amount is whole in a three-tile row at 360 pt and font scale 1.3: the font shrinks, nothing is cut', () => {
+    const tzs = pouch(0.99 * 2500, 'TZS');
+    // The platform's own form: the code, a no-break space, the amount. It cannot wrap.
+    expect(tzs).toMatch(/^TZS\u00A09,900\.00$/);
+    expect([...tzs]).toHaveLength(12);
+    const width = Math.floor(tileRoom(360, 3));
+    // At its full size it is wider than the room (what was cut with dots).
+    expect(measure(tzs, baseAt(1.3))).toBeGreaterThan(roomOf(width));
+    const line = moneyLine(tzs, width, 1.3, measure);
+    expect(line.rows).toBe(2);
+    expect(line.text).toBe(`about ${tzs}`);
+    expect(line.font).toBeLessThan(baseAt(1.3));
+    expect(line.font).toBeGreaterThanOrEqual(MONEY_FONT_MIN);
+    expect(measure(tzs, line.font)).toBeLessThanOrEqual(roomOf(width));
+    // The other long currencies the finding names, at the same place.
+    for (const [amount, currency] of [[1450, 'NGN'], [490, 'KZT'], [275, 'PKR'], [300, 'LKR'], [16000, 'IDR'], [25000, 'VND']] as const) {
+      const money = pouch(amount, currency);
+      const fitted = moneyLine(money, width, 1.3, measure);
+      expect(fitted.rows, money).toBe(2);
+      expect(fitted.font, money).toBeGreaterThanOrEqual(MONEY_FONT_MIN);
+      expect(measure(money, fitted.font), money).toBeLessThanOrEqual(roomOf(width));
+    }
+  });
+
+  it('at every size and font scale checked the amount fits its row, or the line takes a third', () => {
+    const amounts = ['$3.96', '€3,67', pouch(0.99 * 2500, 'TZS'), pouch(1450, 'NGN'), pouch(16000, 'IDR'), 'TZS\u00A0123,456,789.00'];
+    for (const w of [360, 375, 390, 412, 430])
+      for (const k of [0.85, 1, 1.15, 1.3, 1.35])
+        for (const n of [2, 3])
+          for (const money of amounts) {
+            const width = Math.floor(tileRoom(w, n));
+            const line = moneyLine(money, width, k, measure);
+            const where = `${money} at ${w} pt, ${n} tiles, font scale ${k}`;
+            expect(line.font, where).toBeGreaterThanOrEqual(MONEY_FONT_MIN);
+            expect(line.font, where).toBeLessThanOrEqual(baseAt(k));
+            if (line.rows === 2) expect(measure(money, line.font), where).toBeLessThanOrEqual(roomOf(width));
+            else {
+              // A third row only at the floor, and each piece of the amount then fits a row of its own.
+              expect(line.font, where).toBe(MONEY_FONT_MIN);
+              expect(line.text, where).not.toMatch(/[\u00A0\u202F]/);
+              for (const piece of line.text.split(' ')) expect(measure(piece, line.font), `${piece} of ${where}`).toBeLessThanOrEqual(roomOf(width));
+            }
+          }
+  });
+
+  it('a short amount keeps its size, and before the button is laid out the line is set as it was', () => {
+    for (const k of [1, 1.3]) {
+      expect(moneyLine('$0.37', Math.floor(tileRoom(360, 3)), k, measure)).toEqual({ font: baseAt(k), rows: 2, text: 'about $0.37' });
+      expect(moneyLine('TZS\u00A09,900.00', 0, k, measure)).toEqual({ font: baseAt(k), rows: 2, text: 'about TZS\u00A09,900.00' });
+    }
+    // Under the wider button of a row or a sheet nothing shrinks.
+    expect(moneyLine(pouch(0.99 * 2500, 'TZS'), 104, 1.3, measure).font).toBe(baseAt(1.3));
+  });
+
+  it('an amount too long for the floor takes a third row and breaks at its own space, never in a figure', () => {
+    const line = moneyLine('TZS\u00A0123,456,789.00', Math.floor(tileRoom(360, 3)), 1.3, measure);
+    expect(line).toEqual({ font: MONEY_FONT_MIN, rows: 3, text: 'about TZS 123,456,789.00' });
   });
 });
 
@@ -484,6 +564,108 @@ describe('what arrived: a receipt says what its purchase gave (5.6)', () => {
     for (const kind of ['pack', 'moonPack', 'moonCard'] as const) expect(receiptBody({ kind, ...blank })).toBe(S.paid.arrivedPlain);
     // Every body ends as a sentence: the plate's label goes on with "Tap to close."
     expect(S.paid.receiptLabel(receiptBody({ kind: 'pack', ...blank, stones: 80 }))).toBe('Your purchase arrived. +80 Moonstones. Tap to close.');
+  });
+});
+
+describe('what a screen does with the answer of a Buy by quote (1.5, 5.5, 5.6)', () => {
+  /**
+   * A Buy of `product` whose own sheet is answered at once: the rules' quote and grant, and the answer
+   * the store action hands the screen. `meanwhile`: what happens while the store's sheet is up.
+   */
+  const bought = (g0: R.MergeGame, product: string, txId: string, meanwhile: (g: R.MergeGame) => R.MergeGame = (g) => g): { g: R.MergeGame; r: BuyResult } => {
+    const quoted = R.quotePaid(sell, g0, product, NOW, [], NOW);
+    expect(quoted, `the rules quote ${product}`).not.toBe(g0);
+    const g = R.grantPaid(sell, meanwhile(quoted), { productId: product, txId, purchasedMs: NOW + 1000, own: { atMs: NOW } });
+    const entry = g.merge.paid!.ledger.find((e) => e.txId === txId)!;
+    // The sheet's own grant is seen: no receipt comes for it unless a screen asks for one.
+    expect([entry.seen, entry.late]).toEqual([true, false]);
+    expect(R.paidUnseen(sell, g).filter((x) => x.txId === txId)).toHaveLength(0);
+    return { g, r: { outcome: 'granted', gave: entry.gave, refusal: null, txId } };
+  };
+  const other = (outcome: BuyResult['outcome'], refusal: BuyResult['refusal'] = null): BuyResult => ({ outcome, gave: null, refusal, txId: null });
+  /** A second Moon Card for one card: an earlier purchase that had no answer for a day is delivered while this Buy's sheet is up, so this one is kept. */
+  const secondCard = (txId: string) =>
+    bought(unanswered(playing({ card: { n: 3, marks: 408 } }), P.moonCard, NOW - 30 * HOUR), P.moonCard, txId, (g) => arrive(g, P.moonCard, `${txId}-earlier`, NOW - 29 * HOUR));
+
+  it('a screen that still stands: what entered the purse flies and is named; sentences go to a notice plate', () => {
+    const pack = bought(playing(), P.packs[5], 'tx-pack');
+    expect(buyTold(pack.r, true)).toEqual({ kind: 'gave', stones: 6500, sparks: 0 });
+    const moonPack = bought(playing({ moonPack: { stones: 412, bought: 0 } }), P.moonPack, 'tx-moon');
+    expect(buyTold(moonPack.r, true)).toEqual({ kind: 'gave', stones: 412, sparks: 0 });
+    // A Moon Card put on the current card gives nothing into the purse: the card's screen says its own.
+    const card = bought(playing({ card: { n: 3, marks: 408, claimedFree: 9 } }), P.moonCard, 'tx-card');
+    expect(buyTold(card.r, true)).toEqual({ kind: 'nothing' });
+    // A second one for the same card is kept, and said so.
+    const second = secondCard('tx-second');
+    expect(second.r.gave?.banked).toBe(true);
+    expect(second.g.merge.card).toMatchObject({ moon: true, banked: 1 });
+    expect(buyTold(second.r, true)).toEqual({ kind: 'say', text: 'A second Moon Card. It is kept for your next card.', icon: 'art:mooncard' });
+    // A grant whose figures the ledger does not hold says no more than that it arrived.
+    expect(buyTold({ outcome: 'granted', gave: null, refusal: null, txId: null }, true)).toEqual({ kind: 'say', text: 'Your purchase arrived.' });
+    expect(buyTold(other('refused', 'threeStand'), true)).toEqual({ kind: 'say', text: 'An earlier purchase of this is still waiting.' });
+    expect(buyTold(other('refused'), true)).toEqual({ kind: 'nothing' });
+    expect(buyTold(other('unsaved'), true)).toEqual({ kind: 'say', text: 'Could not save. Nothing was charged.' });
+    for (const outcome of ['cancelled', 'pending', 'unconfirmed', 'failed'] as const) expect(buyTold(other(outcome), true), outcome).toEqual({ kind: 'nothing' });
+  });
+
+  it('a screen that has gone when the purchase is granted shows nothing and hands it to its receipt, which tells it once', () => {
+    const cases: readonly { txId: string; made: { g: R.MergeGame; r: BuyResult }; says: string }[] = [
+      { txId: 'tx-pack', made: bought(playing(), P.packs[5], 'tx-pack'), says: '+6,500 Moonstones.' },
+      { txId: 'tx-moon', made: bought(playing({ moonPack: { stones: 412, bought: 0 } }), P.moonPack, 'tx-moon'), says: 'The Moon Pack: +412 Moonstones.' },
+      { txId: 'tx-early', made: bought(playing({ card: { n: 3, marks: 4 } }), P.moonCard, 'tx-early'), says: 'The Moon Card for card 3. Its rewards come as you fill the card.' },
+      { txId: 'tx-second', made: secondCard('tx-second'), says: 'A second Moon Card. It is kept for your next card.' },
+    ];
+    for (const { txId, made, says } of cases) {
+      const { g, r } = made;
+      // No toast, no flight, no sentence: only the receipt's turn, by the Buy's own transaction id.
+      expect(buyTold(r, false), txId).toEqual({ kind: 'later', txId });
+      // What `tellPaidLater` does with that id (the rules' `markPaidUntold`): the receipt holds this purchase, as its sheet gave it.
+      const untold = R.markPaidUntold(sell, g, txId, false);
+      const receipts = R.paidUnseen(sell, untold).filter((x) => x.txId === txId);
+      expect(receipts, txId).toHaveLength(1);
+      expect(receiptBody(receipts[0]), txId).toBe(says);
+      // The Buy has logged it: closing the receipt is not what logs it (`late` stays false).
+      expect(untold.merge.paid!.ledger.find((e) => e.txId === txId)!.late).toBe(false);
+      // Closed, it does not come back.
+      expect(R.paidUnseen(sell, R.markPaidSeen(sell, untold, txId)).filter((x) => x.txId === txId)).toHaveLength(0);
+    }
+    // The receipt of a Moon Card says what it made ready, and nothing has been claimed for the player.
+    const before = playing({ card: { n: 3, marks: 408, claimedFree: 9 } });
+    const view = R.cardView(sell, before);
+    const { g, r } = bought(before, P.moonCard, 'tx-gone');
+    expect(moonBought(r, false)).toBe('nothing');
+    expect(g.gems).toBe(before.gems);
+    expect([g.merge.card.claimedFree, g.merge.card.claimedMoon]).toEqual([9, 0]);
+    expect(receiptBody(R.paidUnseen(sell, R.markPaidUntold(sell, g, 'tx-gone', false))[0])).toBe(S.paid.arrivedMoonCard(3, S.card.amount(view.moonNowStones, grouped(view.moonNowStones), view.moonNowSparks)));
+  });
+
+  it('a screen that has gone says nothing of any other outcome', () => {
+    expect(buyTold(other('refused', 'threeStand'), false)).toEqual({ kind: 'nothing' });
+    expect(buyTold(other('refused', 'waiting'), false)).toEqual({ kind: 'nothing' });
+    for (const outcome of ['unsaved', 'cancelled', 'pending', 'unconfirmed', 'failed'] as const) expect(buyTold(other(outcome), false), outcome).toEqual({ kind: 'nothing' });
+  });
+
+  it('the card\'s screen, the moment its Moon Card is bought: it claims what was made ready, only while it still stands', () => {
+    // Rewards reached: what the sentence beside the price called "now" is claimed at once.
+    const ready = bought(playing({ card: { n: 3, marks: 408, claimedFree: 9 } }), P.moonCard, 'tx-ready');
+    expect(ready.r.gave!.readyStones).toBeGreaterThan(0);
+    expect(moonBought(ready.r, true)).toBe('claim');
+    expect(moonBought(ready.r, false)).toBe('nothing');
+    // Bought before the first reward: nothing is ready, one line names the Moon Card.
+    const early = bought(playing({ card: { n: 3, marks: 4 } }), P.moonCard, 'tx-early');
+    expect([early.r.gave!.readyStones, early.r.gave!.readySparks]).toEqual([0, 0]);
+    expect(moonBought(early.r, true)).toBe('say');
+    expect(moonBought(early.r, false)).toBe('nothing');
+    // Kept for a next card: the Buy's own telling has said it.
+    const second = secondCard('tx-kept');
+    expect(second.r.gave?.banked).toBe(true);
+    expect(moonBought(second.r, true)).toBe('nothing');
+    // No grant, no claim.
+    for (const outcome of ['refused', 'unsaved', 'cancelled', 'pending', 'unconfirmed', 'failed'] as const) {
+      expect(moonBought(other(outcome), true), outcome).toBe('nothing');
+      expect(moonBought(other(outcome), false), outcome).toBe('nothing');
+    }
+    expect(moonBought({ outcome: 'granted', gave: null, refusal: null, txId: null }, true)).toBe('nothing');
   });
 });
 

@@ -165,8 +165,9 @@ export {
   /** The shared store's quote and settle functions for one Buy of one product, with the id of the quote it made; and the ledger entry that took a quote. */
   paidClosures,
   paidEntry,
-  /** The player closed a receipt; the player closed the line of a purchase that has not arrived. */
+  /** The player closed a receipt; a Buy hands its own purchase to its receipt (its screen had gone, or its save failed); the player closed the line of a purchase that has not arrived. */
   markPaidSeen,
+  markPaidUntold,
   markLapsedTold,
   /** What the screens ask: one product's purchases, the receipts not yet shown, the list "Purchases on this phone". */
   paidView,

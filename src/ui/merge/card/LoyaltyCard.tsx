@@ -9,7 +9,9 @@
  * 2. the summary plate: the card's number, its marks, the meter to the next reward and how many
  *    marks it needs, the Lucky Sparks held, and its ONE button: a jade Claim (what it gives stands
  *    in plain words above it) while a Claim would pay something; "Next card" on a full card with
- *    nothing left to claim, its sentence in plain text above it before any press;
+ *    nothing left to claim. Both stand in one place, so what Next card does is said under the
+ *    meter from the moment the card is full (already above Claim), and Next card is quiet for a
+ *    moment after it appears;
  * 3. "Next": the next three rewards;
  * 4. the Moon Card's block: what it adds, in the rules' figures, beside the store's price; the
  *    waiting sentence instead of the button while a purchase waits for the store; a purchase that
@@ -48,7 +50,7 @@ import { closeSpoke } from '../spokes/SpokeFrame';
 import { S } from '../strings';
 import { SCROLL_TOUCH } from '../uiState';
 import { useCardRows, useCardView, useMerge, usePaid, useStones } from '../useMerge';
-import { CELL_PAD, COL_GAP, ICON_GAP, amountText, calmLine, cardSummary, claimGives, claimToasts, moonBlock, nextBegan, nextLabel, nextRows, nextSentence, rowMetrics, rowView, type RowMetrics, type SideView } from './views';
+import { CELL_PAD, COL_GAP, ICON_GAP, amountText, calmLine, cardSummary, claimGives, claimToasts, moonBlock, moonBought, nextBegan, nextLabel, nextRows, rowMetrics, rowView, type RowMetrics, type SideView } from './views';
 
 /** Where the Moonstones of a Claim fly to: this screen's own pill, then the top bar's. */
 const LOYALTY_STONES = ['loyalty:stones', 'stones'] as const;
@@ -60,8 +62,14 @@ const TABLE_PAD = 6;
 const SUMMARY_PAD = 10;
 const SUMMARY_PAD_DENSE = 8;
 const GIVES_GAP = 5;
-/** How long "Next card" stays armed for its second press, ms. */
+/** How long "Next card" stays armed for its second press, ms (counted from the press that armed it). */
 const NEXT_HOLD_MS = 8000;
+/**
+ * The quiet time of "Next card", ms: it stands where Claim stood a moment ago, so a press this soon
+ * after it appeared, or after it armed, does nothing (the kit's rule, ../pop/arm.ts). The taps meant
+ * for Claim, and a double tap, never begin the next card.
+ */
+const NEXT_QUIET_MS = 700;
 
 /** A short phone (360 x 640, 375 x 667): the plates take less air, so that Claim, the next three rewards and the Moon Card's price stand on the first screen. */
 function useDense(): boolean {
@@ -115,10 +123,16 @@ function useTold(): { claimed(stones: number, sparks: number, at: PressPoint): v
 
 // ----------------------------------------------------------------------------- Next card
 // "Next card" cannot be undone, so it is the kit's ArmButton: the first press arms it ("Tap again",
-// for 8 s), the second acts, and without one it goes back by itself. Arming changes nothing but this
-// button (no pulse, nothing else moves) and is said to a screen reader; its label holds what the step
-// does in both states (`nextLabel`), while the sentence itself stands in plain text above the button,
-// never on its second line (5.3).
+// for 8 s), the second acts, and without one it goes back by itself. It takes Claim's place in the
+// plate once the claim is taken, so (5.3):
+// - what it does stands in plain text under the meter from the moment the card is full, while the
+//   button under it is still Claim (`cardSummary().next`), never on the button's second line;
+// - a press in its quiet time (700 ms after it appeared, and after it armed) does nothing: three fast
+//   taps on Claim take the claim and nothing more;
+// - armed it keeps its own gold: jade is Claim's tone in this very place (M56: jade is free, collect).
+//   The label "Tap again" and what a screen reader is told say that it is armed.
+// Arming changes nothing but this button (no pulse, nothing else moves); its label holds what the
+// step does in both states (`nextLabel`).
 
 // ----------------------------------------------------------------------------- the summary plate
 
@@ -174,12 +188,23 @@ function Summary({ v }: { v: R.CardView }) {
           </View>
         </View>
       </View>
-      {/* Read with the plate's top (its label holds this figure). */}
-      <View aria-hidden importantForAccessibility="no-hide-descendants">
-        <Body size={sz(12, k)} color={POP.paper} strong center>
-          {s.toNext}
-        </Body>
-      </View>
+      {s.next ? (
+        // A full card: that it is full, and in the same paragraph what Next card does, from the moment the
+        // card is full and whichever button stands under it (5.3). Read as the sentence alone: the plate's
+        // top has said that the card is full.
+        <View accessible accessibilityLabel={s.next}>
+          <Body size={sz(dense ? 11.5 : 12, k)} color={POP.paper} center>
+            <Text style={styles.fullWord}>{s.toNext}</Text> {s.next}
+          </Body>
+        </View>
+      ) : (
+        // Read with the plate's top (its label holds this figure).
+        <View aria-hidden importantForAccessibility="no-hide-descendants">
+          <Body size={sz(12, k)} color={POP.paper} strong center>
+            {s.toNext}
+          </Body>
+        </View>
+      )}
       {s.button === 'claim' ? (
         <View style={styles.act}>
           <View>
@@ -196,10 +221,7 @@ function Summary({ v }: { v: R.CardView }) {
         </View>
       ) : s.button === 'next' ? (
         <View style={styles.act}>
-          <Body size={sz(12.5, k)} color={POP.paper} center>
-            {nextSentence(v)}
-          </Body>
-          <ArmButton tone="gold" armedTone="jade" size="md" label={S.card.next} armedLabel={S.card.nextAgain} hold={NEXT_HOLD_MS} onConfirm={next} accessibilityLabel={nextLabel(v)} />
+          <ArmButton tone="gold" armedTone="gold" size="md" label={S.card.next} armedLabel={S.card.nextAgain} hold={NEXT_HOLD_MS} quiet={NEXT_QUIET_MS} onConfirm={next} accessibilityLabel={nextLabel(v)} />
         </View>
       ) : null}
     </Plate>
@@ -301,7 +323,7 @@ function Lapsed({ productId, title }: { productId: string; title: string }) {
 }
 
 function MoonCard({ v }: { v: R.CardView }) {
-  const { cfg, k, busy } = useShop();
+  const { cfg, k, busy, here } = useShop();
   const told = useTold();
   const p = quotedProduct(cfg, MOON_CARD);
   const paid = usePaid(p?.id ?? null);
@@ -309,17 +331,17 @@ function MoonCard({ v }: { v: R.CardView }) {
   const kk = Math.min(1.1, k);
   const dense = useDense();
   // The moment it is bought (5.3): what its sentence said "now" is claimed at once, and shown as that claim.
+  // Only by a screen that still stands: one that has gone claims nothing for the player (the scope has
+  // handed the purchase to its receipt, which says what it made ready to claim; 5.6).
   const bought = useCallback(
     (r: BuyResult, at: PressPoint) => {
-      const g = r.outcome === 'granted' ? r.gave : null;
-      // Kept for a next card, or a card already left and paid whole: the scope has said it.
-      if (!g || g.card === null || g.banked || g.stones > 0 || g.sparks > 0) return;
-      if (g.readyStones > 0 || g.readySparks > 0) {
+      const does = moonBought(r, here());
+      if (does === 'claim') {
         const got = listen(() => mergeActions.claimCard());
         if (got.ok) told.claimed(got.stones, got.sparks, at);
-      } else told.line(S.paid.gotMoonCard, 'art:mooncard');
+      } else if (does === 'say') told.line(S.paid.gotMoonCard, 'art:mooncard');
     },
-    [told],
+    [told, here],
   );
   if (m.form === 'none' && !m.kept && !(p && paid.lapsed)) return null;
   return (
@@ -352,7 +374,7 @@ function MoonCard({ v }: { v: R.CardView }) {
           ) : null}
           {m.form === 'waiting' ? (
             <Body size={sz(12, k)} color={POP.paper} strong>
-              {S.paid.waitingLong}
+              {m.waits}
             </Body>
           ) : m.form === 'sale' ? (
             <View style={styles.buy}>
@@ -493,6 +515,7 @@ const styles = StyleSheet.create({
   moon: { padding: 10, gap: 7 },
   moonDense: { padding: 8, gap: 6 },
   moonHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  fullWord: { color: POP.white, fontWeight: '800' },
   figures: { color: POP.white, fontWeight: '800' },
   buy: { gap: 4 },
 });

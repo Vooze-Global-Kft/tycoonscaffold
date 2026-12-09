@@ -11,14 +11,20 @@
  * - A thing that is used up (a Moonstone pack, the Moon Pack, the Moon Card) is sold by quote
  *   (`buyQuoted`, through the store actions): what every screen does with the answer is done here
  *   once (the Moonstones given fly to the screen's pill and are named in the toast; a refusal's
- *   reason and "Could not save" are said in a notice plate), and the answer is handed back for
- *   what only that screen does (the card's screen claims at once after a Moon Card, 5.3).
+ *   reason and "Could not save" are said in a notice plate; ./views.ts `buyTold` decides), and the
+ *   answer is handed back for what only that screen does (the card's screen claims at once after a
+ *   Moon Card, 5.3).
+ * - A Buy can answer after its screen has gone (Back works from the press until the store's sheet
+ *   opens, and the sheet then stands over the street). The scope knows whether it still stands: a
+ *   screen that has gone shows no toast, flies nothing and claims nothing; a purchase granted then
+ *   is handed to its receipt (`mergeActions.tellPaidLater`), which tells it at the next calm
+ *   moment (5.6), and the caller gets null.
  * - While a purchase runs every price button is slate (`useBuying`: kept outside React, so it
  *   survives a change of screen while the store's sheet is up).
  * - The toast is one short line for 1.75 s: it is for amounts. A sentence is said with `say`
  *   (../overlays/say.ts), a notice plate that wraps.
  */
-import { createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useWindowDimensions } from 'react-native';
 import { create } from 'zustand';
 import type { IapProduct } from '../../../config/schema';
@@ -36,6 +42,7 @@ import { S } from '../strings';
 import { useMergeUi, type ShopTab } from '../uiState';
 import { useMergeCfg, usePaid } from '../useMerge';
 import { Toast, type ToastItem } from './parts';
+import { buyTold } from './views';
 
 /** What is sold by quote (1.3): one of the Moonstone packs by its id, the Moon Pack, the Moon Card. */
 export type QuotedThing = { kind: 'pack'; productId: string } | { kind: 'moonPack' } | { kind: 'moonCard' };
@@ -58,10 +65,14 @@ export interface ShopValues {
   buy(p: IapProduct, at: PressPoint): void;
   /**
    * Buys a thing sold by quote and answers what every screen answers the same way (see the head of
-   * this file). Resolves to the store action's result, or null when no Buy was started (another
-   * purchase is running, or the game does not sell the thing).
+   * this file). Resolves to the store action's result, or null when there is nothing more for the
+   * screen to do: no Buy was started (another purchase is running, or the game does not sell the
+   * thing), or the screen had gone when the Buy answered (a purchase granted then is handed to its
+   * receipt).
    */
   buyQuoted(thing: QuotedThing, at: PressPoint): Promise<BuyResult | null>;
+  /** Whether this screen still stands (a Buy can answer after its screen has gone: it then shows and claims nothing). */
+  here(): boolean;
   /** The product whose purchase is running, or null: every price button is slate meanwhile. */
   busy: string | null;
   /** Where Moonstones given on this screen fly to: its own pill first, then the top bar's. */
@@ -195,34 +206,38 @@ export function ShopScope({ children, toastTop, stonesTo = SHOP_STONES }: { chil
     },
     [toast, stonesTo],
   );
+  // Whether this screen still stands when a Buy answers: from the press until the store's sheet opens
+  // Back works, and the sheet then stands over another screen (5.6).
+  const standing = useRef(true);
+  useEffect(() => {
+    standing.current = true;
+    return () => {
+      standing.current = false;
+    };
+  }, []);
+  const here = useCallback(() => standing.current, []);
   const buyQuoted = useCallback(
     async (thing: QuotedThing, at: PressPoint): Promise<BuyResult | null> => {
       const p = cfg ? quotedProduct(cfg, thing) : null;
       if (!p || !startBuying(p.id)) return null;
       try {
         const r = thing.kind === 'pack' ? await mergeActions.buyPack(p.id) : thing.kind === 'moonPack' ? await mergeActions.buyMoonPack() : await mergeActions.buyMoonCard();
-        if (r.outcome === 'granted') {
-          const g = r.gave;
-          if (!g) say(`${S.paid.receiptTitle}.`);
-          else if (g.stones > 0 || g.sparks > 0) {
-            // What entered the purse with this purchase: a pack, the Moon Pack, a Moon side paid at once.
-            if (g.stones > 0) flyTo({ icon: 'art:moonstone', from: at, to: stonesTo, count: 10, pulse: 'stones' });
-            // One line where the screen holds it, else one for each (a Moon side paid whole: "+1,200 Moonstones", "+15 Lucky Sparks").
-            for (const t of claimToasts(g.stones, g.sparks, (text) => toastFits(text, k, width))) toast(t.text, t.icon);
-          } else if (g.banked) say(S.paid.gotMoonCardKept, 'art:mooncard');
-          // A Moon Card put on the current card gives nothing at once here: the card's screen claims what it made ready (5.3).
-        } else if (r.outcome === 'refused') {
-          const why = r.refusal ? S.paid.refusal[r.refusal] : undefined;
-          if (why) say(why);
-        } else if (r.outcome === 'unsaved') say(S.paid.unsaved);
-        return r;
+        const told = buyTold(r, standing.current);
+        if (told.kind === 'gave') {
+          if (told.stones > 0) flyTo({ icon: 'art:moonstone', from: at, to: stonesTo, count: 10, pulse: 'stones' });
+          // One line where the screen holds it, else one for each (a Moon side paid whole: "+1,200 Moonstones", "+15 Lucky Sparks").
+          for (const t of claimToasts(told.stones, told.sparks, (text) => toastFits(text, k, width))) toast(t.text, t.icon);
+        } else if (told.kind === 'say') say(told.text, told.icon);
+        // The screen had gone: no toast, no flight, and nothing for its caller to claim. The purchase's receipt tells it.
+        else if (told.kind === 'later') mergeActions.tellPaidLater(told.txId);
+        return standing.current ? r : null;
       } finally {
         endBuying(p.id);
       }
     },
     [cfg, toast, stonesTo, k, width],
   );
-  const ctx = useMemo(() => (cfg ? { cfg, k, toast, go, buy, buyQuoted, busy, stonesTo } : null), [cfg, k, toast, go, buy, buyQuoted, busy, stonesTo]);
+  const ctx = useMemo(() => (cfg ? { cfg, k, toast, go, buy, buyQuoted, here, busy, stonesTo } : null), [cfg, k, toast, go, buy, buyQuoted, here, busy, stonesTo]);
   if (!ctx) return null;
   return (
     <ShopCtx.Provider value={ctx}>

@@ -48,7 +48,12 @@ tuned). After the gates the script also runs `merge-bot.ts --tickets` on the fiv
 of the active bot three times a seed: plain, with the habit notTonight, with the habit neverClose) and
 prints ONE AIM LINE A HABIT: the median over the seeds of the habit's filled tickets at hour 12 against
 the plain bot's is at most 1.20 (3.1: both habits fill more tickets, and so mark the card faster,
-without moving the game on; about an eighth each when measured). An aim, never a gate.
+without moving the game on; measured, the medians are 1.11 and 1.14 and single seeds reach 1.25 and
+1.64, accepted as measured by the lead on 9 December 2026). An aim, never a gate.
+
+    python3 scripts/content/build-night.py --selftest
+                                                     the script's own refusals against made-up traces (the
+                                                     Moonstone ledger's); no bot runs and nothing is written
 """
 import json
 import os
@@ -85,12 +90,19 @@ BOT_SOURCES = SOURCES - {'pouch'}
 # without paying and without claiming. What play gives by itself (the start, lanterns, season closes) and the
 # two a player takes without paying (the daily gift, the video) are allowed names; a name outside the list is
 # refused like a coin from an unknown source, and so is a spend (no bot uses anything Moonstones buy).
+# The rules' ledger carries every name of STONE_SOURCES on every trace (src/engine/merge/types.ts:
+# Record<StoneSource | 'spend', number>), so a ledger that lacks one of the names this check READS (the four
+# of PAID_STONES and 'spend'), or holds no number there, is refused too: a name that was changed or dropped
+# on the way must not read as "nothing from there" (scripts/content/build-night.test.ts holds the two lists
+# against the rules' own names).
 STONE_SOURCES = {'start', 'daily', 'lantern', 'season', 'ad', 'pack', 'moonPack', 'card', 'moon', 'spend'}
 PAID_STONES = {'pack': 'a pack', 'moonPack': 'the Moon Pack', 'card': "the Loyalty Card's free side", 'moon': "the Loyalty Card's Moon side"}
+STONES_READ = sorted(PAID_STONES) + ['spend']
 # market-round2.md 3.1: the two habits that fill more tickets without moving the game on, and the aim on the
 # median over the named seeds of habit / plain at hour 12. The median, because single seeds range far wider
-# (the specification's own measurement saw up to 1.28; on the five named seeds, 2 December 2026: notTonight
-# 1.06 to 1.25, neverClose 1.11 to 1.64, where a season that is never closed runs on small quick tickets).
+# (on the five named seeds, 2 December 2026: notTonight 1.06 to 1.25, neverClose 1.11 to 1.64, where a season
+# that is never closed runs on small quick tickets; the specification gives this range and the lead accepted
+# both habits as measured on 9 December 2026).
 TICKET_HABITS = ('notTonight', 'neverClose')
 TICKET_RATIO_AIM = 1.20
 # The premium currency's name (the shared `strings.gemName`): written on every run, like the listing.
@@ -255,10 +267,18 @@ def coin_assertion(results):
     return bad
 
 
+def is_count(v):
+    """A number as a ledger holds it: never a missing name (None), a text, or true / false."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v
+
+
 def stone_assertion(results):
     """market-round2.md section 6: no trace of any seed holds a Moonstone from a pack, the Moon Pack or either
     side of the Loyalty Card (nor from a source this script does not know, nor a spend). A trace that hands
-    over no ledger cannot be checked and is refused too."""
+    over no ledger cannot be checked and is refused too, and so is a ledger that holds no number under one of
+    the names this check reads (STONES_READ: the four of PAID_STONES and 'spend'): the rules' ledger carries
+    every one on every trace, so a name that is missing was changed or dropped on the way, and "nothing from
+    there" must not pass unread."""
     bad = []
     for r in results:
         for t in r.get('traces', []):
@@ -268,15 +288,72 @@ def stone_assertion(results):
             if not isinstance(ledger, dict):
                 bad.append('seed %d, %s: the trace hands over no Moonstone ledger, so what the bot was given cannot be checked (merge-bot.ts traceFacts)' % (r['seed'], who(t)))
                 continue
-            held = [(s, ledger[s]) for s in sorted(PAID_STONES) if ledger.get(s)]
+            unread = [s for s in STONES_READ if not is_count(ledger.get(s))]
+            if unread:
+                bad.append("seed %d, %s: the Moonstone ledger holds no number for %s, so that the bot was given or spent nothing there cannot be checked (the rules' ledger carries every source: was a name changed? src/engine/merge/types.ts mstats.stones, merge-bot.ts traceFacts, PAID_STONES here)" % (r['seed'], who(t), ', '.join(unread)))
+            held = [(s, ledger[s]) for s in sorted(PAID_STONES) if is_count(ledger.get(s)) and ledger[s]]
             if held:
                 bad.append('seed %d, %s: the bot holds %s (the gates must measure the game without paying and without claiming)' % (r['seed'], who(t), ', '.join('%s Moonstone(s) from %s' % (n, PAID_STONES[s]) for s, n in held)))
             unknown = sorted(s for s, n in ledger.items() if n and s not in STONE_SOURCES)
             if unknown:
                 bad.append('seed %d, %s: Moonstones from %s (a source this script does not know: name it in STONE_SOURCES, and in PAID_STONES if a bot may never hold it)' % (r['seed'], who(t), ', '.join(unknown)))
-            if ledger.get('spend'):
+            if is_count(ledger.get('spend')) and ledger['spend']:
                 bad.append('seed %d, %s: the bot spent %s Moonstone(s) (the gates must measure the game without Moonstone purchases)' % (r['seed'], who(t), abs(ledger['spend'])))
     return bad
+
+
+def selftest():
+    """--selftest: the Moonstone refusals of `stone_assertion` against made-up ledgers. No bot runs and nothing
+    is written. Each case is a ledger and the one refusal it must draw (None: it must pass)."""
+    whole = {'start': 10, 'daily': 6, 'lantern': 5, 'season': 0, 'ad': 2, 'pack': 0, 'moonPack': 0, 'card': 0, 'moon': 0, 'spend': 0}
+
+    def without(*names):
+        return {k: v for k, v in whole.items() if k not in names}
+
+    no_number = 'the Moonstone ledger holds no number for '
+    cases = [
+        ('a whole ledger of a bot that bought and claimed nothing', whole, None),
+        ('a pack', dict(whole, pack=80), 'the bot holds 80 Moonstone(s) from a pack'),
+        ('the Moon Pack', dict(whole, moonPack=300), 'the bot holds 300 Moonstone(s) from the Moon Pack'),
+        ("the card's free side", dict(whole, card=2), "the bot holds 2 Moonstone(s) from the Loyalty Card's free side"),
+        ("the card's Moon side", dict(whole, moon=40), "the bot holds 40 Moonstone(s) from the Loyalty Card's Moon side"),
+        ('a pack taken back', dict(whole, pack=-80), 'the bot holds -80 Moonstone(s) from a pack'),
+        ('a source the script does not know', dict(whole, gift=3), 'Moonstones from gift (a source this script does not know'),
+        ('a spend', dict(whole, spend=-10), 'the bot spent 10 Moonstone(s)'),
+        ('no ledger at all', None, 'the trace hands over no Moonstone ledger'),
+        ('a ledger that is a list', [0, 0], 'the trace hands over no Moonstone ledger'),
+        # The ledgers that lack what the check reads: each was accepted before 9 December 2026.
+        ('a ledger with the start only', {'start': 10}, no_number + 'card, moon, moonPack, pack, spend,'),
+        ('an empty ledger', {}, no_number + 'card, moon, moonPack, pack, spend,'),
+        ('a ledger without the pack', without('pack'), no_number + 'pack,'),
+        ('a ledger without the Moon Pack', without('moonPack'), no_number + 'moonPack,'),
+        ("a ledger without the card's free side", without('card'), no_number + 'card,'),
+        ("a ledger without the card's Moon side", without('moon'), no_number + 'moon,'),
+        ('a ledger without the spend', without('spend'), no_number + 'spend,'),
+        ('a pack that is null', dict(whole, pack=None), no_number + 'pack,'),
+        ('a card that is a text', dict(whole, card='0'), no_number + 'card,'),
+        ('a Moon side that is true', dict(whole, moon=True), no_number + 'moon,'),
+        ('a Moon Pack that is not a number', dict(whole, moonPack=float('nan')), no_number + 'moonPack,'),
+        # A name the check does not read may be missing: what play gives by itself is not asked.
+        ('a ledger without the lanterns', without('lantern'), None),
+    ]
+    failed = 0
+    for name, ledger, want in cases:
+        out = stone_assertion([{'seed': 1, 'traces': [{'kind': 'active', 'habits': [], 'stones': ledger}]}])
+        ok = (out == []) if want is None else (len(out) == 1 and want in out[0])
+        if not ok:
+            failed += 1
+            print('selftest FAILED: %s: wanted %s, got %r' % (name, 'no refusal' if want is None else 'one refusal with "%s"' % want, out))
+    # A trace that did not finish (None) is another check's to report, and two faults of one ledger are two lines.
+    if stone_assertion([{'seed': 1, 'traces': [None]}]) != []:
+        failed += 1
+        print('selftest FAILED: a trace that did not finish must be left to the run that reports it')
+    both = stone_assertion([{'seed': 7, 'traces': [{'kind': 'lazy', 'habits': ['notTonight'], 'stones': dict(without('moon'), pack=80)}]}])
+    if not (len(both) == 2 and both[0].startswith('seed 7, lazy bot (notTonight): ' + no_number + 'moon,') and 'holds 80 Moonstone(s) from a pack' in both[1]):
+        failed += 1
+        print('selftest FAILED: a ledger that lacks a name and holds a pack must draw both refusals, got %r' % both)
+    print('selftest: %d case(s), %d failed' % (len(cases) + 2, failed))
+    return 1 if failed else 0
 
 
 def median(xs):
@@ -681,6 +758,9 @@ if __name__ == '__main__':
     if '--help' in sys.argv or '-h' in sys.argv:
         print(__doc__)
         sys.exit(0)
+    if '--selftest' in sys.argv:
+        # Before anything else: no bot, no file, whatever else stands on the line.
+        sys.exit(selftest())
     act = float(arg('--act', '2.0'))
     procs = int(arg('--procs', '3'))  # the brief: at most 3 bot processes at a time on this shared machine
     extra = sets()

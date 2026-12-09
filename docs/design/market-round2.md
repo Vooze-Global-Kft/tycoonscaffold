@@ -116,6 +116,16 @@ through it.
   Buy whose listing never answers ends `failed` with no quote left behind; these need faked timers:
   the file fakes only the date today), and nothing existing is weakened. `src/services/iap.test.ts`
   gains `priceNumber`; the lint rule has its test.
+- **After the review (three more changes to `src/state/store.ts`, none of which changes what a game
+  without the route does):** `save()` answers whether the write reached the disk (`Promise<boolean>`; it answered
+  nothing before and no other game reads it), which is how a Buy knows whether its purchase is
+  saved before it logs it (1.5); `restorePurchases()` answers how many non-consumables came back,
+  counting those the listener applied while the store was being asked (the store may report the
+  restored account to its listener before `restore()` answers; a game without the listener gets
+  the number it always got); `resume()` reads the store's listing once when it starts a new
+  session (thirty minutes away or more; never at a shorter return such as a video or the app
+  switcher), not waited for, handed over by the listener's path, a failure recorded.
+  `store.grant.test.ts` holds each, with the game that has no route unchanged.
 
 ### 1.3 Lantern Row's products after this round (fourteen)
 
@@ -168,7 +178,8 @@ PendingQuote = { id, product, atMs, askedMs, known: string[],
                  what: { kind: 'pack', stones } | { kind: 'moonPack', shown } | { kind: 'moonCard', card } }
 PaidEntry   = { txId, product, quote, what, purchasedMs,
                 gave: { stones, sparks, card: number | null, banked: boolean, readyStones, readySparks },
-                seen: boolean }
+                seen: boolean,   // the player has been told (its Buy showed it, or its receipt was closed)
+                late: boolean }  // its receipt logs it when closed (a later arrival, or a Buy that could not record it)
 ```
 
 `gave` is what the receipt prints, frozen at the grant. `stones`, `sparks`: what entered the purse of
@@ -221,23 +232,46 @@ In this game's words:
   The quote becomes `old` with `told: true` at once: it never stands, never shows, and is matched
   like any old quote (inside its group of three).
 - **Grant** (`grantPaid(cfg, g, arrival)`, the mode's `grantProduct`): never for an id in the ledger
-  or without an id. The sheet's own result goes to THAT quote unless its `known` holds the id; a
-  later arrival goes, of the quotes of the product (the list's order) whose `known` lacks the id and
-  whose `askedMs` is not more than an hour after the transaction's store date, to the OLDEST that
-  waits or waited for the store (`waiting`, or old with its `wait` kept), and only with none of
-  those to the oldest whose sheet was left or cancelled; with no such quote at all it is another
-  save's and nothing is granted (the same object). (A late delivery is the answer to a purchase
-  that waited far more often than to a sheet that was left: taken in plain list order, a cancelled
-  sheet's silent quote captured a later purchase's delivery, whose own quote then went on saying
-  "Waiting" and ended as "has not arrived", and a Moon Pack bought at 600 could be given an older
-  sheet's 320.) A
+  or without an id. Which quote a purchase USES UP and what it is GIVEN are two questions (the
+  lead's ruling A on the review of round two). The sheet's own result uses up THAT quote, unless
+  its `known` holds the id, and is given exactly what that quote froze. A later arrival uses up,
+  of the quotes of the product (the list's order) whose `known` lacks the id and whose `askedMs`
+  is not more than an hour after the transaction's store date, the NEWEST that waits or waited
+  for the store (`waiting`, or old with its `wait` kept), and only with none of those the newest
+  whose sheet was left or cancelled; with no such quote at all it is another save's and nothing
+  is granted (the same object). (Those that waited first: a late delivery is the answer to a
+  purchase that waited far more often than to a sheet that was left, and a cancelled sheet's
+  silent quote must not capture a later purchase's delivery, whose own quote would then go on
+  saying "Waiting" and end as "has not arrived". The newest of them: a store never tells the game
+  that a family request was declined or a deferred payment never made, so such a quote waits for
+  good, and a delivery answers the latest request far more often than one that has waited longer.
+  Used up oldest first, every purchase after ONE declined request left its own quote behind, a
+  delivered purchase that said "Waiting" and then "has not arrived", and a Moon Card bought on
+  card 2 went to the request made on card 1.) And a later arrival is GIVEN the largest amount any
+  quote kept for its product froze at that moment (a pack's `what.stones`, the Moon Pack's
+  `what.shown`; every state, also a quote that could not take this transaction): when that is
+  another quote's, the two exchange their `what`: the larger one is given and written into the
+  ledger entry, and the used-up quote's own stays on the quote that held the larger. A figure
+  that cannot be read counts as 0; among equal amounts the used-up quote's own is given; the
+  oldest quote that holds the largest gives it; the Moon Card freezes no amount, so the used-up
+  quote's own `what.card` is given. For the Moon Pack no figure is exchanged while what it holds
+  at that moment is not less than the largest figure (the purchase is given everything it holds
+  whatever was frozen, the same amount either way; the larger figure stays where it is, for the
+  purchase whose button showed it). A store does not say which request a delivery answers: so
+  the purchases that were charged are given the largest figures in whatever order they arrive,
+  the late deliveries of the Moon Pack give in sum never less than their buttons showed, and a
+  request that was never answered can add to ONE later purchase at most the difference of the
+  two figures (its figure is then the smaller one). A
   transaction that matches a quote is **always** consumed and always gives something: the quote is
-  removed, the ledger gains the entry, in the same returned state as what it gives:
-  - a pack: `what.stones` Moonstones (never 0), booked in the Moonstone ledger under the new source
-    `pack`;
-  - the Moon Pack: everything it holds at that moment and never less than `what.shown` (an earlier
-    arrival may have emptied it: the buyer still receives what the button showed), booked under
-    `moonPack`; the Moon Pack starts again at 0;
+  removed, the ledger gains the entry (`quote`: the id of the quote used up; `what`: what was
+  given; `seen` true and `late` false for the sheet's own result, `seen` false and `late` true for
+  a later arrival), in the same returned state as what it gives:
+  - a pack: the Moonstones of the `what` given (never 0), booked in the Moonstone ledger under the
+    new source `pack`;
+  - the Moon Pack: everything it holds at that moment and never less than the `shown` of the `what`
+    given (an earlier arrival may have emptied it: the buyer still receives what a button
+    showed), never more than `cap` in one grant, booked under `moonPack`; the Moon Pack starts
+    again at 0;
   - the Moon Card belongs to the card it was bought on (`giveMoonCard(cfg, g, quotedCard)`, which
     NEVER returns the game unchanged: the shared store would record "paid but not granted"). Four
     cases, each with its test: (1) the quoted card is the current one (or a number above it, which
@@ -250,15 +284,20 @@ In this game's words:
     for that card (a second payment for a card already left): as (1) or (2) on the current card.
     It is never refused and never lost.
   Two late purchases of one product are both given whatever order they arrive in: when a
-  transaction uses up a quote, the quote of that product asked last among the others takes over
-  the used-up quote's `askedMs` where that is earlier (without this the newer purchase, arriving
-  first, takes the older quote, and the older one, dated before the newer quote was asked, finds
-  none). `paid.test.ts` holds it over every order of arrival.
+  transaction uses up a quote, the quote of that product asked last among the others that could
+  have taken it takes over the used-up quote's `askedMs` where that is earlier (without this a
+  purchase that waited and a later one whose sheet was left with the app closed, both paid, the
+  later one delivered first: it uses up the quote that waited, and the earlier purchase, dated
+  before the later quote was asked, finds none). `paid.test.ts` holds it over every order of
+  arrival, with the Moon Pack's sum and its cap.
 - **After a listing** (`afterListingPaid`, the mode's `afterListing`): only on a fresh listing with
   the store's own request time, quotes whose `askedMs` is 72 hours or more before it become `old`
   (amendment 1): one that was `waiting` with `told: false` (its line shows once), one that was
   still `open` (a sheet that was left) with `told: true` (silent). No device clock decides a grant
-  or this.
+  or this. The fresh listings are the start's two, the one read at a Buy that reaches the store (a
+  Buy the rules refuse reads none) and the one the shared store reads when a return to the
+  foreground starts a new session (1.2): so three purchases that wait do not keep a product
+  refused past the 72 hours in a game that is never closed.
 - **At a load no sheet can be up**, so a quote saved as `open` is a sheet that was left (the app was
   closed or died at the store's sheet): the reader loads it as `old` with `told: true`. It stays
   matchable, so a purchase paid at that sheet is still given at the start's listing; and it no
@@ -284,10 +323,18 @@ In this game's words:
   readyStones, readySparks }[] }`, the newest first, at most the newest 100 of `done`; `title` is
   the product's title from the game's list, or its id when it is no longer listed.
 - **Receipts.** A grant emits no event through the shared store, and a late one arrives while the
-  player does something else. Each ledger entry says what was quoted, what it gave and whether the
-  player has been told: `seen` is true for the sheet's own result (the Buy shows it itself) and
-  false for every later arrival. The screens show an unseen entry (section 5.6) and mark it with
-  `markPaidSeen`. A purchase kept for good that is approved later simply shows as "Yours" in the
+  player does something else. Each ledger entry says what was given for it, what it gave, whether
+  the player has been told and who logs it: `seen` is true for the sheet's own result (the Buy
+  shows it itself) and false for every later arrival; `late` is false for the sheet's own result
+  (its Buy logs it) and true for every later arrival (its receipt logs it when it is closed). The
+  screens show an unseen entry (section 5.6) and mark it with `markPaidSeen`. A purchase is told
+  once and logged once. A Buy that could not tell or could not record its own purchase hands it to
+  its receipt with `markPaidUntold(cfg, g, txId, late)`: the entry becomes `seen: false`, and
+  `late: true` when `late` is true (never back to false); the same object for an id the ledger has
+  not and when nothing would change. Two cases (1.5): the screen that pressed Buy had gone when
+  the store answered (`late` false: the Buy has logged the purchase, the receipt only tells it),
+  and the save after the grant did not reach the disk (`late` true: nothing was logged, and the
+  receipt logs it). A purchase kept for good that is approved later simply shows as "Yours" in the
   Shop.
 - **A quote that turned old** says so once on its product's card (section 5.6) until the player
   closes the line (`markLapsedTold(product)` sets `told` on the product's old quotes). It stays
@@ -304,7 +351,10 @@ In this game's words:
   Moonstone ledger again.
 - **Repair.** `merge.paid`, `merge.card` and `merge.moonPack` are each read by a reader of their
   own, outside the board's repair and each in its own guard: a save whose board cannot be used keeps
-  all three, and a fault in one of them never resets the board or the others. No cap by count on
+  all three, and a fault in one of them never resets the board or the others. The card's and the
+  Moon Pack's readers are handed the saved `merge.paid` as well: what their own block cannot say,
+  the purchases do (the card's number and its Moon Card, 3.3; how many Moon Packs were bought,
+  4.2), also when the block is not an object and when the reader's guard answers. No cap by count on
   the quotes that wait; the old quotes a load holds or makes obey the rules' own bound (three a
   group). A quote is dropped only when its product or its `known` cannot be
   read (a product is readable when it is a non-empty string, listed today or not); of a kept quote
@@ -315,8 +365,10 @@ In this game's words:
   number from 1 to the repaired card's `n` (unreadable or above it: `n`). Ids are never cut or
   shortened, in `known` or in the ledger; a ledger entry is kept whenever its `txId` is a non-empty
   string, whatever else in it is unreadable (of two entries with one id the first is kept; of a
-  kept entry `seen` is false only when it is exactly false, an unreadable `gave` is all zeros with
-  `card` null, `purchasedMs` null, `product` an empty string). The repair's last step is amendment
+  kept entry `seen` is false only when it is exactly false, `late` is what it says when it is a
+  boolean and `!seen` when it is missing or unreadable (in a save from before the field an unseen
+  entry is a later arrival whose receipt has not logged it yet), an unreadable `gave` is all zeros
+  with `card` null, `purchasedMs` null, `product` an empty string). The repair's last step is amendment
   3 again: every quote's `known` gets the ledger's ids of its product. The engine mode's own
   last-resort catch (`mergeMode.ts`) uses the same three readers on its fresh state, and gives no
   start Moonstones again.
@@ -328,9 +380,11 @@ In this game's words:
 
 `buyPack(productId)`, `buyMoonPack()`, `buyMoonCard()`: each calls the shared
 `buyQuoted(product, quote, settle)` with the rules' closures and resolves to
-`{ outcome: QuotedOutcome, gave: PaidEntry['gave'] | null, refusal: PaidRefusal | null }`
+`{ outcome: QuotedOutcome, gave: PaidEntry['gave'] | null, refusal: PaidRefusal | null,
+txId: string | null }`
 (`refusal` from the rules' `paidRefusal(cfg, g, productId, now)` when no sheet opened, so the screen
-can say why). The bound quote closure keeps the id of the quote it appended; after `granted` the
+can say why; `txId` the transaction id of the ledger entry this Buy was granted, null for every
+other outcome and whenever `gave` is null). The bound quote closure keeps the id of the quote it appended; after `granted` the
 action reads `gave` from the ledger entry whose `quote` is that id, never from the ledger's end
 (the shared store replays held arrivals of the same product before the action resumes, so the last
 entry can be another purchase's); with no such entry `gave` is null and the screen says only that
@@ -341,11 +395,22 @@ no proof of no charge, and block that product for a day): the second is refused 
 no words. The Moon Card is not sold when the player started the next card while the store's list
 was being read (the sentence beside the button described the card that was left): refused, no
 sheet, no words. After `granted` the
-action saves and logs (`stones_earn { from: pack | moonPack, stones }`, `moon_card { card,
+action saves, waits for that save (the shared store's `save()` answers whether it is on disk) and
+logs (`stones_earn { from: pack | moonPack, stones }`, `moon_card { card,
 at_once, banked, stones, sparks }`, the last two what entered the purse at once); `stones_earn` is logged only for `pack` and `moonPack` (the card's Moonstones
-are read from `card_claim` and `moon_card`). A Buy the rules refuse reads no listing and opens no
+are read from `card_claim` and `moon_card`). A purchase is logged ONCE. When that save is not on
+disk (a full disk) the Buy logs nothing: it makes its entry untold and late (`markPaidUntold(...,
+true)`), starts one more save without waiting for it, and still answers `granted` with what it gave
+(the purse holds it); the receipt then tells the purchase again and logs it once when it is closed,
+and if the app is closed before any save lands, the next start grants the transaction again as a
+later arrival, which its receipt logs once all the same. A Buy the rules refuse reads no listing and opens no
 sheet: the action checks `paidRefusal` first, answers at once and logs `paid_refused { product,
-reason }`. `markPaidSeen(txId)` for the receipt; it logs the purchase's event with `late: true`.
+reason }`. `markPaidSeen(txId)` for the receipt; it logs the purchase's event with `late: true`,
+and only for an entry whose `late` is true (the receipt of a purchase its own Buy logged logs
+nothing more). `tellPaidLater(txId)`: for a screen that had gone when its Buy was granted (5.6):
+it shows nothing itself and hands the purchase to its receipt (`markPaidUntold(..., false)` and a
+save at once; no sound); true when the receipt will tell it; false for an id the ledger has not
+(null included) and for a purchase whose receipt was already closed and has logged it.
 `markLapsedTold(productId)`. `claimCard()`, `nextCard()`, `markPaidSeen` and `markLapsedTold` return
 a boolean and save at once; `claimCard` sounds `stones`, the others nothing beyond the press, a
 refusal `ui_denied`. Logged: `card_claim { card, free, moon, stones, sparks }` (as the event) and
@@ -454,9 +519,12 @@ Sparks 5 × 2 + 5.) Rewards are Moonstones and Lucky Sparks only: nothing random
 coin source and nothing for the pacing guards to learn), no look.
 
 Two habits pay more tickets without moving the game on, and so more marks (and more Moonstones in
-the Moon Pack): sending customers away whenever "Not tonight" is ready (about a seventh more,
-measured, for fewer coins and fewer seasons) and never closing a season (about an eighth more). Both
-are accepted; `--tickets` prints the ratio and `build-night.py` reports it as an aim (at most 1.20).
+the Moon Pack): sending customers away whenever "Not tonight" is ready (for fewer coins and fewer
+seasons) and never closing a season. Measured at hour 12 against the plain active bot on the
+build's five seeds: the median is 1.11 times the tickets for the first habit and 1.14 for the
+second, and single games reach 1.06 to 1.25 and 1.11 to 1.64. Both are accepted as measured (the
+lead's ruling of 9 December 2026; section 8 says it to the owner); `--tickets` prints the ratio
+and `build-night.py` reports it as an aim on the median (at most 1.20).
 
 - **Claim** (`claimCard`): one action gives every reward reached and not yet claimed: the free side
   always, the Moon side when this card has its Moon Card. Two counters (`claimedFree`,
@@ -527,9 +595,17 @@ missing to the next and to the last reward), waiting (steps a Claim would pay on
 holds), claimFree, claimMoon (steps a Claim takes on each side), claimStones, claimSparks (what it
 gives now), moon, banked, moonSold, moonAllStones, moonAllSparks (the whole Moon side),
 moonNowStones, moonNowSparks (what the Moon Card would make ready at once), moonLaterStones,
-moonLaterSparks (the rest), standing (how many purchases of the Moon Card stand), nextLeavesMoon
+moonLaterSparks (the rest), standing (how many purchases of the Moon Card bought for THIS card
+stand: the standing quotes whose `what.card` is this card's number; a number above it, which only a
+repaired save holds, counts as this card's, as `giveMoonCard` reads it), standingEarlier (how many
+purchases of the Moon Card bought for an EARLIER card stand: each pays that card's whole Moon side
+when it arrives and puts nothing on this card), nextLeavesMoon
 (Next card would close a Moon side), first (card 1 has a reward to claim and none was ever claimed:
-what the firefly reads, 5.2) }`. `cardRows(cfg, g)` gives the thirty rows, `{ i, at, freeStones,
+what the firefly reads, 5.2) }`. A Moon Card is "on its way" to a card only while `standing` is
+above 0: after "Next card" a purchase that still stands is the earlier card's (`standingEarlier`),
+and the new card, once full, is told that "Next card" closes its Moon side. The refusal of a Buy
+while a purchase of the product waits stays per product (`paidRefusal`, `paidView`, 1.5), whichever
+card the purchase was made on. `cardRows(cfg, g)` gives the thirty rows, `{ i, at, freeStones,
 freeSparks, moonStones, moonSparks, reached, freeTaken, moonTaken }`; a screen rebuilds them only
 when the card's number, the rewards reached, a counter or `moon` changes.
 
@@ -544,13 +620,19 @@ the card's line comes first, then the Moon Pack's, so a paid ticket's events end
 moonPackAdd`.
 
 Repair (`readCard`, its own reader: section 1.4). No `merge.card` (a save from before this build):
-`{ n: 1, marks: 0, moon: false, banked: 0, claimedFree: 0, claimedMoon: 0 }`. `n`: whole, from 1;
+`{ n: 1, marks: 0, moon: false, banked: 0, claimedFree: 0, claimedMoon: 0 }`. A block that is not
+an object in a save that has `merge.paid` (and the value of the reader's guard) is that new card
+with what the purchases say of it, as for a block of unreadable fields: `n` the highest card they
+name, `moon` true when the ledger holds a Moon Card that went onto that card. `n`: whole, from 1;
 unreadable, the highest card number a quote or a paid entry names, else 1. `marks`: whole, from 0;
 unreadable, the `at` of the last reward either saved counter says was claimed (0 with none).
 `moon`: exactly true; unreadable, true when the saved `claimedMoon` is above 0 or the paid ledger
 holds a Moon Card entry for card `n` that was neither banked nor paid at once. `claimedFree`,
 `claimedMoon`: whole, from 0 to the rewards reached at the repaired marks; unreadable, the rewards
-reached (never 0: a reward is not paid twice); `claimedMoon` is 0 without `moon`. `banked`: whole,
+reached (never 0: a reward is not paid twice); `claimedMoon` is 0 without `moon`. Where a save
+holds the Moon counter ahead of the free one (one Claim moves both, so one of them is damaged), the
+free counter is raised to it, never above the rewards reached; the Moon counter is never lowered so
+that a Claim pays its side again. `banked`: whole,
 0 to 99; unreadable, 0. Load invariants (`fixtureProblems`): `n >= 1`; `0 <= claimedMoon <=
 claimedFree <= rewards reached <= tiers.length`; `claimedMoon > 0` only with `moon`; `banked >= 0`;
 no quote names a card above `n`; `0 <= moonPack.stones <= cap`; `moonPack.bought >= 0`; all whole.
@@ -638,8 +720,13 @@ and none bought), standing (a purchase of it stands) }`.
 The one event: `moonPackAdd { stones, held, full, step, forSale }` (`step`: its picture's number
 when this ticket changed it, else -1; `forSale`: true on the ticket that first reaches `min`).
 
-Repair: no `merge.moonPack` at all (a save from before this build) gives `{ stones: start,
-bought: 0 }`; an unreadable `bought` is 0; an unreadable `stones` is `start` when `bought` is 0,
+Repair: no `merge.moonPack` at all in a save from before this build (it has no `merge.paid`
+either) gives `{ stones: start, bought: 0 }`; an unreadable `bought` is the number of Moon Packs
+the saved ledger of `merge.paid` holds (its entries with an id, each id once, that are the Moon
+Pack's), and 0 when that ledger cannot be read; a block that is not an object, while the ledger
+holds a Moon Pack, is `{ stones: 0, bought: that number }`, so a first Moon Pack's start contents
+are not handed out a second time (with no Moon Pack in the ledger, or no readable ledger, it is the
+first one, as before); an unreadable `stones` is `start` when `bought` is 0,
 else 0 (never a refill of one that was bought); always a whole number from 0 to `cap`.
 
 At the cap `moonPackTicket` returns the same object and pushes no event.
@@ -980,7 +1067,8 @@ of this round opens by itself.
   times (plain, with the habit `notTonight` as it is, with `neverClose`) and prints paid tickets
   and marks by hour and, at hour 12, the two ratios of paid tickets (habit / plain);
   `build-night.py` runs it on its five named seeds and prints one aim line a habit, not a row of
-  `evaluate`: the MEDIAN ratio is at most 1.20 (single seeds were measured up to 1.28).
+  `evaluate`: the MEDIAN ratio is at most 1.20 (measured: medians 1.11 and 1.14; single seeds
+  1.06 to 1.25 for `notTonight` and 1.11 to 1.64 for `neverClose`, accepted as measured).
 - Products and listing text: `scripts/content/night-store.json` (the five packs change kind, three
   products are added); `python3 scripts/content/build-night.py`, then `npm run sync`. Never commit a
   game.json from a run that printed REFUSED. The two new rows that are not packs carry no `value`
@@ -1014,8 +1102,10 @@ of this round opens by itself.
   block's pack ids; and the by-hand step gains a generated table of every product: id, listed
   price, store type (Consumable for the eight quoted ones, Non-Consumable for the six others), the
   console's short name, description and review note, with the reminders that go with them
-  (RevenueCat: mark the six as non-consumable for Google Play; multi-quantity checkout off; one App
-  Review screenshot a product; an id can never be changed or reused).
+  (RevenueCat: mark the six as non-consumable for Google Play; Play Console: multi-quantity
+  checkout off for each product; one App Review screenshot a product; an id can never be changed
+  or reused; no offer code, promo code or other purchase begun outside the game's own Buy for a
+  consumable that is granted by transaction id: section 8).
 - A new hand-written file `games/night-market/store/console.json` (beside `releases.json`; any game
   may have one, no script names a game): for each product a display name of at most 30 characters, a
   description of at most 45 (App Store Connect's limits; Play's are wider) and, for the three new
@@ -1040,7 +1130,13 @@ of this round opens by itself.
   and the support address are checked for every game, as a warning in `npm run validate` and an
   error only in `npm run validate:release` (today that warns for two other games' notes and, at
   release, refuses every game that sells without a support address: their owners' to settle before
-  their own submissions; nothing of theirs is edited in this round).
+  their own submissions; nothing of theirs is edited in this round). The support address is an
+  https address on a real host: a mail address (mailto:), http, localhost and example.* are
+  refused. Two more are sorted the same way, a warning on an ordinary run and an error at a
+  release (one list with the two above, `releaseOnlyProblems`): an App Review picture that a
+  game's `console.json` names and that is not taken yet
+  (`games/<id>/store/iap/<productId>.png`), and a `storeRuns` line that cannot be read or is
+  dated after the day of the check (its date is an ISO day: a line says what was done).
 - The console texts of the three new products (a text a player or a reviewer reads says "reward",
   as the screens do; "step" is this document's word): `night_moon_card`: "Moon Card for one Loyalty
   Card" / "A second reward for each reward of one card."; `night_moon_pack`: "Moon Pack of
@@ -1092,8 +1188,14 @@ of this round opens by itself.
   on the simulated store), rounded down, never typed, and absent while the store has not given
   them."
 - The store pictures: the presets are bot states, so a retaken picture would show a gold Moon Pack
-  and a badge; `scripts/store/scenes/night-market.ts` adds `&moonpack=120&marks=34` to the scenes
-  that show the street, so the pictures show a Moon Pack that is not for sale and a card at rest.
+  and a badge; `scripts/store/scenes/night-market.ts` adds `&moonpack=120&marks=34&claimed=2` to
+  the scenes from the late preset that show the street (the Parade's and the whole screen of the
+  third season, on every load of each: a switch is read at a load), so the pictures show a Moon
+  Pack that is not for sale and a card at rest (with 34 marks the rewards at 10 and 30 are reached:
+  without `&claimed=2` the chip would still wear a badge). Those scenes' check in the page refuses
+  a picture of a game whose Moon Pack is for sale or whose card has a reward to claim or is full
+  (`scripts/store/scenes/night-market.test.ts` holds that check to the rules' own views). The two
+  scenes of a new game carry no switch: there neither has started.
   The 1.0.0 release notes stay as they are. After the shots run, the re-rendered
   `games/high-office/store/screenshots/SIDE-BY-SIDE.png` is committed as rewritten.
 
@@ -1128,6 +1230,14 @@ gold 3; carried marks; full at once; a second Claim; Next refused, claiming firs
 card; `giveMoonCard`'s four cases. `moonPack.test.ts`: tickets 30 and 31; 599 + 3; nothing at the
 cap; `step` and `forSale`; the first and a later one; never less than shown. `shop.test.ts`: every
 lint, clean and refused once. `wiring.test.ts`: the shipped ids, values, tiers and `shop.moonPack`.
+The content's own: `scripts/lib/storeChecks.test.ts` (console.json; the 4,000 bytes; the store-build
+run, its ISO date and a line dated ahead; the support address; the one list a release refuses and
+that validate sorts it with one line; the word rules and what a listing never prints, over the
+names in the plural and in any letter case, a price and a rate in words, and the listing's other
+texts; the by-hand step about codes); `scripts/store/scenes/night-market.test.ts` (the store
+pictures' switches and their check in the page against the rules' views);
+`scripts/content/build-night.test.ts` (the build's own self-test of its Moonstone refusal, and its
+lists of names against the rules' ledger).
 
 **Pins that move, by owner** (each goes red when its cause lands and is restated by its owner):
 - SHARED: `src/state/store.grant.test.ts` (the title "before the first frame"; faked timers for the
@@ -1160,7 +1270,9 @@ confirmed yet" with the money taken. So this is a gate, not a note:
 
 - `games/<id>/store/releases.json` gains `storeRuns`: `[{ "version", "store": "apple" | "google",
   "date": ISO, "build", "by", "notes" }]`, a line written by hand the day the run below was done on
-  a store build of that version.
+  a store build of that version. The date is an ISO day ("2026-12-20", or a full ISO time that
+  begins with it) and never after the day the check runs: a line dated ahead is refused and does
+  not count (a line says what was done).
 - `npm run validate:release` fails for a game that lists a mode-granted product (`quoted` or
   `hoursOfIncome`) until `storeRuns` holds a line for `app.version` on each of the two stores. The
   plain `npm run validate` says the same as a warning. (No game but Lantern Row lists such a
@@ -1178,9 +1290,15 @@ confirmed yet" with the money taken. So this is a gate, not a note:
   6. an interrupted purchase (the sheet ends, the player finishes it in the phone's settings):
      given exactly once, at the latest at the next start, with the receipt (the rules keep a
      cancelled quote matchable for exactly this: section 1.4, Settle);
-  7. a pack bought, the game deleted and installed again, Buy pressed and the app killed at the
-     sheet, then Restore: nothing is given (amendment 2 of section 1.4); Restore brings back the
-     purchases that last for good and no consumable;
+  7. a pack bought, the game deleted and installed again, then, more than an hour after the pack
+     was bought, Buy pressed and the app killed at the sheet, then Restore: nothing is given
+     (amendment 2 of section 1.4); Restore brings back the purchases that last for good and no
+     consumable, and says "<n> purchases restored." for what it brought back ("1 purchase
+     restored." for one; "Nothing to restore." when it brought back none: the account holds none
+     of them, or the start had already brought them back and their rows said Yours before the
+     press). The date rule lets a purchase of the last hour before the Buy through: done sooner,
+     that pack is given once, with the receipt "Your purchase arrived", and that is no failure of
+     this point;
   8. Buy and a start with no network, and on a network that never answers, both timed: the start is
      not held beyond the limit of 1.2, Buy says "Store not reachable" within its limit;
   9. what the fifth game's documents still owe for the same shared code (`yard-stage2.md` 9.1,
@@ -1224,9 +1342,25 @@ are exported from `src/ui/merge/strings.rules.ts` and read by both tests (the sc
 - A refund takes nothing back: there is no server.
 - A second device on the same store account that holds a quote of the product which did not know
   the transaction is granted it too (RULING 15.9, accepted there; bounded by the three old quotes a
-  product keeps, and by the store's date: only purchases made after that device pressed Buy).
+  product keeps, and by the store's date: only purchases made after that device pressed Buy, or
+  within the hour before it). The same hour holds after a reinstall: a pack bought less than an
+  hour before a Buy of that product on the new save can be given to that save, once, when the
+  account's history arrives only after that Buy (point 7 of 7.1).
 - A second payment for one Moon Pack (two sheets, both paid) gives the amount its button showed
   again; a second payment for one card's Moon Card is kept for the next card.
+- A store never says which request a late delivery answers, and never that a request was declined.
+  So a purchase that arrives late uses up the newest request of its product that waits, and is
+  given the largest figure any request still kept for that product showed (1.4, Grant). After a
+  purchase request that was never answered (a declined family request, a "not confirmed" that was
+  never charged), ONE later purchase of the Moon Pack that arrives late may therefore be given
+  that request's larger figure: at most the difference of the two figures more than its own
+  button showed, once, and never above 600 in one purchase. Two purchases of the Moon Pack that
+  both arrive late are given, together, never less than their two buttons showed; which of them
+  receives the larger figure follows the order of delivery, not the order of payment. A late Moon
+  Card is for the card of the newest request that waits and that the store's date fits: after a
+  request on an earlier card that was never answered, the Moon Card bought on the card played now
+  goes to that card; with requests on two cards of which only the EARLIER was paid, and a delivery
+  whose date fits both, it goes to the later card (one whole Moon side either way).
 - A Buy that was cancelled keeps a silent quote (so that an interrupted purchase finished later is
   still given): a second device that cancelled a Buy of a product is therefore granted a purchase
   of that product made afterwards on the first device, as one that holds a waiting quote is.
@@ -1238,6 +1372,18 @@ are exported from `src/ui/merge/strings.rules.ts` and read by both tests (the sc
 - The Opening Night Pack approved later adds its 250 Moonstones and 5 Lucky Sparks with a sound and
   no receipt: it is a purchase for good, not on the quote route.
 - Refund detection of the purchase service is not switched on in this round.
+- No offer code, promo code or other purchase begun outside the game's own Buy (a code redeemed in
+  the store's app, a purchase started on the product's page in the store) may be issued for the
+  eight consumables, in either console: a consumable that reaches the account without a quote of
+  this save is not given, so whoever redeemed the code would hold nothing. The by-hand steps of
+  `RATING-NOTES.md` and section 5 of `market-monetization.md` say so to the person who fills the
+  consoles.
+- Two habits fill more tickets without moving the game on, and a ticket is what marks the Loyalty
+  Card and fills the Moon Pack: sending customers away whenever "Not tonight" is ready, and never
+  closing a season (3.1). Both are accepted as measured: the medians over five seeds are 1.11 and
+  1.14 times the plain player's filled tickets at hour 12, but single games go further (1.06 to
+  1.25 and 1.11 to 1.64), and a single game of a player who never closes a season reached 1.64
+  times the tickets.
 - The four new names (Moon Pack, Moon Card, Loyalty Card, Wagonload) were not searched in the
   stores as the game's title was (`NAME-SEARCH.md`): the owner's, before the consoles are filled.
 - The listed prices (`fallbackPrice`) should still be the US prices set in the consoles (the
@@ -1252,6 +1398,9 @@ are exported from `src/ui/merge/strings.rules.ts` and read by both tests (the sc
   The owner's decision before a submission.
 - Starting the game asks the purchase service for the account's list (the time limit of 1.2 keeps a
   slow network from holding the game back); how long that takes on a real device is to be measured.
+  A return to the game after more than thirty minutes away asks once more (1.2), waited for by
+  nothing; without it three purchases that wait would keep a product refused for as long as the
+  game is never closed.
 - A screen recording of the three new purchases in the sandbox, for App Review, can only be made on
   a store build: the owner's, with the run of 7.1.
 

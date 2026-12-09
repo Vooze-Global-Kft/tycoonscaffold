@@ -3,7 +3,8 @@
  * number of our own"): which product plays which part, the Moonstone packs smallest first with what
  * each adds over the smallest one's rate, what the Opening Night Pack holds, what the bundle saves,
  * the daily gift's row, the pouches' coins, the Moon Pack's card, the Loyalty Card's line, what a
- * purchase that arrived gave, the list of purchases, and what a price in Moonstones is in money.
+ * screen does with a Buy's answer, what a purchase that arrived gave, the list of purchases, and
+ * what a price in Moonstones is in money.
  * Every amount of coins comes from the rules (`pouchCoins`, the one function that also pays) and is
  * printed with the screens' `coins`; every price is the store's own string (services/iap).
  *
@@ -20,6 +21,8 @@
  */
 import type { IapProduct } from '../../../config/schema';
 import * as R from '../../../engine/merge';
+import type { BuyResult } from '../../../modes/merge/actions';
+import { EDGE } from '../pop/tokens';
 import { coins } from '../sheets/views';
 import { S } from '../strings';
 
@@ -312,6 +315,53 @@ export function stonesMoney(cfg: R.MergeConfig, stones: number, smallest: StoreP
   return moneyText(R.stonesInMoney(cfg, stones, smallest.amount), smallest.currency, locale);
 }
 
+// ----------------------------------------------------------------------------- the money line's fit (5.8)
+
+/** The Shop's grid, in points: the body's side padding, the gap between tiles, a tile's inner side padding (the styles of Shop.tsx and parts.tsx are made of these). */
+export const SHOP_PAD = 12;
+export const GRID_GAP = 8;
+export const TILE_PAD = 8;
+
+/** The room inside a tile of a row of `n` on a screen `width` points wide: what its button, and the money line under it, may take. */
+export function tileRoom(width: number, n: number): number {
+  return (width - 2 * SHOP_PAD - (n - 1) * GRID_GAP) / n - 2 * EDGE - 2 * TILE_PAD;
+}
+
+/** The money line's font at font scale 1 and its floor, the side padding of its strip, and what the fit leaves beside a measured width, in points. */
+export const MONEY_FONT = 10.5;
+export const MONEY_FONT_MIN = 8.5;
+export const MONEY_PAD = 4;
+export const MONEY_SLACK = 2;
+
+export interface MoneyLine {
+  /** The font, in points. */
+  font: number;
+  /** The rows the line may take: two ("about" over the amount, or both on the first), or three. */
+  rows: 2 | 3;
+  /** The line as it is set: on three rows the amount's own spaces are plain ones, so that it breaks there and nowhere else. */
+  text: string;
+}
+
+/**
+ * The line under a price in Moonstones ("about $0.37"), fitted to the room under its button
+ * (`width`: the button's own width; 0 while it has not been laid out). The amount is the figure the
+ * line exists for and the platform writes it with a no-break space ("TZS 9,900.00"), so it never
+ * wraps: where it is wider than the room the font shrinks until it fits, down to a floor, and an
+ * amount that does not fit even there takes a third row, broken at its own space. It is never cut
+ * with dots. `measure`: the width of a text at a font in the line's face (the screens' generous
+ * estimate; `MONEY_SLACK` more is kept beside it).
+ */
+export function moneyLine(money: string, width: number, k: number, measure: (text: string, font: number) => number): MoneyLine {
+  const base = Math.round(MONEY_FONT * Math.min(1.1, k) * 2) / 2;
+  const text = S.shop.about(money);
+  const room = width - 2 * MONEY_PAD - MONEY_SLACK;
+  const w = measure(money, base);
+  if (width <= 0 || w <= room) return { font: base, rows: 2, text };
+  const font = Math.max(MONEY_FONT_MIN, Math.floor(((base * room) / w) * 2) / 2);
+  if (measure(money, font) <= room) return { font, rows: 2, text };
+  return { font, rows: 3, text: S.shop.about(money.replace(/[\u00A0\u202F]/g, ' ')) };
+}
+
 // ----------------------------------------------------------------------------- the Moon Pack's card (5.4)
 
 export interface MoonPackCard {
@@ -394,6 +444,43 @@ export function cardLine(v: R.CardView): CardLine {
     stones: claim ? v.claimStones : 0,
     sparks: claim ? v.claimSparks : 0,
   };
+}
+
+// ----------------------------------------------------------------------------- what a Buy by quote answered (1.5, 5.5, 5.6)
+
+/**
+ * What the screen that pressed a Buy by quote does with its answer, decided once for every screen:
+ * - `gave`: what entered the purse flies to the screen's Moonstone pill and is named in its toasts;
+ * - `say`: a sentence in a notice plate (a refusal's reason, "Could not save", a second Moon Card
+ *   that is kept, a grant whose figures the ledger does not hold);
+ * - `later`: the screen had gone when the purchase was granted (Back while the store was being
+ *   asked; the store's sheet then stood over the street). It shows nothing and claims nothing, and
+ *   hands the purchase to its receipt (the action `tellPaidLater` with this `txId`), which tells it
+ *   at the next calm moment (5.6): a purchase is told where it was bought or by its receipt, never
+ *   by nobody;
+ * - `nothing`: nothing is said here. A Moon Card put on the current card: the card's screen says
+ *   its own (card/views.ts `moonBought`). A cancelled sheet. Whatever else answers a screen that
+ *   has gone: the store's own notices still show.
+ */
+export type BuyTold = { kind: 'nothing' } | { kind: 'gave'; stones: number; sparks: number } | { kind: 'say'; text: string; icon?: string } | { kind: 'later'; txId: string | null };
+
+/** `here`: the screen that pressed the Buy still stands when the Buy answers. */
+export function buyTold(r: BuyResult, here: boolean): BuyTold {
+  if (!here) return r.outcome === 'granted' ? { kind: 'later', txId: r.txId } : { kind: 'nothing' };
+  if (r.outcome === 'granted') {
+    const g = r.gave;
+    if (!g) return { kind: 'say', text: `${S.paid.receiptTitle}.` };
+    // What entered the purse with this purchase: a pack, the Moon Pack, a Moon side paid at once.
+    if (g.stones > 0 || g.sparks > 0) return { kind: 'gave', stones: g.stones, sparks: g.sparks };
+    if (g.banked) return { kind: 'say', text: S.paid.gotMoonCardKept, icon: 'art:mooncard' };
+    return { kind: 'nothing' };
+  }
+  if (r.outcome === 'refused') {
+    const why = r.refusal ? S.paid.refusal[r.refusal] : undefined;
+    return why ? { kind: 'say', text: why } : { kind: 'nothing' };
+  }
+  if (r.outcome === 'unsaved') return { kind: 'say', text: S.paid.unsaved };
+  return { kind: 'nothing' };
 }
 
 // ----------------------------------------------------------------------------- what arrived (5.6)

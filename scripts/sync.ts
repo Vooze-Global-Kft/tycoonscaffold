@@ -20,7 +20,10 @@
  * description and the review note to type into the stores' consoles, and its App Review picture
  * (docs/design/market-round2.md section 6; scripts/lib/storeChecks.ts holds its shape). For such a
  * game RATING-NOTES.md gains the table of every product: id, listed price, store type, and those
- * texts. Change the file, then run sync again (validate compares the notes byte for byte).
+ * texts, with the console steps that go with them; for a game that sells a product its mode gives by
+ * transaction id, one of them says that no offer code or promo code may be issued for such a product
+ * (market-round2.md section 8; `noCodesStep`). Change the file, then run sync again (validate
+ * compares the notes byte for byte).
  *
  * A game that sells random items (meta.chestsForSale) gets the disclosure line at the top of
  * both store descriptions (research/policy.md checklist 1).
@@ -30,7 +33,7 @@ import path from 'node:path';
 import { GameConfigSchema, type GameConfig } from '../src/config/schema';
 import { isNonConsumable } from '../src/engine/meta';
 import { promotionalTextOf, type ReleasesFile } from './lib/fingerprint';
-import { consoleEntries, mergeSells, storeTypeOf, type ConsoleFile } from './lib/storeChecks';
+import { consoleEntries, mergeSells, noCodesStep, storeTypeOf, type ConsoleFile } from './lib/storeChecks';
 
 const games = require('./lib/games.js');
 const build: Record<string, unknown> = {
@@ -377,6 +380,9 @@ function ratingNotes(g: GameConfig, id: string = g.id): string {
             : []),
           '   - Play Console: multi-quantity checkout off for every product (several units in one checkout are one',
           '     transaction, and a consumable is given once a transaction).',
+          // market-round2.md section 8: a consumable the mode gives by transaction id is given only against the request
+          // its own Buy made, so nothing may put one on an account from outside the game (no line for a game without one).
+          ...noCodesStep(products).map((line) => `   ${line}`),
           `   - One App Review screenshot a product, attached with it (games/${id}/store/iap/<productId>.png).`,
           '   - A product id can never be changed or reused once a console holds it, on either store.',
         ]
